@@ -98,7 +98,7 @@ ACTIONS = {
     # this ladder measures. Left unclassified they would have needed 'write' on the Intacct card,
     # and the card ships at 'read': the assistant is told to fetch certified numbers through
     # /api/tools/run, and every one of those calls would have been refused.
-    'metric': 'read', 'metric_check': 'read',
+    'metric': 'read', 'metric_check': 'read', 'connection': 'read',
     'local_file': 'read',    # a path on this machine, opened read-only - like the sqlite above it
     # files (files.py): the network share and the SFTP server. sftp_get WRITES a file and is still a
     # read, for the reason this whole table measures - it reaches nothing upstream, and the only
@@ -232,7 +232,7 @@ PAYS = frozenset({'robinhood_order'})
 
 # WHAT SPENDS HIS MONEY, each on its own line with about what one call costs in dollars - an estimate, the provider's bill is the truth. An
 # agent's call runs while its task stays within the limit he set (presspolicy.over; none set: it runs, as before). An Agent tools card's call
-# spends too, and is a write above: every priced call of it is his card already.
+# spends too, by its own price: his card, or a lookup within what that card lets one task spend (agentmarket.covered).
 SPENDS = {
     'image_generate': 0.05,      # one picture
     'kling_video': 0.50,         # one short clip
@@ -258,8 +258,8 @@ def kind_of(action, cfg: dict = None, tool: dict = None, store=None, tid=None) -
     `store`, `tid`: an AGENT'S OWN CALL, on that task - judged by his stored facts too: somebody else's code he has not pressed once is
     'unknown', and a call that takes its task past his spending limit is 'spend'. Without them it is what its line says: his saved source."""
     k = _kind(action, cfg, tool)
-    from . import agentmarket       # ...an Agent tools call its own catalogue priced at exactly 0 spends nothing: a read, by Taskuary's record
-    if k == 'send_connector' and agentmarket.free(store, action, cfg): k = 'read'
+    from . import agentmarket       # ...an Agent tools lookup that is free, or fits what its card lets one task spend: a read, by Taskuary's record
+    if k == 'send_connector' and agentmarket.covered(store, action, cfg, tid): k = 'read'
     if k != 'read' or store is None: return k
     from . import presspolicy as pp
     return 'unknown' if not pp.pressed(store, action, cfg) else 'spend' if pp.over(store, tid, action) else k

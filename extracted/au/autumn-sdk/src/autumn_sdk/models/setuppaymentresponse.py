@@ -900,6 +900,61 @@ class SetupPaymentCustomize(BaseModel):
         return m
 
 
+SetupPaymentIssueMethod = Literal[
+    "send",
+    "draft",
+]
+r"""Send releases the offer so the buyer can accept it immediately; draft leaves it in draft. Defaults to send."""
+
+
+class SetupPaymentMarketplaceModeTypedDict(TypedDict):
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
+
+    marketplace: Literal["aws"]
+    r"""The marketplace that issues the private offer."""
+    issue_method: NotRequired[SetupPaymentIssueMethod]
+    r"""Send releases the offer so the buyer can accept it immediately; draft leaves it in draft. Defaults to send."""
+    expires_in_days: NotRequired[int]
+    r"""How many days the buyer has to accept the offer. Defaults to the organization's default net terms, or 30."""
+    auto_renew: NotRequired[bool]
+    r"""Whether the offer renews automatically. Defaults to true; false omits the RenewalTerm so the agreement doesn't auto-renew."""
+
+
+class SetupPaymentMarketplaceMode(BaseModel):
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
+
+    marketplace: Annotated[
+        Annotated[Literal["aws"], AfterValidator(validate_const("aws"))],
+        pydantic.Field(alias="marketplace"),
+    ] = "aws"
+    r"""The marketplace that issues the private offer."""
+
+    issue_method: Optional[SetupPaymentIssueMethod] = "send"
+    r"""Send releases the offer so the buyer can accept it immediately; draft leaves it in draft. Defaults to send."""
+
+    expires_in_days: Optional[int] = None
+    r"""How many days the buyer has to accept the offer. Defaults to the organization's default net terms, or 30."""
+
+    auto_renew: Optional[bool] = None
+    r"""Whether the offer renews automatically. Defaults to true; false omits the RenewalTerm so the agreement doesn't auto-renew."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["issue_method", "expires_in_days", "auto_renew"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
 SetupPaymentEnablePlan = Literal[
     "on_payment",
     "on_finalize",
@@ -1696,6 +1751,8 @@ class SetupPaymentParamsTypedDict(TypedDict):
     r"""Charge today for billing periods that haven't started yet. Only the plan's base price is billed upfront; usage, prepaid quantities and seats keep billing every period."""
     customize: NotRequired[SetupPaymentCustomizeTypedDict]
     r"""Customize the plan to attach. Can override the price, items, licenses, free trial, or a combination."""
+    marketplace_mode: NotRequired[SetupPaymentMarketplaceModeTypedDict]
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
     enable_plan: NotRequired[SetupPaymentEnablePlan]
     r"""When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags."""
     proration_behavior: NotRequired[SetupPaymentProrationBehavior]
@@ -1776,6 +1833,9 @@ class SetupPaymentParams(BaseModel):
 
     customize: Optional[SetupPaymentCustomize] = None
     r"""Customize the plan to attach. Can override the price, items, licenses, free trial, or a combination."""
+
+    marketplace_mode: Optional[SetupPaymentMarketplaceMode] = None
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
 
     enable_plan: Optional[SetupPaymentEnablePlan] = None
     r"""When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags."""
@@ -1874,6 +1934,7 @@ class SetupPaymentParams(BaseModel):
                 "free_trial",
                 "bill_upfront",
                 "customize",
+                "marketplace_mode",
                 "enable_plan",
                 "proration_behavior",
                 "subscription_id",
@@ -2008,5 +2069,9 @@ except NameError:
     pass
 try:
     SetupPaymentCreditSchemaUpsertLicense1.model_rebuild()
+except NameError:
+    pass
+try:
+    SetupPaymentMarketplaceMode.model_rebuild()
 except NameError:
     pass

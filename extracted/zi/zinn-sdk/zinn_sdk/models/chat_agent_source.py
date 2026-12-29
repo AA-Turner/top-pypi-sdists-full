@@ -23,10 +23,12 @@ class ChatAgentSource:
         id (UUID):
         kind (ChatAgentSourceKind): `hosted_files` reads the site's own files off the box we host it on — available only
             on our own fleet, and the reason this product knows pages a crawler cannot reach. `crawl` fetches over HTTP and
-            works anywhere. `manual` is text you typed.
+            works anywhere. `manual` is text you typed. `qa` is one question and your answer to it.
         state (ChatAgentSourceState): ⛔ `pending` and `failed` are different facts. A source that was tried and could
             not be read says `failed` and carries `last_error`, so nobody waits for something that already stopped.
         title (str | Unset):
+        question (str | Unset): The question of a `qa` source, else empty.
+        text (str | Unset): The answer of a `qa` source, else empty.
         url (str | Unset):
         chunk_count (int | Unset):
         last_indexed_at (datetime.datetime | None | Unset): Null means never attempted — not the same as attempted and
@@ -38,6 +40,8 @@ class ChatAgentSource:
     kind: ChatAgentSourceKind
     state: ChatAgentSourceState
     title: str | Unset = UNSET
+    question: str | Unset = UNSET
+    text: str | Unset = UNSET
     url: str | Unset = UNSET
     chunk_count: int | Unset = UNSET
     last_indexed_at: datetime.datetime | None | Unset = UNSET
@@ -52,6 +56,10 @@ class ChatAgentSource:
         state = self.state.value
 
         title = self.title
+
+        question = self.question
+
+        text = self.text
 
         url = self.url
 
@@ -78,6 +86,10 @@ class ChatAgentSource:
         )
         if title is not UNSET:
             field_dict["title"] = title
+        if question is not UNSET:
+            field_dict["question"] = question
+        if text is not UNSET:
+            field_dict["text"] = text
         if url is not UNSET:
             field_dict["url"] = url
         if chunk_count is not UNSET:
@@ -99,6 +111,10 @@ class ChatAgentSource:
         state = ChatAgentSourceState(d.pop("state"))
 
         title = d.pop("title", UNSET)
+
+        question = d.pop("question", UNSET)
+
+        text = d.pop("text", UNSET)
 
         url = d.pop("url", UNSET)
 
@@ -128,6 +144,8 @@ class ChatAgentSource:
             kind=kind,
             state=state,
             title=title,
+            question=question,
+            text=text,
             url=url,
             chunk_count=chunk_count,
             last_indexed_at=last_indexed_at,

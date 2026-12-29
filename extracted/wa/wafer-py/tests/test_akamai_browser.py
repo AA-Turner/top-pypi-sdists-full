@@ -400,6 +400,22 @@ class TestBehavioralPageThenRefusal:
         assert site.solve() is True
         assert site.page.reload.call_count == 1
 
+    @pytest.mark.parametrize("timeout_ms,may_restart,starts_over", [
+        (90_000, True, True), (90_000, False, False), (11_000, True, False),
+    ])
+    def test_it_starts_over_in_a_fresh_context_while_it_may(
+        self, timeout_ms, may_restart, starts_over
+    ):
+        # homedepot.com's /c/ pages from Linux: 25 s went into each refused
+        # context, and the solve gave up after the first (2026-12-27). WebGL
+        # stays, as the site has refused browsers without it.
+        site = _Site([(200, _STUB), (403, _ACCESS_DENIED), (200, _REAL)])
+        site.page._wafer_may_restart = may_restart
+        assert site.solve(timeout_ms=timeout_ms) is not starts_over
+        assert (site.page._wafer_restart is True) is starts_over
+        assert site.page._wafer_restart_without_webgl is not True
+        assert site.page.reload.call_count == (0 if starts_over else 1)
+
     def test_a_refusal_that_survives_the_retry_ends_quickly(self):
         # It polled the denial for the rest of an 81s budget.
         site = _Site([(200, _STUB), (403, _ACCESS_DENIED), (403, _ACCESS_DENIED)])
@@ -524,6 +540,7 @@ class TestKasadaBehindTheBehavioralPage:
             [(200, _STUB), (429, self._KASADA), (200, _REAL)], posts_after=0
         )
         site.page.url = self._URL
+        site.page._wafer_may_restart = True
 
         def show(answer):
             status, site.html = answer

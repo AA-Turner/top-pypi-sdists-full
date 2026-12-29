@@ -5,15 +5,12 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 import pytest
 
-from shipmill import item_rules
-from shipmill.domain.items import triage_rows
+from shipmill.domain.items import item_rules, triage_rows
 from shipmill.forge import triage_queries
-from shipmill.state import triage as triage_state
 
 from . import triage_rules, verdicts, watch_out
 from .conftest import inited_checkout
@@ -21,11 +18,6 @@ from .test_triage_state import SCRIPT, depends_read, first_page, forward, open_i
 from .triage_out import as_lines
 
 pytestmark = pytest.mark.usefixtures("tmp_checkout")  # the command reads its checkout's settings (#3489)
-
-
-@pytest.fixture(scope="module")
-def ts() -> ModuleType:
-    return triage_state
 
 
 REPO = ("o", "r")

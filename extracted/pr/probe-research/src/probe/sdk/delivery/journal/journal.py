@@ -16,6 +16,7 @@ from ....foundation.durable import removal
 from ....foundation.os_backend import os_backend as oscompat
 from ....foundation.compose.compose import fold_parts
 from ....foundation.signal_safe import keep_handlers_out, log_on_caller
+from .failures.failed_runs import FailedRunFinder
 # scanning disabled: from .redaction import default_scrub, scrub_string, scrub_text
 # scanning disabled: from .stamp_scrub import scrub_body, scrub_envelope, scrub_op
 
@@ -131,6 +132,7 @@ class Journal(_JournalParts):
         self.failed_dir = self.dir / "failed"
         #: A big file's dead letters (`settle`), never the shared failed/, where an older release's retry would requeue one.
         self.multipart_failed_dir = self.dir / "multipart" / "failed"
+        self.failed_run_finder = FailedRunFinder(self.failed_dir, self.multipart_failed_dir)
         self.blobs_dir = self.dir / "blobs"
         #: Uploads queued before their credential scan (see `promote_waiting`). No earlier
         #: release reads it, so an older drainer sharing this journal never picks up

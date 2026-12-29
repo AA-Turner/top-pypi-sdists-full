@@ -35,6 +35,9 @@ class Billing(BaseSDK):
         invoice_mode: Optional[
             Union[models.AttachInvoiceMode, models.AttachInvoiceModeTypedDict]
         ] = None,
+        marketplace_mode: Optional[
+            Union[models.AttachMarketplaceMode, models.AttachMarketplaceModeTypedDict]
+        ] = None,
         enable_plan: Optional[models.AttachEnablePlan] = None,
         proration_behavior: Optional[models.AttachProrationBehavior] = None,
         redirect_mode: Optional[models.AttachAttachRedirectMode] = "if_required",
@@ -123,6 +126,7 @@ class Billing(BaseSDK):
         :param bill_upfront: Charge today for billing periods that haven't started yet. Only the plan's base price is billed upfront; usage, prepaid quantities and seats keep billing every period.
         :param customize: Customize the plan to attach. Can override the price, items, licenses, free trial, or a combination.
         :param invoice_mode: Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately. This uses Stripe's send_invoice collection method.
+        :param marketplace_mode: Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send.
         :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url.
@@ -188,6 +192,9 @@ class Billing(BaseSDK):
             ),
             invoice_mode=utils.get_pydantic_model(
                 invoice_mode, Optional[models.AttachInvoiceMode]
+            ),
+            marketplace_mode=utils.get_pydantic_model(
+                marketplace_mode, Optional[models.AttachMarketplaceMode]
             ),
             enable_plan=enable_plan,
             proration_behavior=proration_behavior,
@@ -326,6 +333,9 @@ class Billing(BaseSDK):
         invoice_mode: Optional[
             Union[models.AttachInvoiceMode, models.AttachInvoiceModeTypedDict]
         ] = None,
+        marketplace_mode: Optional[
+            Union[models.AttachMarketplaceMode, models.AttachMarketplaceModeTypedDict]
+        ] = None,
         enable_plan: Optional[models.AttachEnablePlan] = None,
         proration_behavior: Optional[models.AttachProrationBehavior] = None,
         redirect_mode: Optional[models.AttachAttachRedirectMode] = "if_required",
@@ -414,6 +424,7 @@ class Billing(BaseSDK):
         :param bill_upfront: Charge today for billing periods that haven't started yet. Only the plan's base price is billed upfront; usage, prepaid quantities and seats keep billing every period.
         :param customize: Customize the plan to attach. Can override the price, items, licenses, free trial, or a combination.
         :param invoice_mode: Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately. This uses Stripe's send_invoice collection method.
+        :param marketplace_mode: Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send.
         :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url.
@@ -479,6 +490,9 @@ class Billing(BaseSDK):
             ),
             invoice_mode=utils.get_pydantic_model(
                 invoice_mode, Optional[models.AttachInvoiceMode]
+            ),
+            marketplace_mode=utils.get_pydantic_model(
+                marketplace_mode, Optional[models.AttachMarketplaceMode]
             ),
             enable_plan=enable_plan,
             proration_behavior=proration_behavior,
@@ -629,6 +643,12 @@ class Billing(BaseSDK):
         billing_behavior: Optional[models.CreateScheduleBillingBehavior] = None,
         no_billing_changes: Optional[bool] = None,
         enable_plan_immediately: Optional[bool] = None,
+        marketplace_mode: Optional[
+            Union[
+                models.CreateScheduleMarketplaceMode,
+                models.CreateScheduleMarketplaceModeTypedDict,
+            ]
+        ] = None,
         preserve_add_ons: Optional[bool] = None,
         unscheduled_plans: Optional[
             Union[
@@ -658,6 +678,7 @@ class Billing(BaseSDK):
         :param billing_behavior: Whether to prorate the immediate phase. 'none' skips proration charges and credits, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades).
         :param no_billing_changes: If true, skips any billing changes for the schedule.
         :param enable_plan_immediately: If true, the immediate-phase cusProducts are activated immediately (and scheduled-phase cusProducts pre-inserted) even when payment is pending via Stripe checkout. The Autumn schedule rows are persisted on checkout.session.completed.
+        :param marketplace_mode: Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send.
         :param preserve_add_ons: Deprecated and ignored. Active plans the schedule does not list keep running until a listed plan in their group replaces them or the schedule ends.
         :param unscheduled_plans: Plans billed with the immediate phase that the schedule never expires or replaces. No phase may declare a plan in the same group and scope.
         :param retries: Override the default retry configuration for this method
@@ -694,6 +715,9 @@ class Billing(BaseSDK):
             billing_behavior=billing_behavior,
             no_billing_changes=no_billing_changes,
             enable_plan_immediately=enable_plan_immediately,
+            marketplace_mode=utils.get_pydantic_model(
+                marketplace_mode, Optional[models.CreateScheduleMarketplaceMode]
+            ),
             preserve_add_ons=preserve_add_ons,
             unscheduled_plans=utils.get_pydantic_model(
                 unscheduled_plans, Optional[List[models.CreateScheduleUnscheduledPlan]]
@@ -799,6 +823,12 @@ class Billing(BaseSDK):
         billing_behavior: Optional[models.CreateScheduleBillingBehavior] = None,
         no_billing_changes: Optional[bool] = None,
         enable_plan_immediately: Optional[bool] = None,
+        marketplace_mode: Optional[
+            Union[
+                models.CreateScheduleMarketplaceMode,
+                models.CreateScheduleMarketplaceModeTypedDict,
+            ]
+        ] = None,
         preserve_add_ons: Optional[bool] = None,
         unscheduled_plans: Optional[
             Union[
@@ -828,6 +858,7 @@ class Billing(BaseSDK):
         :param billing_behavior: Whether to prorate the immediate phase. 'none' skips proration charges and credits, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades).
         :param no_billing_changes: If true, skips any billing changes for the schedule.
         :param enable_plan_immediately: If true, the immediate-phase cusProducts are activated immediately (and scheduled-phase cusProducts pre-inserted) even when payment is pending via Stripe checkout. The Autumn schedule rows are persisted on checkout.session.completed.
+        :param marketplace_mode: Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send.
         :param preserve_add_ons: Deprecated and ignored. Active plans the schedule does not list keep running until a listed plan in their group replaces them or the schedule ends.
         :param unscheduled_plans: Plans billed with the immediate phase that the schedule never expires or replaces. No phase may declare a plan in the same group and scope.
         :param retries: Override the default retry configuration for this method
@@ -864,6 +895,9 @@ class Billing(BaseSDK):
             billing_behavior=billing_behavior,
             no_billing_changes=no_billing_changes,
             enable_plan_immediately=enable_plan_immediately,
+            marketplace_mode=utils.get_pydantic_model(
+                marketplace_mode, Optional[models.CreateScheduleMarketplaceMode]
+            ),
             preserve_add_ons=preserve_add_ons,
             unscheduled_plans=utils.get_pydantic_model(
                 unscheduled_plans, Optional[List[models.CreateScheduleUnscheduledPlan]]
@@ -951,6 +985,12 @@ class Billing(BaseSDK):
         invoice_mode: Optional[
             Union[models.MultiAttachInvoiceMode, models.MultiAttachInvoiceModeTypedDict]
         ] = None,
+        marketplace_mode: Optional[
+            Union[
+                models.MultiAttachMarketplaceMode,
+                models.MultiAttachMarketplaceModeTypedDict,
+            ]
+        ] = None,
         discounts: Optional[
             Union[
                 List[models.MultiAttachAttachDiscount],
@@ -986,6 +1026,7 @@ class Billing(BaseSDK):
         :param starts_at: Unix timestamp in milliseconds for backdating every plan in this multi-attach.
         :param currency: Currency to bill this multi-attach in (e.g. usd, eur). Must match the customer's currency if they are already locked to one, and every plan must offer a paid price in it. Defaults to the customer's currency, then the org default.
         :param invoice_mode: Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately.
+        :param marketplace_mode: Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send.
         :param discounts: List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code.
         :param billing_behavior: How to handle billing. 'prorate_immediately' charges/credits prorated amounts now, 'none' does not charge/credit anything, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param success_url: URL to redirect to after successful checkout.
@@ -1022,6 +1063,9 @@ class Billing(BaseSDK):
             currency=currency,
             invoice_mode=utils.get_pydantic_model(
                 invoice_mode, Optional[models.MultiAttachInvoiceMode]
+            ),
+            marketplace_mode=utils.get_pydantic_model(
+                marketplace_mode, Optional[models.MultiAttachMarketplaceMode]
             ),
             discounts=utils.get_pydantic_model(
                 discounts, Optional[List[models.MultiAttachAttachDiscount]]
@@ -1119,6 +1163,12 @@ class Billing(BaseSDK):
         invoice_mode: Optional[
             Union[models.MultiAttachInvoiceMode, models.MultiAttachInvoiceModeTypedDict]
         ] = None,
+        marketplace_mode: Optional[
+            Union[
+                models.MultiAttachMarketplaceMode,
+                models.MultiAttachMarketplaceModeTypedDict,
+            ]
+        ] = None,
         discounts: Optional[
             Union[
                 List[models.MultiAttachAttachDiscount],
@@ -1154,6 +1204,7 @@ class Billing(BaseSDK):
         :param starts_at: Unix timestamp in milliseconds for backdating every plan in this multi-attach.
         :param currency: Currency to bill this multi-attach in (e.g. usd, eur). Must match the customer's currency if they are already locked to one, and every plan must offer a paid price in it. Defaults to the customer's currency, then the org default.
         :param invoice_mode: Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately.
+        :param marketplace_mode: Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send.
         :param discounts: List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code.
         :param billing_behavior: How to handle billing. 'prorate_immediately' charges/credits prorated amounts now, 'none' does not charge/credit anything, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param success_url: URL to redirect to after successful checkout.
@@ -1190,6 +1241,9 @@ class Billing(BaseSDK):
             currency=currency,
             invoice_mode=utils.get_pydantic_model(
                 invoice_mode, Optional[models.MultiAttachInvoiceMode]
+            ),
+            marketplace_mode=utils.get_pydantic_model(
+                marketplace_mode, Optional[models.MultiAttachMarketplaceMode]
             ),
             discounts=utils.get_pydantic_model(
                 discounts, Optional[List[models.MultiAttachAttachDiscount]]
@@ -1302,6 +1356,12 @@ class Billing(BaseSDK):
                 models.PreviewAttachInvoiceModeTypedDict,
             ]
         ] = None,
+        marketplace_mode: Optional[
+            Union[
+                models.PreviewAttachMarketplaceMode,
+                models.PreviewAttachMarketplaceModeTypedDict,
+            ]
+        ] = None,
         enable_plan: Optional[models.PreviewAttachEnablePlan] = None,
         proration_behavior: Optional[models.PreviewAttachProrationBehavior] = None,
         redirect_mode: Optional[models.PreviewAttachAttachRedirectMode] = "if_required",
@@ -1410,6 +1470,7 @@ class Billing(BaseSDK):
         :param bill_upfront: Charge today for billing periods that haven't started yet. Only the plan's base price is billed upfront; usage, prepaid quantities and seats keep billing every period.
         :param customize: Customize the plan to attach. Can override the price, items, licenses, free trial, or a combination.
         :param invoice_mode: Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately. This uses Stripe's send_invoice collection method.
+        :param marketplace_mode: Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send.
         :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url.
@@ -1476,6 +1537,9 @@ class Billing(BaseSDK):
             ),
             invoice_mode=utils.get_pydantic_model(
                 invoice_mode, Optional[models.PreviewAttachInvoiceMode]
+            ),
+            marketplace_mode=utils.get_pydantic_model(
+                marketplace_mode, Optional[models.PreviewAttachMarketplaceMode]
             ),
             enable_plan=enable_plan,
             proration_behavior=proration_behavior,
@@ -1623,6 +1687,12 @@ class Billing(BaseSDK):
                 models.PreviewAttachInvoiceModeTypedDict,
             ]
         ] = None,
+        marketplace_mode: Optional[
+            Union[
+                models.PreviewAttachMarketplaceMode,
+                models.PreviewAttachMarketplaceModeTypedDict,
+            ]
+        ] = None,
         enable_plan: Optional[models.PreviewAttachEnablePlan] = None,
         proration_behavior: Optional[models.PreviewAttachProrationBehavior] = None,
         redirect_mode: Optional[models.PreviewAttachAttachRedirectMode] = "if_required",
@@ -1731,6 +1801,7 @@ class Billing(BaseSDK):
         :param bill_upfront: Charge today for billing periods that haven't started yet. Only the plan's base price is billed upfront; usage, prepaid quantities and seats keep billing every period.
         :param customize: Customize the plan to attach. Can override the price, items, licenses, free trial, or a combination.
         :param invoice_mode: Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately. This uses Stripe's send_invoice collection method.
+        :param marketplace_mode: Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send.
         :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url.
@@ -1797,6 +1868,9 @@ class Billing(BaseSDK):
             ),
             invoice_mode=utils.get_pydantic_model(
                 invoice_mode, Optional[models.PreviewAttachInvoiceMode]
+            ),
+            marketplace_mode=utils.get_pydantic_model(
+                marketplace_mode, Optional[models.PreviewAttachMarketplaceMode]
             ),
             enable_plan=enable_plan,
             proration_behavior=proration_behavior,
@@ -1933,6 +2007,12 @@ class Billing(BaseSDK):
                 models.PreviewMultiAttachInvoiceModeTypedDict,
             ]
         ] = None,
+        marketplace_mode: Optional[
+            Union[
+                models.PreviewMultiAttachMarketplaceMode,
+                models.PreviewMultiAttachMarketplaceModeTypedDict,
+            ]
+        ] = None,
         discounts: Optional[
             Union[
                 List[models.PreviewMultiAttachAttachDiscount],
@@ -1973,6 +2053,7 @@ class Billing(BaseSDK):
         :param starts_at: Unix timestamp in milliseconds for backdating every plan in this multi-attach.
         :param currency: Currency to bill this multi-attach in (e.g. usd, eur). Must match the customer's currency if they are already locked to one, and every plan must offer a paid price in it. Defaults to the customer's currency, then the org default.
         :param invoice_mode: Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately.
+        :param marketplace_mode: Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send.
         :param discounts: List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code.
         :param billing_behavior: How to handle billing. 'prorate_immediately' charges/credits prorated amounts now, 'none' does not charge/credit anything, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param success_url: URL to redirect to after successful checkout.
@@ -2009,6 +2090,9 @@ class Billing(BaseSDK):
             currency=currency,
             invoice_mode=utils.get_pydantic_model(
                 invoice_mode, Optional[models.PreviewMultiAttachInvoiceMode]
+            ),
+            marketplace_mode=utils.get_pydantic_model(
+                marketplace_mode, Optional[models.PreviewMultiAttachMarketplaceMode]
             ),
             discounts=utils.get_pydantic_model(
                 discounts, Optional[List[models.PreviewMultiAttachAttachDiscount]]
@@ -2110,6 +2194,12 @@ class Billing(BaseSDK):
                 models.PreviewMultiAttachInvoiceModeTypedDict,
             ]
         ] = None,
+        marketplace_mode: Optional[
+            Union[
+                models.PreviewMultiAttachMarketplaceMode,
+                models.PreviewMultiAttachMarketplaceModeTypedDict,
+            ]
+        ] = None,
         discounts: Optional[
             Union[
                 List[models.PreviewMultiAttachAttachDiscount],
@@ -2150,6 +2240,7 @@ class Billing(BaseSDK):
         :param starts_at: Unix timestamp in milliseconds for backdating every plan in this multi-attach.
         :param currency: Currency to bill this multi-attach in (e.g. usd, eur). Must match the customer's currency if they are already locked to one, and every plan must offer a paid price in it. Defaults to the customer's currency, then the org default.
         :param invoice_mode: Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately.
+        :param marketplace_mode: Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send.
         :param discounts: List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code.
         :param billing_behavior: How to handle billing. 'prorate_immediately' charges/credits prorated amounts now, 'none' does not charge/credit anything, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param success_url: URL to redirect to after successful checkout.
@@ -2186,6 +2277,9 @@ class Billing(BaseSDK):
             currency=currency,
             invoice_mode=utils.get_pydantic_model(
                 invoice_mode, Optional[models.PreviewMultiAttachInvoiceMode]
+            ),
+            marketplace_mode=utils.get_pydantic_model(
+                marketplace_mode, Optional[models.PreviewMultiAttachMarketplaceMode]
             ),
             discounts=utils.get_pydantic_model(
                 discounts, Optional[List[models.PreviewMultiAttachAttachDiscount]]
@@ -2298,6 +2392,12 @@ class Billing(BaseSDK):
                 models.BillingUpdateInvoiceModeTypedDict,
             ]
         ] = None,
+        marketplace_mode: Optional[
+            Union[
+                models.BillingUpdateMarketplaceMode,
+                models.BillingUpdateMarketplaceModeTypedDict,
+            ]
+        ] = None,
         enable_plan: Optional[models.BillingUpdateEnablePlan] = None,
         proration_behavior: Optional[models.BillingUpdateProrationBehavior] = None,
         redirect_mode: Optional[models.BillingUpdateRedirectMode] = "if_required",
@@ -2386,6 +2486,7 @@ class Billing(BaseSDK):
         :param bill_upfront: Charge today for billing periods that haven't started yet. Only the plan's base price is billed upfront; usage, prepaid quantities and seats keep billing every period.
         :param customize: Customize the plan to attach. Can override the price, items, licenses, free trial, or a combination.
         :param invoice_mode: Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately. This uses Stripe's send_invoice collection method.
+        :param marketplace_mode: Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send.
         :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects.
@@ -2440,6 +2541,9 @@ class Billing(BaseSDK):
             ),
             invoice_mode=utils.get_pydantic_model(
                 invoice_mode, Optional[models.BillingUpdateInvoiceMode]
+            ),
+            marketplace_mode=utils.get_pydantic_model(
+                marketplace_mode, Optional[models.BillingUpdateMarketplaceMode]
             ),
             enable_plan=enable_plan,
             proration_behavior=proration_behavior,
@@ -2574,6 +2678,12 @@ class Billing(BaseSDK):
                 models.BillingUpdateInvoiceModeTypedDict,
             ]
         ] = None,
+        marketplace_mode: Optional[
+            Union[
+                models.BillingUpdateMarketplaceMode,
+                models.BillingUpdateMarketplaceModeTypedDict,
+            ]
+        ] = None,
         enable_plan: Optional[models.BillingUpdateEnablePlan] = None,
         proration_behavior: Optional[models.BillingUpdateProrationBehavior] = None,
         redirect_mode: Optional[models.BillingUpdateRedirectMode] = "if_required",
@@ -2662,6 +2772,7 @@ class Billing(BaseSDK):
         :param bill_upfront: Charge today for billing periods that haven't started yet. Only the plan's base price is billed upfront; usage, prepaid quantities and seats keep billing every period.
         :param customize: Customize the plan to attach. Can override the price, items, licenses, free trial, or a combination.
         :param invoice_mode: Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately. This uses Stripe's send_invoice collection method.
+        :param marketplace_mode: Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send.
         :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects.
@@ -2716,6 +2827,9 @@ class Billing(BaseSDK):
             ),
             invoice_mode=utils.get_pydantic_model(
                 invoice_mode, Optional[models.BillingUpdateInvoiceMode]
+            ),
+            marketplace_mode=utils.get_pydantic_model(
+                marketplace_mode, Optional[models.BillingUpdateMarketplaceMode]
             ),
             enable_plan=enable_plan,
             proration_behavior=proration_behavior,
@@ -2850,6 +2964,12 @@ class Billing(BaseSDK):
                 models.PreviewUpdateInvoiceModeTypedDict,
             ]
         ] = None,
+        marketplace_mode: Optional[
+            Union[
+                models.PreviewUpdateMarketplaceMode,
+                models.PreviewUpdateMarketplaceModeTypedDict,
+            ]
+        ] = None,
         enable_plan: Optional[models.PreviewUpdateEnablePlan] = None,
         proration_behavior: Optional[models.PreviewUpdateProrationBehavior] = None,
         redirect_mode: Optional[models.PreviewUpdateRedirectMode] = "if_required",
@@ -2938,6 +3058,7 @@ class Billing(BaseSDK):
         :param bill_upfront: Charge today for billing periods that haven't started yet. Only the plan's base price is billed upfront; usage, prepaid quantities and seats keep billing every period.
         :param customize: Customize the plan to attach. Can override the price, items, licenses, free trial, or a combination.
         :param invoice_mode: Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately. This uses Stripe's send_invoice collection method.
+        :param marketplace_mode: Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send.
         :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects.
@@ -2993,6 +3114,9 @@ class Billing(BaseSDK):
             ),
             invoice_mode=utils.get_pydantic_model(
                 invoice_mode, Optional[models.PreviewUpdateInvoiceMode]
+            ),
+            marketplace_mode=utils.get_pydantic_model(
+                marketplace_mode, Optional[models.PreviewUpdateMarketplaceMode]
             ),
             enable_plan=enable_plan,
             proration_behavior=proration_behavior,
@@ -3127,6 +3251,12 @@ class Billing(BaseSDK):
                 models.PreviewUpdateInvoiceModeTypedDict,
             ]
         ] = None,
+        marketplace_mode: Optional[
+            Union[
+                models.PreviewUpdateMarketplaceMode,
+                models.PreviewUpdateMarketplaceModeTypedDict,
+            ]
+        ] = None,
         enable_plan: Optional[models.PreviewUpdateEnablePlan] = None,
         proration_behavior: Optional[models.PreviewUpdateProrationBehavior] = None,
         redirect_mode: Optional[models.PreviewUpdateRedirectMode] = "if_required",
@@ -3215,6 +3345,7 @@ class Billing(BaseSDK):
         :param bill_upfront: Charge today for billing periods that haven't started yet. Only the plan's base price is billed upfront; usage, prepaid quantities and seats keep billing every period.
         :param customize: Customize the plan to attach. Can override the price, items, licenses, free trial, or a combination.
         :param invoice_mode: Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately. This uses Stripe's send_invoice collection method.
+        :param marketplace_mode: Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send.
         :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects.
@@ -3270,6 +3401,9 @@ class Billing(BaseSDK):
             ),
             invoice_mode=utils.get_pydantic_model(
                 invoice_mode, Optional[models.PreviewUpdateInvoiceMode]
+            ),
+            marketplace_mode=utils.get_pydantic_model(
+                marketplace_mode, Optional[models.PreviewUpdateMarketplaceMode]
             ),
             enable_plan=enable_plan,
             proration_behavior=proration_behavior,
@@ -4023,6 +4157,12 @@ class Billing(BaseSDK):
         customize: Optional[
             Union[models.SetupPaymentCustomize, models.SetupPaymentCustomizeTypedDict]
         ] = None,
+        marketplace_mode: Optional[
+            Union[
+                models.SetupPaymentMarketplaceMode,
+                models.SetupPaymentMarketplaceModeTypedDict,
+            ]
+        ] = None,
         enable_plan: Optional[models.SetupPaymentEnablePlan] = None,
         proration_behavior: Optional[models.SetupPaymentProrationBehavior] = None,
         subscription_id: Optional[str] = None,
@@ -4122,6 +4262,7 @@ class Billing(BaseSDK):
         :param free_trial: Free trial for this plan. A shorthand for customize.free_trial, which takes precedence when both are given.
         :param bill_upfront: Charge today for billing periods that haven't started yet. Only the plan's base price is billed upfront; usage, prepaid quantities and seats keep billing every period.
         :param customize: Customize the plan to attach. Can override the price, items, licenses, free trial, or a combination.
+        :param marketplace_mode: Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send.
         :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param subscription_id: A unique ID to identify this subscription. Can be used to target specific subscriptions in update operations when a customer has multiple products with the same plan.
@@ -4180,6 +4321,9 @@ class Billing(BaseSDK):
             ),
             customize=utils.get_pydantic_model(
                 customize, Optional[models.SetupPaymentCustomize]
+            ),
+            marketplace_mode=utils.get_pydantic_model(
+                marketplace_mode, Optional[models.SetupPaymentMarketplaceMode]
             ),
             enable_plan=enable_plan,
             proration_behavior=proration_behavior,
@@ -4316,6 +4460,12 @@ class Billing(BaseSDK):
         customize: Optional[
             Union[models.SetupPaymentCustomize, models.SetupPaymentCustomizeTypedDict]
         ] = None,
+        marketplace_mode: Optional[
+            Union[
+                models.SetupPaymentMarketplaceMode,
+                models.SetupPaymentMarketplaceModeTypedDict,
+            ]
+        ] = None,
         enable_plan: Optional[models.SetupPaymentEnablePlan] = None,
         proration_behavior: Optional[models.SetupPaymentProrationBehavior] = None,
         subscription_id: Optional[str] = None,
@@ -4415,6 +4565,7 @@ class Billing(BaseSDK):
         :param free_trial: Free trial for this plan. A shorthand for customize.free_trial, which takes precedence when both are given.
         :param bill_upfront: Charge today for billing periods that haven't started yet. Only the plan's base price is billed upfront; usage, prepaid quantities and seats keep billing every period.
         :param customize: Customize the plan to attach. Can override the price, items, licenses, free trial, or a combination.
+        :param marketplace_mode: Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send.
         :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param subscription_id: A unique ID to identify this subscription. Can be used to target specific subscriptions in update operations when a customer has multiple products with the same plan.
@@ -4473,6 +4624,9 @@ class Billing(BaseSDK):
             ),
             customize=utils.get_pydantic_model(
                 customize, Optional[models.SetupPaymentCustomize]
+            ),
+            marketplace_mode=utils.get_pydantic_model(
+                marketplace_mode, Optional[models.SetupPaymentMarketplaceMode]
             ),
             enable_plan=enable_plan,
             proration_behavior=proration_behavior,
@@ -5224,6 +5378,11 @@ class Billing(BaseSDK):
         redirect_mode: Optional[models.SetPlansRedirectMode] = "if_required",
         no_billing_changes: Optional[bool] = None,
         enable_plan_immediately: Optional[bool] = None,
+        marketplace_mode: Optional[
+            Union[
+                models.SetPlansMarketplaceMode, models.SetPlansMarketplaceModeTypedDict
+            ]
+        ] = None,
         preserve_add_ons: Optional[bool] = None,
         unscheduled_plans: Optional[
             Union[
@@ -5316,6 +5475,7 @@ class Billing(BaseSDK):
         :param redirect_mode: Controls when to return a checkout URL for the immediate phase. 'always' forces a confirmation or checkout flow, 'if_required' only redirects when needed, and 'never' disables redirects.
         :param no_billing_changes: If true, skips any billing changes for the schedule.
         :param enable_plan_immediately: Deprecated: use enable_plan. If true, the first phase's plans are activated before payment: on a future first phase starts_at they are usable now and first billed on that date, in invoice mode once the invoice is finalized, and with Stripe checkout before the customer completes the hosted form. Ignored when enable_plan is set.
+        :param marketplace_mode: Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send.
         :param preserve_add_ons: Deprecated and ignored. Active plans the schedule does not list keep running until a listed plan in their group replaces them or the schedule ends.
         :param unscheduled_plans: Plans billed with the immediate phase that the schedule never expires or replaces. No phase may declare a plan in the same group and scope.
         :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
@@ -5375,6 +5535,9 @@ class Billing(BaseSDK):
             redirect_mode=redirect_mode,
             no_billing_changes=no_billing_changes,
             enable_plan_immediately=enable_plan_immediately,
+            marketplace_mode=utils.get_pydantic_model(
+                marketplace_mode, Optional[models.SetPlansMarketplaceMode]
+            ),
             preserve_add_ons=preserve_add_ons,
             unscheduled_plans=utils.get_pydantic_model(
                 unscheduled_plans, Optional[List[models.SetPlansUnscheduledPlan]]
@@ -5513,6 +5676,11 @@ class Billing(BaseSDK):
         redirect_mode: Optional[models.SetPlansRedirectMode] = "if_required",
         no_billing_changes: Optional[bool] = None,
         enable_plan_immediately: Optional[bool] = None,
+        marketplace_mode: Optional[
+            Union[
+                models.SetPlansMarketplaceMode, models.SetPlansMarketplaceModeTypedDict
+            ]
+        ] = None,
         preserve_add_ons: Optional[bool] = None,
         unscheduled_plans: Optional[
             Union[
@@ -5605,6 +5773,7 @@ class Billing(BaseSDK):
         :param redirect_mode: Controls when to return a checkout URL for the immediate phase. 'always' forces a confirmation or checkout flow, 'if_required' only redirects when needed, and 'never' disables redirects.
         :param no_billing_changes: If true, skips any billing changes for the schedule.
         :param enable_plan_immediately: Deprecated: use enable_plan. If true, the first phase's plans are activated before payment: on a future first phase starts_at they are usable now and first billed on that date, in invoice mode once the invoice is finalized, and with Stripe checkout before the customer completes the hosted form. Ignored when enable_plan is set.
+        :param marketplace_mode: Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send.
         :param preserve_add_ons: Deprecated and ignored. Active plans the schedule does not list keep running until a listed plan in their group replaces them or the schedule ends.
         :param unscheduled_plans: Plans billed with the immediate phase that the schedule never expires or replaces. No phase may declare a plan in the same group and scope.
         :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
@@ -5664,6 +5833,9 @@ class Billing(BaseSDK):
             redirect_mode=redirect_mode,
             no_billing_changes=no_billing_changes,
             enable_plan_immediately=enable_plan_immediately,
+            marketplace_mode=utils.get_pydantic_model(
+                marketplace_mode, Optional[models.SetPlansMarketplaceMode]
+            ),
             preserve_add_ons=preserve_add_ons,
             unscheduled_plans=utils.get_pydantic_model(
                 unscheduled_plans, Optional[List[models.SetPlansUnscheduledPlan]]
@@ -5807,6 +5979,12 @@ class Billing(BaseSDK):
         redirect_mode: Optional[models.PreviewSetPlansRedirectMode] = "if_required",
         no_billing_changes: Optional[bool] = None,
         enable_plan_immediately: Optional[bool] = None,
+        marketplace_mode: Optional[
+            Union[
+                models.PreviewSetPlansMarketplaceMode,
+                models.PreviewSetPlansMarketplaceModeTypedDict,
+            ]
+        ] = None,
         preserve_add_ons: Optional[bool] = None,
         unscheduled_plans: Optional[
             Union[
@@ -5914,6 +6092,7 @@ class Billing(BaseSDK):
         :param redirect_mode: Controls when to return a checkout URL for the immediate phase. 'always' forces a confirmation or checkout flow, 'if_required' only redirects when needed, and 'never' disables redirects.
         :param no_billing_changes: If true, skips any billing changes for the schedule.
         :param enable_plan_immediately: Deprecated: use enable_plan. If true, the first phase's plans are activated before payment: on a future first phase starts_at they are usable now and first billed on that date, in invoice mode once the invoice is finalized, and with Stripe checkout before the customer completes the hosted form. Ignored when enable_plan is set.
+        :param marketplace_mode: Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send.
         :param preserve_add_ons: Deprecated and ignored. Active plans the schedule does not list keep running until a listed plan in their group replaces them or the schedule ends.
         :param unscheduled_plans: Plans billed with the immediate phase that the schedule never expires or replaces. No phase may declare a plan in the same group and scope.
         :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
@@ -5974,6 +6153,9 @@ class Billing(BaseSDK):
             redirect_mode=redirect_mode,
             no_billing_changes=no_billing_changes,
             enable_plan_immediately=enable_plan_immediately,
+            marketplace_mode=utils.get_pydantic_model(
+                marketplace_mode, Optional[models.PreviewSetPlansMarketplaceMode]
+            ),
             preserve_add_ons=preserve_add_ons,
             unscheduled_plans=utils.get_pydantic_model(
                 unscheduled_plans, Optional[List[models.PreviewSetPlansUnscheduledPlan]]
@@ -6122,6 +6304,12 @@ class Billing(BaseSDK):
         redirect_mode: Optional[models.PreviewSetPlansRedirectMode] = "if_required",
         no_billing_changes: Optional[bool] = None,
         enable_plan_immediately: Optional[bool] = None,
+        marketplace_mode: Optional[
+            Union[
+                models.PreviewSetPlansMarketplaceMode,
+                models.PreviewSetPlansMarketplaceModeTypedDict,
+            ]
+        ] = None,
         preserve_add_ons: Optional[bool] = None,
         unscheduled_plans: Optional[
             Union[
@@ -6229,6 +6417,7 @@ class Billing(BaseSDK):
         :param redirect_mode: Controls when to return a checkout URL for the immediate phase. 'always' forces a confirmation or checkout flow, 'if_required' only redirects when needed, and 'never' disables redirects.
         :param no_billing_changes: If true, skips any billing changes for the schedule.
         :param enable_plan_immediately: Deprecated: use enable_plan. If true, the first phase's plans are activated before payment: on a future first phase starts_at they are usable now and first billed on that date, in invoice mode once the invoice is finalized, and with Stripe checkout before the customer completes the hosted form. Ignored when enable_plan is set.
+        :param marketplace_mode: Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send.
         :param preserve_add_ons: Deprecated and ignored. Active plans the schedule does not list keep running until a listed plan in their group replaces them or the schedule ends.
         :param unscheduled_plans: Plans billed with the immediate phase that the schedule never expires or replaces. No phase may declare a plan in the same group and scope.
         :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
@@ -6289,6 +6478,9 @@ class Billing(BaseSDK):
             redirect_mode=redirect_mode,
             no_billing_changes=no_billing_changes,
             enable_plan_immediately=enable_plan_immediately,
+            marketplace_mode=utils.get_pydantic_model(
+                marketplace_mode, Optional[models.PreviewSetPlansMarketplaceMode]
+            ),
             preserve_add_ons=preserve_add_ons,
             unscheduled_plans=utils.get_pydantic_model(
                 unscheduled_plans, Optional[List[models.PreviewSetPlansUnscheduledPlan]]

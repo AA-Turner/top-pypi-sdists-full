@@ -53,6 +53,7 @@ __all__ = (
     "EmbeddingModelTypeType",
     "EnabledOrDisabledStateType",
     "EnrichmentStrategyMethodType",
+    "FieldTypeType",
     "FlowConnectionTypeType",
     "FlowNodeIODataTypeType",
     "FlowNodeInputCategoryType",
@@ -114,6 +115,7 @@ __all__ = (
     "RetrievalInstructionLastTransitionStatusType",
     "RetrievalInstructionStatusType",
     "SalesforceAuthTypeType",
+    "SearchableStatusType",
     "ServiceName",
     "SharePointAuthTypeType",
     "SharePointHostTypeType",
@@ -122,6 +124,7 @@ __all__ = (
     "SupplementalDataStorageLocationTypeType",
     "SupportedLanguagesType",
     "TypeType",
+    "UserContextModeForRetrievalType",
     "VectorSearchRerankingConfigurationTypeType",
     "VpcConfigurationStatusType",
     "VpcProtocolType",
@@ -202,6 +205,7 @@ EmbeddingDataTypeType = Literal["BINARY", "FLOAT32"]
 EmbeddingModelTypeType = Literal["CUSTOM", "MANAGED"]
 EnabledOrDisabledStateType = Literal["DISABLED", "ENABLED"]
 EnrichmentStrategyMethodType = Literal["CHUNK_ENTITY_EXTRACTION"]
+FieldTypeType = Literal["STRING", "STRING_LIST"]
 FlowConnectionTypeType = Literal["Conditional", "Data"]
 FlowNodeIODataTypeType = Literal["Array", "Boolean", "Number", "Object", "String"]
 FlowNodeInputCategoryType = Literal["ExitLoop", "LoopCondition", "ReturnValueToLoopStart"]
@@ -350,6 +354,7 @@ RetrievalInstructionLastTransitionStatusType = Literal[
 ]
 RetrievalInstructionStatusType = Literal["ACTIVE", "INACTIVE"]
 SalesforceAuthTypeType = Literal["OAUTH2_CLIENT_CREDENTIALS"]
+SearchableStatusType = Literal["DISABLED", "ENABLED"]
 SharePointAuthTypeType = Literal[
     "OAUTH2_CLIENT_CREDENTIALS", "OAUTH2_SHAREPOINT_APP_ONLY_CLIENT_CREDENTIALS"
 ]
@@ -359,6 +364,9 @@ StepTypeType = Literal["POST_CHUNKING"]
 SupplementalDataStorageLocationTypeType = Literal["S3"]
 SupportedLanguagesType = Literal["Python_3"]
 TypeType = Literal["array", "boolean", "integer", "number", "string"]
+UserContextModeForRetrievalType = Literal[
+    "API_INPUT_ONLY", "IDENTITY_ENHANCED_SESSION", "IDENTITY_ENHANCED_SESSION_ELSE_API_INPUT"
+]
 VectorSearchRerankingConfigurationTypeType = Literal["BEDROCK_RERANKING_MODEL"]
 VpcConfigurationStatusType = Literal[
     "CREATED", "CREATE_FAILED", "CREATING", "DELETE_FAILED", "DELETING"
@@ -368,22 +376,28 @@ VpcResolutionModeType = Literal["IN_VPC", "PUBLIC"]
 WebScopeTypeType = Literal["HOST_ONLY", "SUBDOMAINS"]
 AgentsforBedrockServiceName = Literal["bedrock-agent"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -393,18 +407,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -437,6 +454,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -475,9 +493,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -515,6 +538,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -658,17 +682,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -724,7 +752,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -764,6 +794,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",

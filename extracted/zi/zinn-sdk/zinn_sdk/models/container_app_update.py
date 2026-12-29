@@ -38,11 +38,15 @@ class ContainerAppUpdate:
             plan feature: on the free plan a non-empty list is 402 `free_no_processes`. A change cuts a new release.
         health_email (bool | Unset): Turn the weekly health e-mail for this app on or off. Cuts no new release.
         pr_previews (bool | Unset): Turn preview deploys per pull request on or off. Cuts no new release. Off also
-            removes the app's open preview apps at once.
+            removes the app's open preview apps at once. Previews only run in Nuremberg: turning them on for an app in
+            another location is refused with `previews_location`.
         maintenance (bool | Unset): Maintenance mode on or off (ZDQ-04 S4). Only the app's addresses move: on, they
             answer the "down for maintenance" page (503, `Retry-After: 300`, noindex) while the app keeps running; off, they
             point back at the app. Cuts no new release and restarts nothing. A stopped app keeps its paused page; a sleeping
             app is not woken by visitors.
+        flood_guard (bool | Unset): Flood Guard on or off: limits how many requests one visitor can make (see
+            `flood_guard_limit` on the app). Cuts no new release and restarts nothing. Another service that calls the app,
+            such as a payment provider, is limited in the same way.
     """
 
     name: str | Unset = UNSET
@@ -56,6 +60,7 @@ class ContainerAppUpdate:
     health_email: bool | Unset = UNSET
     pr_previews: bool | Unset = UNSET
     maintenance: bool | Unset = UNSET
+    flood_guard: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -92,6 +97,8 @@ class ContainerAppUpdate:
 
         maintenance = self.maintenance
 
+        flood_guard = self.flood_guard
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -117,6 +124,8 @@ class ContainerAppUpdate:
             field_dict["pr_previews"] = pr_previews
         if maintenance is not UNSET:
             field_dict["maintenance"] = maintenance
+        if flood_guard is not UNSET:
+            field_dict["flood_guard"] = flood_guard
 
         return field_dict
 
@@ -166,6 +175,8 @@ class ContainerAppUpdate:
 
         maintenance = d.pop("maintenance", UNSET)
 
+        flood_guard = d.pop("flood_guard", UNSET)
+
         container_app_update = cls(
             name=name,
             port=port,
@@ -178,6 +189,7 @@ class ContainerAppUpdate:
             health_email=health_email,
             pr_previews=pr_previews,
             maintenance=maintenance,
+            flood_guard=flood_guard,
         )
 
         container_app_update.additional_properties = d

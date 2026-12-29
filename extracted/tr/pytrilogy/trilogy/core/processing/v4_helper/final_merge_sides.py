@@ -20,7 +20,11 @@ from .grain_contract import (
 )
 from .join_plan_model import JoinPlan
 from .models import GroupAttrs
-from .parent_folds import _fold_constant_parents, _fold_passthrough_parents
+from .parent_folds import (
+    _fold_constant_parents,
+    _fold_into_own_projection,
+    _fold_passthrough_parents,
+)
 from .planned_key_sides import (
     _held_columns,
     _origin_group,
@@ -139,6 +143,14 @@ class _FoldSides:
         )
 
 
+def _partial_columns(node: StrategyNode) -> set[str]:
+    """What `node` holds only some members of: a merge that declines a span
+    says so once resolved (`merge_node_outputs._declined_partials`)."""
+    return {
+        c.address for c in (*node.partial_concepts, *node.resolve().partial_concepts)
+    }
+
+
 def _fold_stand_in(sides: _FoldSides, idx: int, dropped: set[int]) -> int | None:
     """The survivor contributor `idx` folds into, or None when it stays."""
     visible, reads, parent = sides.visible, sides.reads, sides.parents[idx]
@@ -232,7 +244,7 @@ def _fold_covered_contributors(
     sides = _FoldSides(
         parents,
         columns,
-        [{c.address for c in p.partial_concepts} for p in parents],
+        [_partial_columns(p) for p in parents],
         reads,
         needed,
         cover_nodes,
@@ -381,6 +393,10 @@ def _shaped_final_sides(
     }
     _carry_planned_keys(parents, origin, plan, environment, fa.holdings(parents))
     parents = fa.project_planned_keys(parents)
+    parents = _fold_into_own_projection(parents, fa.region_reads(parents), fa.absorbed)
+    fa.also_holds = {
+        key: frozenset(side_groups(nodes, origin)) for key, nodes in fa.absorbed.items()
+    }
     parents = [_rows_once(p, plan, origin, environment) for p in parents]
     covered: dict[int, list[StrategyNode]] = {}
     parents = _fold_covered_contributors(

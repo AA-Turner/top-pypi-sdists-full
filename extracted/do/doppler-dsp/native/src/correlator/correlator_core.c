@@ -1,6 +1,7 @@
 #include "doppler/correlator/correlator_core.h"
 #include "correlator_map.h"
 #include "doppler/correlator/correlator_private.h"
+#include "doppler/dp_one_body_private.h"
 #include "doppler/fft/fft_private.h"
 
 #include "doppler/clib_common.h"
@@ -933,21 +934,14 @@ corr2d_row_inverse (const dp_correlator_state_t *s, size_t t,
    last bit, and a batch map stopped equalling a fresh object's (#2831).
    Forbidding the inline and the clone keeps every caller on the one body,
    as loop_filter_core.c does for its gains (doppler#2103). */
-#if defined(_MSC_VER)
-#define CORR2D_ONE_BODY __declspec (noinline)
-#elif defined(__GNUC__) && !defined(__clang__)
-#define CORR2D_ONE_BODY __attribute__ ((noinline, noclone))
-#else
-#define CORR2D_ONE_BODY __attribute__ ((noinline))
-#endif
 
 /* One correlator row: the forward transform, the accumulate and, on the dump
-   frame, the inverse. One body (CORR2D_ONE_BODY): the 1-D flavors call it
+   frame, the inverse. One body (DP_ONE_BODY): the 1-D flavors call it
    directly and the 2-D ones through the single-row path, and GCC 16 at
    -march=native with AVX-512 gave the two inlined copies of the accumulate
    different epilogues (a masked 32-byte one and a 16-byte one), so at an odd
    length the twins differed in the last bits (#3782). */
-CORR2D_ONE_BODY static void
+DP_ONE_BODY static void
 corr2d_row (const dp_correlator_state_t *s, size_t t, const float _Complex *x,
             float _Complex *a, float _Complex *w, float _Complex *pad,
             float _Complex *d, int dump)
@@ -1002,7 +996,7 @@ corr2d_dd_fused (const dp_correlator_state_t *s)
 
 /* One delay-Doppler row: accumulated; on the dump frame of a fused map,
    inverted through the map's epoch stage into blk and cleared. */
-CORR2D_ONE_BODY static void
+DP_ONE_BODY static void
 corr2d_dd_row (const dp_correlator_state_t *s, size_t t, size_t i,
                const float _Complex *x, float _Complex *a, float _Complex *w,
                float _Complex *blk, int dump)
@@ -1019,7 +1013,7 @@ corr2d_dd_row (const dp_correlator_state_t *s, size_t t, size_t i,
    corr2d_dd_row() does to each, with x, a, w, pad and d the group's rows, one
    after another.  Out of line for the same reason: every caller makes a map
    with the one body. */
-CORR2D_ONE_BODY static void
+DP_ONE_BODY static void
 corr2d_group (const dp_correlator_state_t *s, size_t t, size_t i,
               const float _Complex *x, float _Complex *a, float _Complex *w,
               float _Complex *pad, float _Complex *d, int dump)
@@ -1229,11 +1223,11 @@ corr2d_execute_fast (dp_correlator_state_t *state, const float _Complex *in,
  * stays the native 1/n (not 1/n_out) so the interpolated peak equals the
  * native peak.  acc is then cleared.  work_fft, work_pad and the zero-pad
  * scratch are scratch, not state, so a batch shares them; it brings its own
- * acc.  One body (CORR2D_ONE_BODY): execute, a batch and the bank call it,
+ * acc.  One body (DP_ONE_BODY): execute, a batch and the bank call it,
  * test_correlator_core holds a batch's maps to execute's bit for bit, and
  * GCC 16 at -march=native with AVX-512 gave two inlined copies of its
  * accumulate different epilogues, as it did corr2d_row's (#3782). */
-CORR2D_ONE_BODY static void
+DP_ONE_BODY static void
 corr2d_general_frame (const dp_correlator_state_t *s, const float _Complex *in,
                       float _Complex *acc, float _Complex *dst, int dump)
 {
@@ -1290,7 +1284,7 @@ corr2d_execute (dp_correlator_state_t *state, const float _Complex *in,
      pool dispatch and none of the other flavors' branches. Through
      corr2d_execute_fast the short frames ran 1-2% slower than Corr's own
      path did on main (n = 31 and 63, docs/design/archive/correlator-step3.md
-     U1); this call is the one compiled corr2d_row (CORR2D_ONE_BODY, #3782),
+     U1); this call is the one compiled corr2d_row (DP_ONE_BODY, #3782),
      so test_corr_equiv still holds it to the 2-D flavor at one row byte for
      byte.  The 1-D detector is the same
      row, so it takes the same call (test_detector_equiv). */
@@ -3263,7 +3257,7 @@ dp__dd_ramp_table (const dp__dd_geom_t *g, double dq,
    own both run it, and inlined into each, -ffast-math rounded the ramp's
    products differently in the two (aarch64, a tiled block with a carrier),
    so the surface depended on when its epochs were transformed. */
-static CORR2D_ONE_BODY void
+static DP_ONE_BODY void
 dd_epoch (const dp__dd_map_t *m, dd_slot_t *s, const float _Complex *x,
           size_t k, const dp__dd_tile_t *tl, float _Complex *dst)
 {
@@ -4087,12 +4081,13 @@ search_peak_concentration (const dp_correlator_state_t *st, const float *surf,
 }
 /* A dwell has been decided on `surf`, `stat_of` turning a cell into its test
  * statistic: keep the surface in those units when a reader is armed, hand
- * it to the sink on its decimation, and emit the dwell's probes. Detached
+ * it to the sink on its decimation, and emit the dwell's probes, placed on
+ * the push's sample `last`. Detached
  * and unarmed, this is three predicted-not-taken branches per dwell. */
 static void
 search_dwell_decided (dp_correlator_state_t *st, const float *surf,
                       float (*stat_of) (const dp_correlator_state_t *, float),
-                      int hit)
+                      int hit, size_t last)
 {
   dp_correlator_search_t *const srch = st->search;
   srch->dwells++;
@@ -4116,17 +4111,22 @@ search_dwell_decided (dp_correlator_state_t *st, const float *surf,
     }
   if (srch->tlm.ctx)
     {
-      dp_tlm_emit (srch->tlm.ctx, srch->tlm.id_stat, st->test_stat);
-      dp_tlm_emit (srch->tlm.ctx, srch->tlm.id_gate,
-                   srch->n_noncoh > 1 ? srch->eta_nc : st->threshold);
-      dp_tlm_emit (srch->tlm.ctx, srch->tlm.id_noise, st->noise_est);
-      dp_tlm_emit (srch->tlm.ctx, srch->tlm.id_peak, st->peak_mag);
-      dp_tlm_emit (srch->tlm.ctx, srch->tlm.id_row, (double)st->peak_row);
-      dp_tlm_emit (srch->tlm.ctx, srch->tlm.id_col, (double)st->peak_col);
-      dp_tlm_emit (srch->tlm.ctx, srch->tlm.id_n_peaks, (double)st->n_peaks);
-      dp_tlm_emit (srch->tlm.ctx, srch->tlm.id_n_held, (double)srch->n_held);
-      dp_tlm_emit (srch->tlm.ctx, srch->tlm.id_conc, srch->peak_conc);
-      dp_tlm_emit (srch->tlm.ctx, srch->tlm.id_hit, (double)hit);
+      const int32_t id[10]
+          = { srch->tlm.id_stat,    srch->tlm.id_gate,   srch->tlm.id_noise,
+              srch->tlm.id_peak,    srch->tlm.id_row,    srch->tlm.id_col,
+              srch->tlm.id_n_peaks, srch->tlm.id_n_held, srch->tlm.id_conc,
+              srch->tlm.id_hit };
+      const double v[10] = { st->test_stat,
+                             srch->n_noncoh > 1 ? srch->eta_nc : st->threshold,
+                             st->noise_est,
+                             st->peak_mag,
+                             (double)st->peak_row,
+                             (double)st->peak_col,
+                             (double)st->n_peaks,
+                             (double)srch->n_held,
+                             srch->peak_conc,
+                             (double)hit };
+      dp_tlm_events (srch->tlm.ctx, &srch->tlm.dwell, id, 10, &last, v, 1);
     }
 }
 /* Peak, CFAR noise, and test statistic from the coherent dump in out_buf. */
@@ -6853,6 +6853,7 @@ dp__search_reset (dp_correlator_state_t *st)
   srch->surface_at                             = 0;
   srch->dwells                                 = 0;
   srch->rate_best_h                            = 0;
+  dp_tlm_event_restart (srch->tlm.ctx, &srch->tlm.dwell);
 }
 
 /* ── Stream push ────────────────────────────────────────────────────────── */
@@ -7145,6 +7146,9 @@ dp__search_push (dp_correlator_state_t *st, const float _Complex *x,
   const size_t                  nx       = srch->code_bins;
   const size_t                  wideband = srch->window_bins > 1;
   search_rate_table (st); /* no-op without rate hypotheses */
+  /* The push is numbered here, and its samples counted at the end: how many
+     it takes is not known before its dwells are decided. */
+  dp_tlm_event_take (srch->tlm.ctx, &srch->tlm.dwell, 0);
   if (srch->threads > 1 && !st->pool)
     search_start_threads (st); /* the planned workers, at their first use */
 
@@ -7217,6 +7221,7 @@ dp__search_push (dp_correlator_state_t *st, const float _Complex *x,
           n_out = search_make_surface (st, frame);
         }
       srch->samples_consumed += frame_n;
+      const size_t last = off - 1; /* the sample that completed the frame */
 
       if (n_out == 0)
         continue; /* mid-dwell — coherent accumulation, no dump yet */
@@ -7231,7 +7236,8 @@ dp__search_push (dp_correlator_state_t *st, const float _Complex *x,
             ndet += search_report_peaks (st, st->mag_buf, search_stat_coherent,
                                          search_mag_identity, result + ndet,
                                          max_results - ndet);
-          search_dwell_decided (st, st->mag_buf, search_stat_coherent, hit);
+          search_dwell_decided (st, st->mag_buf, search_stat_coherent, hit,
+                                last);
           continue;
         }
 
@@ -7250,12 +7256,13 @@ dp__search_push (dp_correlator_state_t *st, const float _Complex *x,
         ndet += search_report_peaks (st, srch->nc_surface,
                                      search_stat_noncoherent, search_mag_sqrt,
                                      result + ndet, max_results - ndet);
-      search_dwell_decided (st, srch->nc_surface, search_stat_noncoherent,
-                            hit);
+      search_dwell_decided (st, srch->nc_surface, search_stat_noncoherent, hit,
+                            last);
       memset (srch->nc_surface, 0, srch->n_surf * sizeof (float));
       srch->nc_count = 0;
     }
 
+  dp_tlm_event_take (srch->tlm.ctx, &srch->tlm.dwell, off);
   search_ready_held (st);
   st->consumed = off;
   return ndet;
@@ -7279,13 +7286,20 @@ dp_correlator_position (const dp_correlator_state_t *state)
 double
 dp_correlator_dwell_fill (const dp_correlator_state_t *state)
 {
+  return dp__correlator_dwell_fill_at (state, 0.0);
+}
+
+double
+dp__correlator_dwell_fill_at (const dp_correlator_state_t *state, double back)
+{
   const dp_correlator_search_t *const srch = state->search;
   if (!srch)
     return NAN;
   /* A dwell is a whole number of frames. */
   const uint64_t dwell
       = (uint64_t)srch->n_noncoh * srch->coherent_bins * srch->code_bins;
-  return (double)(dp_correlator_position (state) % dwell) / (double)dwell;
+  const double pos = (double)dp_correlator_position (state) - back;
+  return pos > 0.0 ? fmod (pos, (double)dwell) / (double)dwell : 0.0;
 }
 
 int
@@ -7595,6 +7609,15 @@ dp_correlator_set_telemetry (dp_correlator_state_t *state, dp_tlm_t *tlm,
                              const char *prefix, uint32_t decim,
                              const char **why)
 {
+  return dp_correlator_set_telemetry_on (state, tlm, prefix, decim, DP_TLM_OWN,
+                                         why);
+}
+
+int
+dp_correlator_set_telemetry_on (dp_correlator_state_t *state, dp_tlm_t *tlm,
+                                const char *prefix, uint32_t decim, int enable,
+                                const char **why)
+{
   dp_correlator_search_t *const srch = state->search;
   if (!corr2d_is_continuous (state)) /* correlator.md §4 */
     return DP_ERR_UNSUPPORTED;
@@ -7639,7 +7662,13 @@ dp_correlator_set_telemetry (dp_correlator_state_t *state, dp_tlm_t *tlm,
   dp_tlm_t *scratch = dp_tlm_create (1);
   if (!scratch)
     return DP_ERR_MEMORY;
-  int fits = 1;
+  /* An enable of the composer's is on its context already, and needs no
+     room: the block's stands for it here. */
+  dp_tlm_event_t ev;
+  int            fits
+      = dp_tlm_event_attach (&ev, scratch,
+                             enable == DP_TLM_OWN ? DP_TLM_OWN : 0, p, "dwell")
+        >= 0;
   for (size_t i = 0; i < 10 && fits; i++)
     fits = dp_tlm_probe (scratch, name[i], decim) >= 0;
   fits = fits && dp_tlm_has_room_for (tlm, scratch);
@@ -7651,17 +7680,25 @@ dp_correlator_set_telemetry (dp_correlator_state_t *state, dp_tlm_t *tlm,
                "probes";
       return DP_ERR_INVALID;
     }
+  const int en = dp_tlm_event_attach (&ev, tlm, enable, p, "dwell");
+  if (en < 0)
+    {
+      if (why)
+        *why = "set_telemetry: the enable is not one of this context's";
+      return DP_ERR_INVALID;
+    }
   int32_t got[10];
   for (size_t i = 0; i < 10; i++)
     {
-      int id = dp_tlm_probe (tlm, name[i], decim);
+      int id = dp_tlm_probe_on (tlm, name[i], decim, en);
       if (id < 0) /* cannot happen after the dry run; refuse, never half */
         return DP_ERR_INVALID;
       got[i] = id;
     }
   for (size_t i = 0; i < 10; i++)
     *ids[i] = got[i];
-  srch->tlm.ctx = tlm; /* set last: the emit site gates on ctx */
+  srch->tlm.dwell = ev;
+  srch->tlm.ctx   = tlm; /* set last: the emit site gates on ctx */
   return DP_OK;
 }
 size_t
@@ -8113,6 +8150,7 @@ dp__search_set_state (dp_correlator_state_t *st, const void *blob)
   srch->peak_conc  = 0.0f;
   srch->surface_at = 0; /* nothing decided since the restore */
   srch->dwells     = 0;
+  dp_tlm_event_restart (srch->tlm.ctx, &srch->tlm.dwell);
   return DP_OK;
 }
 

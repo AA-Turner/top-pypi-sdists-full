@@ -6,9 +6,9 @@ marker keeps the comment out, as before"""
 import datetime as dt
 from typing import cast
 
-from shipmill import veto
-from shipmill.github import GitHub, IssueComment
-from shipmill.item_marks import HOME
+from shipmill.domain.items.item_marks import HOME
+from shipmill.domain.release import veto
+from shipmill.domain.release.hub_items import IssueComment
 
 from . import questions, threads
 
@@ -29,7 +29,7 @@ class Apps:
 
 
 def trust(app_id: int | None) -> veto.Trust:
-    return veto.Trust(cast(GitHub, Apps()), app_id)
+    return veto.Trust(cast(veto.AppIds, Apps()), app_id)
 
 
 def thread(body: str, author: str = "amy", bot: bool = False) -> list[IssueComment]:

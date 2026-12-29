@@ -502,6 +502,7 @@ class AlexaLogin:
     debug (boolean): Enable additional debugging including debug file creation
     otp_secret (string): TOTP Secret key for automatic 2FA filling
     uuid: (string): Unique 32 char hex to serve as app serial number for registration
+    app_name (string): Optional consumer-supplied application name for registration
 
     """
 
@@ -517,6 +518,7 @@ class AlexaLogin:
         uuid: str | None = None,
         oauth_login: bool = True,
         *,
+        app_name: str | None = None,
         experimental_api_user_agent: bool | None = None,
         experimental_notifications: bool | None = None,
     ) -> None:
@@ -551,6 +553,7 @@ class AlexaLogin:
         self._debugpost: str = outputpath(f"{self._hass_domain}{email}post.html")
         self._debugget: str = outputpath(f"{self._hass_domain}{email}get.html")
         self._lastreq: aiohttp.ClientResponse | None = None
+        self._app_name: str = app_name or APP_NAME
         self._debug: bool = debug
         self._links: dict[str, tuple[str, str]] | None = {}
         self._options: dict[str, str] | None = {}
@@ -597,7 +600,8 @@ class AlexaLogin:
         self.csrf_token_created_at: int | None = None
         self.proxy_url: str = ""
         _LOGGER.debug(
-            "Login created for %s - %s",
+            "Login created for %s (%s - %s)",
+            self._app_name,
             hide_email(self.email),
             self.url,
         )
@@ -1634,11 +1638,13 @@ class AlexaLogin:
                     "domain": "Device",
                     "app_version": LOGIN_APP_VERSION,
                     "device_type": "A2IVLV5VM2W81",
-                    "device_name": f"%FIRST_NAME%\u0027s%DUPE_STRATEGY_1ST%{APP_NAME}",
+                    "device_name": (
+                        f"%FIRST_NAME%\u0027s%DUPE_STRATEGY_1ST%{self._app_name}"
+                    ),
                     "os_version": "16.6",
                     "device_serial": self.uuid,
                     "device_model": "iPhone",
-                    "app_name": APP_NAME,
+                    "app_name": self._app_name,
                     "software_version": "1",
                 },
                 "auth_data": {},
@@ -1985,7 +1991,7 @@ class AlexaLogin:
             _LOGGER.debug("No refresh token found to get access_token")
             return False
         data = {
-            "app_name": APP_NAME,
+            "app_name": self._app_name,
             "app_version": LOGIN_APP_VERSION,
             "di.sdk.version": "6.12.4",
             "source_token": self.refresh_token,
@@ -2072,7 +2078,7 @@ class AlexaLogin:
             _LOGGER.debug("No refresh token found to get access token")
             return False
         data = {
-            "app_name": APP_NAME,
+            "app_name": self._app_name,
             "app_version": LOGIN_APP_VERSION,
             "di.sdk.version": "6.12.4",
             "domain": f".{self.url}",

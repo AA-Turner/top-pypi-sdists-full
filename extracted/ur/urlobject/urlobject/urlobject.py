@@ -1,11 +1,59 @@
-from .compat import urlparse
+import re
+from urllib import parse as urlparse
+
+from ._checks import check_netloc, check_no_control_chars, check_scheme
 from .netloc import Netloc
 from .path import URLPath, path_encode, path_decode
 from .ports import DEFAULT_PORTS
 from .query_string import QueryString
-from .six import text_type, u
 
-class URLObject(text_type):
+
+# Characters RFC 3986 permits unescaped in each URL component, beyond the
+# unreserved set that urllib.parse.quote() never escapes.
+_SUB_DELIMS = "!$&'()*+,;="
+_USERINFO_SAFE = _SUB_DELIMS + ':'
+_PATH_SAFE = _SUB_DELIMS + ':@/'
+_QUERY_SAFE = _FRAGMENT_SAFE = _PATH_SAFE + '?'
+_INVALID_ENCODED_HOST = re.compile(r'[^A-Za-z0-9\-._~!$&\'()*+,;=%]')
+
+
+def _encode_netloc(netloc):
+    """
+    Encode the netloc of an IRI for use in a URI.
+
+    The host is IDNA-encoded and the userinfo is percent-encoded as UTF-8;
+    the port (and any IPv6 literal) are passed through unchanged.
+    """
+    userinfo, at, hostport = netloc.rpartition('@')
+    userinfo = path_encode(userinfo, safe=_USERINFO_SAFE + '%') if at else ''
+    if hostport.startswith('['):
+        end = hostport.find(']')
+        if end == -1:
+            host, rest = hostport, ''
+        else:
+            host, rest = hostport[:end + 1], hostport[end + 1:]
+    else:
+        host, colon, port = hostport.rpartition(':')
+        if colon and port.isdigit():
+            rest = colon + port
+        else:
+            host, rest = hostport, ''
+    if host and not host.startswith('['):
+        try:
+            host = host.encode('idna').decode('ascii')
+        except UnicodeError as exc:
+            # The exact exception and message vary between Python versions.
+            raise ValueError('Invalid hostname in IRI: %r (%s)'
+                             % (host, exc)) from None
+        # Python's IDNA 2003 codec can map some characters to ASCII which is
+        # not valid in a hostname (e.g. U+FC5E becomes a space).
+        if _INVALID_ENCODED_HOST.search(host):
+            raise ValueError('Invalid hostname in IRI: %r encodes to %r'
+                             % (hostport, host))
+    return (userinfo + '@' if at else '') + host + rest
+
+
+class URLObject(str):
 
     """
     A URL.
@@ -30,10 +78,17 @@ class URLObject(text_type):
     have a ``without_*`` method for removing them altogether. The query string
     and path also have a variety of methods for doing more fine-grained
     inspection and manipulation.
+
+    Methods which take a raw (already-encoded) URL component, such as
+    :meth:`.with_path` and :meth:`.with_query`, raise ``ValueError`` if it
+    contains ASCII control characters (including CR and LF), or would change
+    the structure of the URL. Methods which take decoded values, such as
+    :meth:`.add_path_segment` and :meth:`.add_query_param`, encode them
+    instead.
     """
 
     def __repr__(self):
-        return u('URLObject(%r)') % (text_type(self),)
+        return 'URLObject(%r)' % str(self)
 
     @classmethod
     def from_iri(cls, iri):
@@ -47,23 +102,29 @@ class URLObject(text_type):
         The domain name will be encoded as per IDNA, and the whole IRI will be
         encoded to UTF-8 and URL-escaped, as per RFC 3987. The IRI is not
         checked for conformance with the IRI specification, so this may still
-        accept invalid IRIs and produce invalid URLs.
+        accept invalid IRIs and produce invalid URLs. A ``ValueError`` is
+        raised if the hostname cannot be IDNA-encoded (for example, if a
+        label is longer than 63 characters).
 
-        Beyond the IRI encoding rules, this also URL-quotes all special
-        characters, so that a space character is replaced by %20, for example.
-        The % character is *not* quoted, because users often copy/paste
-        addresses that are already quoted, and we should not double-quote it.
+        Beyond the IRI encoding rules, this also URL-quotes any characters
+        which are not allowed in a URL, so that a space character is replaced
+        by %20, for example. Reserved characters which are allowed (such as
+        ``/``, ``?``, ``+`` and ``&``) are left alone, so their meaning is
+        preserved. The % character is *not* quoted, because users often
+        copy/paste addresses that are already quoted, and we should not
+        double-quote it.
 
-        >>> print(URLObject.from_iri(u('https://\xe9xample.com/p\xe5th')))
+        >>> print(URLObject.from_iri('https://\xe9xample.com/p\xe5th'))
         https://xn--xample-9ua.com/p%C3%A5th
         """
         # This code approximates Section 3.1 of RFC 3987, using the option of
-        # encoding the netloc with IDNA.
+        # encoding the host with IDNA.
         split = urlparse.urlsplit(iri)
-        netloc = split.netloc.encode('idna').decode('ascii')
-        path = path_encode(split.path.encode('utf-8'), safe='/%;')
-        query = path_encode(split.query.encode('utf-8'), safe='=&%')
-        fragment = path_encode(split.fragment.encode('utf-8'), safe='%')
+        netloc = _encode_netloc(split.netloc)
+        # '%' is kept so that existing escapes are not double-encoded.
+        path = path_encode(split.path, safe=_PATH_SAFE + '%')
+        query = path_encode(split.query, safe=_QUERY_SAFE + '%')
+        fragment = path_encode(split.fragment, safe=_FRAGMENT_SAFE + '%')
         new_components = split._replace(netloc=netloc,
                                         path=path,
                                         query=query,
@@ -112,7 +173,7 @@ class URLObject(text_type):
         >>> print(URLObject("http://www.google.com/a/b/c").with_netloc("www.amazon.com"))
         http://www.amazon.com/a/b/c
         """
-        return self.__replace(netloc=netloc)
+        return self.__replace(netloc=check_netloc(netloc))
 
     @property
     def username(self):
@@ -531,7 +592,7 @@ class URLObject(text_type):
         >>> print(URLObject("http://www.google.com/a/b/c#fragment").with_fragment("new_fragment"))
         http://www.google.com/a/b/c#new_fragment
         """
-        return self.__replace(fragment=path_encode(fragment))
+        return self.__replace(fragment=path_encode(fragment, safe=_FRAGMENT_SAFE))
 
     def without_fragment(self):
         """
@@ -560,21 +621,25 @@ class URLObject(text_type):
         if other.scheme:
             return other
         elif other.netloc:
-            return other.with_scheme(self.scheme)
+            return other.__replace(scheme=self.scheme)
         elif other.path:
-            return other.with_scheme(self.scheme).with_netloc(self.netloc) \
-                    .with_path(self.path.relative(other.path))
+            return other.__replace(scheme=self.scheme, netloc=self.netloc,
+                                   path=self.path.relative(other.path))
         elif other.query:
-            return other.with_scheme(self.scheme).with_netloc(self.netloc) \
-                    .with_path(self.path)
+            return other.__replace(scheme=self.scheme, netloc=self.netloc,
+                                   path=self.path)
         elif other.fragment:
-            return other.with_scheme(self.scheme).with_netloc(self.netloc) \
-                    .with_path(self.path).with_query(self.query)
+            return other.__replace(scheme=self.scheme, netloc=self.netloc,
+                                   path=self.path, query=self.query)
         # Empty string just removes fragment; it's treated as a path meaning
         # 'the current location'.
         return self.without_fragment()
 
     def __replace(self, **replace):
         """Replace a field in the ``urlparse.SplitResult`` for this URL."""
+        if 'scheme' in replace:
+            check_scheme(replace['scheme'])
+        for component, value in replace.items():
+            check_no_control_chars(value, component.capitalize())
         return type(self)(urlparse.urlunsplit(
             urlparse.urlsplit(self)._replace(**replace)))

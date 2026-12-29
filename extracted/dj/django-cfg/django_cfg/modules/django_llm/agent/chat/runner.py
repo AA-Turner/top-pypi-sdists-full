@@ -34,12 +34,14 @@ from django_cfg.modules.django_llm.agent.bus.events import (
 from django_cfg.modules.django_llm.agent.capabilities.closing_tools import closing_tool_names, closing_tools_capability
 from django_cfg.modules.django_llm.agent.capabilities.failed_actions import NOT_DONE, FailedActions, changing_tools
 from django_cfg.modules.django_llm.agent.capabilities import approval_tools, bad_arguments_capability, callable_here, lenient_json_args_capability, loop_capabilities, refuse_approvals_capability, ToolBudget, tool_guard_capability, usage_tally_capability
+from django_cfg.modules.django_llm.agent.chat.answer_language import language_line, own_words
 from django_cfg.modules.django_llm.agent.chat.compaction import compactor, soft_cap
 from django_cfg.modules.django_llm.agent.chat.kind import ChatKind
 from django_cfg.modules.django_llm.agent.chat.turn import StoredMessage
-from django_cfg.modules.django_llm.agent.runtime.cost import Pricer
+from django_cfg.modules.django_llm.agent.runtime.cost import Pricer, PriceTable
 from django_cfg.modules.django_llm.agent.runtime.errors import DEFAULT_ERROR_MESSAGES
 from django_cfg.modules.django_llm.agent.runtime.limits import RunLimits
+from django_cfg.modules.django_llm.agent.chat.tail import in_order
 from django_cfg.modules.django_llm.agent.runtime.streaming import coerce_payloads
 from django_cfg.modules.django_llm.agent.trace.capability import TraceCapability
 from django_cfg.modules.django_llm.agent.trace.recorder import Recorder
@@ -87,16 +89,17 @@ def tool_categories(tools: Sequence[Any]) -> dict[str, str]:
 def build_model(
     chain: tuple[str, ...], *, provider: "ChatProviderConfig | None" = None,
     paid_attempt: "BoundedAttempt | None" = None, purpose: str | None = "chat",
+    prices: PriceTable | None = None, task: str | None = None,
 ) -> Model:
     """The real model for a chain of slugs: the first, with the rest as fall-over (API errors and malformed bodies).
 
     Every request checks the LLM purpose pause: the `llm_purpose` scope where it runs, else `purpose` ("chat" for chat
-    turns, titles and attachment reads). A paid model carries its attempt's purpose.
+    turns, titles and attachment reads). `task` (a kind's) sends that task's data rules with every request. A paid model carries its attempt's purpose.
     """
     from django_cfg.modules.django_llm.agent.runtime.model_builder import build_fallback_model
 
     if paid_attempt is None:
-        return build_fallback_model(chain[0], tuple(chain[1:]), provider=provider, purpose=purpose)
+        return build_fallback_model(chain[0], tuple(chain[1:]), provider=provider, purpose=purpose, prices=prices, task=task)
     return build_fallback_model(chain[0], tuple(chain[1:]), provider=provider, paid_attempt=paid_attempt)
 
 
@@ -116,12 +119,14 @@ async def kind_source(
     client: Any = None,
     person: dict | None = None,
     learner: Any = None,
+    words: Sequence[str] | None = None,
 ) -> AsyncIterator[SSEEvent]:
     """Events of one answer, ending in exactly one `DoneEvent` or `ErrorEvent`.
 
     `history` is `[{role, content, tool_calls?}]` (what `ChatService.history_for_model` returns). `out` is a
     `StreamRunResult` the caller keeps to read `out.tool_calls` afterwards. `trace` is the answer's `Recorder` (the service makes
-    one when `kind.trace_level > 0`): its capability sits outside the tool guard, so a timeout is a step too.
+    one when `kind.trace_level > 0`): its capability sits outside the tool guard, so a timeout is a step too. `words` are the person's own
+    messages, oldest first, without the text of their files: they choose the language of the answer (None: read from `history` and `prompt`).
     """
     from django_cfg.modules.django_llm.agent.runtime.history import convert_history
     from django_cfg.modules.django_llm.agent.runtime.streaming import StreamRunResult, stream_agent_run
@@ -188,10 +193,13 @@ async def kind_source(
 
             tail = "\n\n".join(b for b in (person_block(person), client_block(client), page_block(page)) if b)
             if tail:
-                instructions = f"{instructions}\n\n{tail}"  # last: the stable prefix above stays cacheable
+                instructions = f"{instructions}\n\n{tail}"  # after all that is stable: the prefix above stays cacheable
+        spoken = own_words(history, prompt) if words is None else words  # before the screen's line goes into the prompt
         if line := screen_line(page, _turn_note(kind, deps)):
             instructions = f"{instructions}\n\n{screen_block()}"
             prompt = with_screen(prompt, line)
+        if tools and (line := language_line(kind.answer_language, spoken)):
+            instructions = f"{instructions}\n\n{line}"  # the very last: a rule further up loses against a record in another language
         if limits.tool_calls_soft is not None and paid_attempt is not None:
             caps.append(PrepareTools(soft_cap(limits.tool_calls_soft)))
         keep = limits.keep_tool_results
@@ -212,7 +220,8 @@ async def kind_source(
             caps[:0] = [bad_arguments_capability(), lenient_json_args_capability(), TraceCapability(trace, declared, tool_categories(tools)), *budget, approvals, guard]
         else:
             caps[:0] = [bad_arguments_capability(), lenient_json_args_capability(), *budget, approvals, guard]
-        if paid_attempt is None and (changing := changing_tools(tools, _tool_name, tool_categories(tools))):
+        changing = changing_tools(tools, _tool_name, tool_categories(tools))
+        if paid_attempt is None and changing:
             actions = FailedActions(changing)
             caps.append(actions)
         if limits.detect_loops and paid_attempt is None:  # a paid run has its own bounds and admits no message of ours
@@ -223,14 +232,19 @@ async def kind_source(
         if kind.capabilities is not None:
             caps.extend(kind.capabilities(deps))
         extra["capabilities"] = caps
-        extra["retries"] = kind.retries
+        # A silent model is asked once more (`capabilities.silence`), also with `retries=0`; a paid run keeps the budget it was reviewed with.
+        extra["retries"] = {"tools": kind.retries, "output": kind.retries if paid_attempt else max(kind.retries, 1)}
+        model_settings = dict(limits.model_settings or {})
+        if paid_attempt is not None and kind.data_rules:  # the paid model takes its settings from the run; it lets the data rules through, nothing else
+            asked = (model_settings.get("extra_body") or {}).get("provider") or {}
+            model_settings["extra_body"] = {"provider": {**asked, **kind.data_rules}}
         agent = Agent(
             model,
             deps_type=type(deps),
             instructions=instructions,
             tools=tools,
             model_settings={
-                **(limits.model_settings or {}),
+                **model_settings,
                 "max_tokens": min(limits.max_tokens, paid_attempt.config.max_output_tokens) if paid_attempt else limits.max_tokens,
             },
             **extra,
@@ -265,6 +279,8 @@ async def kind_source(
         pricer=pricer,
         price_timeout_s=price_timeout_s,
         after_tool=after_tool,
+        changing=changing,
+        language=(page or {}).get("lang") or "",
     )
     said: list[str] = []
     async with aclosing(source):
@@ -312,11 +328,11 @@ def _closing(kind: ChatKind, deps: Any, text: str) -> list[UIPayloadEvent]:
 
 
 def replay_events(answer: StoredMessage) -> list[SSEEvent]:
-    """The events that replay a stored `done` answer: its text, its payloads, then `done` with `replayed`."""
-    out: list[SSEEvent] = []
-    if answer.text:
-        out.append(TextDeltaEvent(delta=answer.text))
-    out.extend(UIPayloadEvent(kind=p["kind"], data=p["data"]) for p in answer.parts)
+    """The events that replay a stored `done` answer: its text and its payloads as they came, then `done` with `replayed`."""
+    out: list[SSEEvent] = [
+        TextDeltaEvent(delta=piece) if isinstance(piece, str) else UIPayloadEvent(kind=piece["kind"], data=piece["data"])
+        for piece in in_order(answer.text, answer.parts)
+    ]
     out.append(
         DoneEvent(
             tokens_input=answer.tokens_in,

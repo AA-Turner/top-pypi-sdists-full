@@ -65,24 +65,9 @@ if TYPE_CHECKING:
     from captain_hook.transcripts import LazyTranscript
     from captain_hook.types import RegisteredHook
 
-# capt-hook plugin/marketplace identity, rehomed from the deleted packs.contract module.
-DEFAULT_PREFIX = "uvx --isolated capt-hook"
 # A captain-hook dependency version floor is a lower bound: `>=X.Y.Z` (a bare pin or `<=`/`==`
 # would not let a newer captain-hook resolve). `pack test` requires it in a pack plugin's plugin.json.
 VERSION_FLOOR_RE = re.compile(r">=\s*\d+\.\d+\.\d+")
-
-
-def search_upward(start: Path, *rel: str, stop: Path | None = None) -> Path | None:
-    """The nearest existing ``base/rel`` walking from ``start`` upward; when ``stop`` is given the
-    walk halts at ``stop`` (inclusive) and never ascends above it."""
-    bound = stop.resolve() if stop is not None else None
-    for base in (start, *start.parents):
-        for r in rel:
-            if (cand := base / r).is_file():
-                return cand
-        if bound is not None and base.resolve() == bound:
-            break
-    return None
 
 
 EVENT_NAMES = ", ".join(n for e in Event if (n := e.name))
@@ -137,24 +122,28 @@ class CliState:
         load_gitignore(self.root)
         if (root := str(self.root)) not in sys.path:
             sys.path.append(root)
+        pi_scope = plugins.plugin_scope() == "pi"
         if self.packs is None:
             discover_hooks(self.hooks_dir)
         if scope == "hooks":
             return []
-        if self.packs is None:
+        if self.packs is None and not pi_scope:
             names = manager.active_builtins(self.root) if languages is None else manager.builtins_for(languages)
             packs = [*(manager.resolve_builtin(name) for name in names), *self.plugin_packs()]
+            resource_packs = packs
         else:
             guards = [manager.resolve_builtin(name) for name in sorted(manager.GUARD_PACKS)]
-            packs = [*guards, *plugins.resolve_session_packs(self.root, self.packs)]
+            extra = self.plugin_packs() if self.packs is None else plugins.resolve_session_packs(self.root, self.packs)
+            packs = [*guards, *extra]
+            resource_packs = extra
         for pack_ in packs:
             discover_pack(pack_.name, pack_.path)
-        if self.packs is not None:
+        if self.packs is not None or pi_scope:
             _state.hooks[:] = [h for h in _state.hooks if h.pack_name not in manager.GUARD_PACKS or h.spec.mandatory]
         register_pack_tools(packs)
         before = len(_state.hooks)
         # Resource provisioning is one shared SessionStart hook; register it once with the union.
-        if resources := list(dict.fromkeys(r for pack_ in packs for r in pack_.descriptor.resources)):
+        if resources := list(dict.fromkeys(r for pack_ in resource_packs for r in pack_.descriptor.resources)):
             register_resource_provisioning(resources)
         # The PR announcer's gating all lives in collect_announcements, so it registers unconditionally.
         register_pr_announcements()
@@ -359,7 +348,12 @@ def _prepare_event_dispatch(
         or (Path(parent) if in_lane and parent else None)
         or (Path(os.path.expanduser(pi_parent)) if pi_parent else None)
     )
-    root_session = bool(parent) and not in_lane and not raw.get("agent_id") and is_claude_session
+    root_session = (
+        bool(parent)
+        and not in_lane
+        and not raw.get("agent_id")
+        and (is_claude_session or (provider == "pi" and not pi_parent))
+    )
     if root_session and event is Event.SessionStart and raw.get("source") == "startup" and parent:
         record_unborn(session_dir, parent)
     unborn = threading.Event()
@@ -1336,24 +1330,6 @@ def transcripts_warm(session_id: str, root: Path, max_seconds: int) -> None:
     )
     if not complete:
         raise SystemExit(1)
-
-
-@cli.command()
-@click.option(
-    "--socket",
-    "socket_path",
-    type=click.Path(dir_okay=False, path_type=Path),
-    default=None,
-    help="Listen on a Unix domain socket instead of NDJSON stdio.",
-)
-def worker(socket_path: Path | None) -> None:
-    """Serve the Protocol v1 neutral event worker over NDJSON stdio or a Unix domain socket."""
-    from captain_hook.worker.v1 import serve_stdio, serve_uds
-
-    if socket_path is not None:
-        serve_uds(socket_path)
-    else:
-        serve_stdio()
 
 
 @cli.command()

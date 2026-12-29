@@ -13,8 +13,8 @@ T = TypeVar("T", bound="ContainerLocationRefused")
 
 @_attrs_define
 class ContainerLocationRefused:
-    """The plans this location cannot take right now, by plan code, and why: `full`, `closed` (no new apps) or `too_big`. A
-    plan that is not named can be created there.
+    """The plans this location cannot take right now, by plan code, and why: `full`, `closed` (no new apps), `too_big` or
+    `paid_only` (free apps run in Nuremberg only). A plan that is not named can be created there.
 
     """
 

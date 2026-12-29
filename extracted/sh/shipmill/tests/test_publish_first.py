@@ -15,12 +15,14 @@ from pathlib import Path
 import pytest
 
 from shipmill.config import config_path
-from shipmill.errors import ReleaseError
-from shipmill.github import Forbidden, Missing, RunState
-from shipmill.land import Landed, Waiting, land, prepare
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.release.workflow_run import Forbidden, Missing, RunState
+from shipmill.ops.publish_wait import Waiting
+from shipmill.ops.release_land import Landed
 from shipmill.policy import Lane, Policy
 
 from .conftest import Repo, at_day
+from .release_steps import land, no_wait, prepare
 from .test_lanes import plan
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,7 +54,7 @@ class Clock:
         self.asked.append(url)
         answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
         if isinstance(answer, str):
-            raise ReleaseError(f"{url}: {answer}")
+            raise ShipmillError(f"{url}: {answer}")
         return answer
 
     def waiting(self, timeout: float = 600.0) -> Waiting:
@@ -65,7 +67,7 @@ def configure(repo: Repo, rule: str) -> None:
     repo.git.run("push", "-q", "origin", "main")
 
 
-def land_rc(repo: Repo, waiting: Waiting | None) -> Landed:
+def land_rc(repo: Repo, waiting: Waiting) -> Landed:
     repo.merge(1, "Added", "Feature A")
     decision = plan(repo, at_day(1))
     assert decision.lane is Lane.RC and str(decision.version) == "1.1.0rc1"
@@ -105,7 +107,7 @@ def test_after_publish_reads_with_none_as_the_default(repo: Repo) -> None:
 )
 def test_a_malformed_after_publish_is_refused(repo: Repo, rule: str, error: str) -> None:
     repo.write(repo.policy_file, repo.read(repo.policy_file).replace(RC_RULE, rule))
-    with pytest.raises(ReleaseError, match=re.escape(error)):
+    with pytest.raises(ShipmillError, match=re.escape(error)):
         Policy.load(config_path(repo.root))
 
 
@@ -114,7 +116,7 @@ def test_a_malformed_after_publish_is_refused(repo: Repo, rule: str, error: str)
 
 def test_a_lane_without_after_publish_waits_on_nothing(repo: Repo) -> None:
     configure(repo, RC_RULE + 'dispatch = ["publish.yml", "move-major-tag.yml"]\n')
-    landed = land_rc(repo, None)  # as today: every workflow at once, no run read, no PyPI asked
+    landed = land_rc(repo, no_wait())  # as before after_publish: every workflow at once, no run read, no PyPI asked
     assert workflows(repo) == ["publish.yml", "move-major-tag.yml"]
     assert landed.published == ("github-release", "publish.yml", "move-major-tag.yml")
     assert repo.github.run_reads == []
@@ -149,7 +151,7 @@ def test_a_publish_that_fails_or_never_ends_leaves_the_references(
     configure(repo, PUBLISH_FIRST)
     time = Clock()
     repo.github.run_states[1] = [*states]
-    with pytest.raises(ReleaseError) as refused:
+    with pytest.raises(ShipmillError) as refused:
         land_rc(repo, time.waiting())
     message = str(refused.value)
     assert said in message
@@ -164,7 +166,7 @@ def test_a_publish_that_fails_or_never_ends_leaves_the_references(
 def test_a_version_pypi_never_serves_leaves_the_references(repo: Repo, answer: int | str, said: str) -> None:
     configure(repo, PUBLISH_FIRST)
     time = Clock(answers=[answer])
-    with pytest.raises(ReleaseError, match=rf"PyPI still answers {re.escape(said)}.*{re.escape(PYPI_URL)}"):
+    with pytest.raises(ShipmillError, match=rf"PyPI still answers {re.escape(said)}.*{re.escape(PYPI_URL)}"):
         land_rc(repo, time.waiting(timeout=60.0))
     assert workflows(repo) == ["publish.yml"]
     assert len(time.asked) == 5  # at 0, 15, 30, 45, and 60 seconds, the deadline
@@ -174,7 +176,7 @@ def test_the_runs_and_pypi_share_one_deadline(repo: Repo) -> None:
     configure(repo, PUBLISH_FIRST)
     time = Clock(answers=[404])
     repo.github.run_states[1] = [QUEUED, QUEUED, QUEUED, PASSED]  # 45 of the 60 seconds
-    with pytest.raises(ReleaseError, match="PyPI still answers HTTP 404"):
+    with pytest.raises(ShipmillError, match="PyPI still answers HTTP 404"):
         land_rc(repo, time.waiting(timeout=60.0))
     assert len(time.asked) == 2  # at 45 and 60 seconds
 
@@ -198,7 +200,7 @@ def test_a_run_github_never_serves_leaves_the_references(repo: Repo) -> None:
     configure(repo, PUBLISH_FIRST)
     time = Clock()
     repo.github.run_states[1] = [Missing(NOT_SERVED)]
-    with pytest.raises(ReleaseError) as refused:
+    with pytest.raises(ShipmillError) as refused:
         land_rc(repo, time.waiting(timeout=60.0))
     message = str(refused.value)
     assert "GitHub never served publish.yml run https://github.com/o/demo/actions/runs/1 within 60s" in message
@@ -212,8 +214,12 @@ def test_a_run_read_github_refuses_is_not_retried(repo: Repo) -> None:
     configure(repo, PUBLISH_FIRST)
     time = Clock()
     repo.github.run_states[1] = [Forbidden("gh api failed: Resource not accessible by integration (HTTP 403)")]
-    with pytest.raises(Forbidden):
+    with pytest.raises(ShipmillError) as refused:
         land_rc(repo, time.waiting())
+    message = str(refused.value)
+    assert "publish.yml run https://github.com/o/demo/actions/runs/1 can't be read: gh api failed: " in message
+    assert "move-major-tag.yml not started, so the references stay on the previous release" in message
+    assert "gh workflow run move-major-tag.yml --ref main -f tag=v1.1.0rc1" in message
     assert repo.github.run_reads == [1] and time.slept == []
     assert workflows(repo) == ["publish.yml"]
 
@@ -221,7 +227,7 @@ def test_a_run_read_github_refuses_is_not_retried(repo: Repo) -> None:
 def test_a_dispatch_that_names_no_run_is_not_waited_on_by_guessing(repo: Repo) -> None:
     configure(repo, PUBLISH_FIRST)
     repo.github.no_run_url = True
-    with pytest.raises(ReleaseError, match="dispatching publish.yml named no run"):
+    with pytest.raises(ShipmillError, match="dispatching publish.yml named no run"):
         land_rc(repo, Clock().waiting())
     assert workflows(repo) == ["publish.yml"] and repo.github.run_reads == []
 
@@ -236,13 +242,6 @@ def test_without_pyproject_versions_land_waits_on_the_runs_alone(repo: Repo) -> 
     time = Clock(answers=[404])
     land_rc(repo, time.waiting())
     assert workflows(repo) == ["publish.yml", "move-major-tag.yml"] and time.asked == []
-
-
-def test_a_lane_with_after_publish_needs_a_way_to_wait(repo: Repo) -> None:
-    configure(repo, PUBLISH_FIRST)
-    with pytest.raises(ReleaseError, match="no way to wait"):
-        land_rc(repo, None)
-    assert workflows(repo) == ["publish.yml"]
 
 
 # -- move-major-tag.yml ----------------------------------------------------------------------------

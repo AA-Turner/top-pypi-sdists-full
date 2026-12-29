@@ -98,6 +98,7 @@ FinalizeInvoiceProcessorType = Union[
         "stripe",
         "revenuecat",
         "quartz",
+        "aws",
     ],
     UnrecognizedStr,
 ]

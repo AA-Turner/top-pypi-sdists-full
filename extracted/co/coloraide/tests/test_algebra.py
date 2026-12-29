@@ -450,6 +450,15 @@ class TestAlgebra(unittest.TestCase):
             alg.vstack(([1, 2, 3], 1, [4, 5, 6]))
 
         with self.assertRaises(ValueError):
+            alg.vstack([[[[1, 2], [3, 4]]], [[5, 6]]])
+
+        with self.assertRaises(ValueError):
+            alg.vstack([[[[1, 2], [3, 4]]], [5, 6]])
+
+        with self.assertRaises(ValueError):
+            alg.vstack([[[1, 2], [3, 4]], [[[5, 6], [7, 8]]]])
+
+        with self.assertRaises(ValueError):
             alg.vstack([])
 
     def test_hstack(self):
@@ -524,7 +533,29 @@ class TestAlgebra(unittest.TestCase):
             alg.hstack([[[1, 2], [3, 4]], [], [[4, 5], [6, 7]]])
 
         with self.assertRaises(ValueError):
+            alg.hstack([[[[1]], [[2]]], [[3], [4]]])
+
+        with self.assertRaises(ValueError):
+            alg.hstack([[[1, 2], [3, 4]], [5, 6]])
+
+        with self.assertRaises(ValueError):
+            alg.hstack([[1, 2], [[3, 4], [5, 6]]])
+
+        with self.assertRaises(ValueError):
+            alg.hstack([[[1, 2]], 3])
+
+        with self.assertRaises(ValueError):
             alg.hstack([])
+
+    def test_diag_empty_vector(self):
+        """Test an empty diagonal, including offsets above and below the main diagonal."""
+
+        self.assertEqual(alg.diag([]), [])
+        for k in (-2, 2):
+            matrix = alg.diag([], k)
+            self.assertEqual(matrix, [[0.0, 0.0], [0.0, 0.0]])
+            self.assertTrue(all(isinstance(x, float) for row in matrix for x in row))
+            self.assertEqual(alg.diag(matrix, k), [])
 
     def test_diag(self):
         """Test `diag`."""
@@ -2762,6 +2793,13 @@ class TestAlgebra(unittest.TestCase):
         with self.assertRaises(ValueError):
             alg.linspace([0, 0], [1, 1, 1], 3)
 
+    def test_lerp_endpoints(self):
+        """Keep the original endpoints when subtraction loses precision or overflows."""
+
+        self.assertEqual(alg.lerp(1.0, 1e-20, 1.0), 1e-20)
+        self.assertEqual(alg.lerp(-1e308, 1e308, 0.0), -1e308)
+        self.assertEqual(alg.linspace(1e16, 1.0, 3)[-1], 1.0)
+
     def test_ilerp(self):
         """Test inverse interpolation."""
 
@@ -4473,6 +4511,31 @@ class TestAlgebra(unittest.TestCase):
         with self.assertRaises(ValueError):
             alg.flip(m, 3)
 
+    def test_flip_empty_axes(self):
+        """Keep the shape when flipping arrays with no entries along the last axis."""
+
+        for data in ([], [[], []], [[[], []], [[], []]]):
+            for axis in (None, 0, -1):
+                with self.subTest(data=data, axis=axis):
+                    self.assertEqual(alg.flip(data, axis=axis), data)
+
+    def test_flip_axis_out_of_bounds(self):
+        """Test that flip rejects any axis that is out of bounds, reporting the axis as given."""
+
+        for data, axis, bad in (
+            ([1, 2], -2, -2),
+            ([1, 2], 1, 1),
+            ([], -2, -2),
+            ([[1, 2], [3, 4]], -3, -3),
+            ([[1, 2], [3, 4]], -5, -5),
+            ([[1, 2], [3, 4]], 2, 2),
+            ([[1, 2], [3, 4]], (1, -3), -3),
+            ([[1, 2], [3, 4]], (0, 2), 2)
+        ):
+            with self.subTest(data=data, axis=axis):
+                with self.assertRaisesRegex(ValueError, f'Axis {bad} out of bounds'):
+                    alg.flip(data, axis=axis)
+
     def test_flipud(self):
         """Test flip on axis 0."""
 
@@ -4563,6 +4626,31 @@ class TestAlgebra(unittest.TestCase):
             [[8, 9, 5, 6, 7],
              [3, 4, 0, 1, 2]]
         )
+
+    def test_roll_empty_axes(self):
+        """Keep the shape when rolling arrays with no entries along the last axis."""
+
+        for data in ([], [[], []], [[[], []], [[], []]]):
+            for axis in (0, -1, (0, -1)):
+                with self.subTest(data=data, axis=axis):
+                    self.assertEqual(alg.roll(data, 1, axis=axis), data)
+
+    def test_roll_axis_out_of_bounds(self):
+        """Test that roll rejects any axis that is out of bounds, reporting the axis as given."""
+
+        for data, axis, bad in (
+            ([1, 2], -2, -2),
+            ([1, 2], 1, 1),
+            ([], -2, -2),
+            ([[1, 2], [3, 4]], -3, -3),
+            ([[1, 2], [3, 4]], -5, -5),
+            ([[1, 2], [3, 4]], 2, 2),
+            ([[1, 2], [3, 4]], (1, -3), -3),
+            ([[1, 2], [3, 4]], (0, 2), 2)
+        ):
+            with self.subTest(data=data, axis=axis):
+                with self.assertRaisesRegex(ValueError, f'Axis {bad} out of bounds'):
+                    alg.roll(data, 1, axis=axis)
 
     def test_ndenumerate(self):
         """Test N-D array enumeration."""

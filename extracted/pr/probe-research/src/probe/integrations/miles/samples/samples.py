@@ -139,7 +139,8 @@ class RolloutCapture:
             for position, sample in enumerate(samples):
                 key = get_harbor_key(sample) or f"eval:{rollout_id}:{call}:{name}:{position}"
                 group = f"eval:{rollout_id}:{call}:{name}:{getattr(sample, 'group_index', position)}"
-                part = _build_one(sample, key, "eval", rollout_id, config, scheduled=rollout_id, group=group, gpu=gpu)
+                part = _build_one(sample, key, "eval", rollout_id, config, scheduled=rollout_id, group=group, gpu=gpu,
+                                  eval_name=str(dataset))  # whole, as the person typed it: the key's is cut
                 if part is not None and epoch is not None:
                     part["data_epoch"] = epoch
                 parts.append(part)
@@ -253,13 +254,13 @@ def _build_parts(samples: list, rollout_id: int, config: MappingConfig, *, is_as
 
 
 def _build_one(sample: Any, key: str, split: str, step: int, config: MappingConfig, *, scheduled: int | None,
-               group: str, gpu: Any, drop_reason: str | None = None) -> dict | None:
+               group: str, gpu: Any, drop_reason: str | None = None, eval_name: str | None = None) -> dict | None:
     recorder = get_event_recorder()
     events = recorder.take_events(getattr(sample, "index", None)) if recorder is not None else None
     try:
         part = build_generator_part(sample, key=key, split=split, step=step, config=config,
                                     scheduled_step=scheduled, group_key=group, drop_reason=drop_reason,
-                                    events=events)
+                                    events=events, eval_name=eval_name)
     except Exception as exc:  # noqa: BLE001 -- one odd sample never costs the rest: warned once, counted (D-11)
         GUARD.record_failure("a rollout sample (left out, counted in its step's seal)", exc)
         return None

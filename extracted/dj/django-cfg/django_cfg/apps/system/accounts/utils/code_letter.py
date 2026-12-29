@@ -156,16 +156,6 @@ WORDS: dict[str, CodeLetter] = {
         questions="Sorularınız mı var? {address} adresine yazın.",
         automatic="Bu otomatik bir mesajdır, lütfen yanıtlamayın.",
     ),
-    "ar": CodeLetter(
-        subject=": رمز تسجيل الدخول إلى {site}",
-        title="رمز تسجيل الدخول",
-        lead="أدخل هذا الرمز لتسجيل الدخول.",
-        valid="صالح لمدة {minutes} دقيقة",
-        no_account="إذا لم تكن أنت من طلبه، فلا تفعل شيئًا: لن يُنشأ أي حساب.",
-        known="إذا لم تحاول تسجيل الدخول، فيمكنك تجاهل هذه الرسالة.",
-        questions="لديك أسئلة؟ اكتب إلى {address}.",
-        automatic="هذه رسالة تلقائية، يُرجى عدم الرد عليها.",
-    ),
     "ja": CodeLetter(
         subject=": {site} のログインコード",
         title="ログインコード",
@@ -195,6 +185,17 @@ WORDS: dict[str, CodeLetter] = {
         known="如果您没有尝试登录，请忽略此邮件。",
         questions="有疑问？请写信至 {address}。",
         automatic="此邮件由系统自动发送，请勿回复。",
+    ),
+    # Not read by a native reader yet.
+    "id": CodeLetter(
+        subject=": kode masuk Anda untuk {site}",
+        title="Kode masuk Anda",
+        lead="Masukkan kode ini untuk masuk.",
+        valid="Berlaku {minutes} menit",
+        no_account="Jika ini bukan Anda, abaikan saja: tidak ada akun yang dibuat.",
+        known="Jika Anda tidak mencoba masuk, abaikan email ini.",
+        questions="Ada pertanyaan? Tulis ke {address}.",
+        automatic="Ini pesan otomatis, mohon tidak membalas.",
     ),
 }
 

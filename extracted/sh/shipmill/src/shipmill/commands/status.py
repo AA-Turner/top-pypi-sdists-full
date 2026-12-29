@@ -24,9 +24,6 @@ from pathlib import Path
 from typing import Any
 
 from shipmill import cli_command, ops, policy
-from shipmill.agent_as_person import NAME as AGENT_AS_PERSON
-from shipmill.agent_as_person import Flagged
-from shipmill.agent_as_person import read as read_agent_as_person
 from shipmill.commands import arguments
 from shipmill.commands.state_triage import Asked as TriageAsked
 from shipmill.commands.state_triage import Triage
@@ -45,6 +42,8 @@ from shipmill.domain.gate.watch_row import WatchRow
 from shipmill.domain.grammar import LOGIN
 from shipmill.domain.items import label as label_names
 from shipmill.domain.items import label_registry
+from shipmill.domain.items.agent_as_person import NAME as AGENT_AS_PERSON
+from shipmill.domain.items.agent_as_person import Flagged
 from shipmill.domain.items.holder import Holder
 from shipmill.domain.items.item import MergeState
 from shipmill.domain.items.label import Labels
@@ -54,6 +53,7 @@ from shipmill.domain.items.triage_states import ISSUE_BUCKETS, issue_bucket
 from shipmill.domain.reference import ItemRef
 from shipmill.domain.release.version import Version
 from shipmill.forge import gh_call, person_reads
+from shipmill.forge.agent_as_person import read as read_agent_as_person
 from shipmill.forge.labelled_issues import labelled_command, parse_labelled
 from shipmill.forge.landing_branch import gh_read as gh_read
 from shipmill.forge.landing_branch import landing_branch
@@ -63,6 +63,7 @@ from shipmill.host import checkout, workflow_files
 from shipmill.host.claude import inspect
 from shipmill.host.gate_checkout import read_main as read_main
 from shipmill.host.git import Git
+from shipmill.host.launchd import host_run
 from shipmill.host.origin_head import state_folder
 from shipmill.host.repo_checkout import repo_of, top_of
 from shipmill.ops.host_checks import (
@@ -113,7 +114,6 @@ from shipmill.store.gate_job import DECISION as DECISION
 from shipmill.store.gate_job import (
     gate_cli_of,
     gate_of,
-    host_run,
     with_tick,
 )
 from shipmill.store.gate_job import parse_job as parse_job
@@ -496,6 +496,9 @@ def issue_of(row: TriageRow) -> Issue:
         kept_of(row.state, row.verdict, row.proposal, row.note),
         start,
         row.in_flight,
+        tuple(ItemRef.parse(r) for r in row.blocked_by or ()),  # S-094-18
+        tuple(ItemRef.parse(r) for r in row.depends or ()),
+        tuple(ItemRef.parse(r) for r in row.sub_issues or ()),
     )
 
 
@@ -633,11 +636,12 @@ def land_stage(facts: Facts) -> StageLevel:
 def to_merge(facts: Facts) -> list[int]:
     """S-040-11: under land = "propose", with a gate, the pull requests to land that are
     labelled shipmill-ready: a person's to merge, which watch_state.py lists in PRS_PARKED as
-    TO_MERGE (S-061-11). None under observe, act, or without [agents]"""
+    TO_MERGE (S-061-11). One it lists in PRS_OPEN with the label is one the merge gate reads
+    UNREVIEWED, so a session's to review, not yours to merge (#2857). None under observe, act, or
+    without [agents]"""
     if facts.gate.agents is None or land_stage(facts).effective is not Autonomy.PROPOSE:
         return []
-    ready = {p.number for p in facts.pulls if p.ready}
-    return sorted({*(n for n in to_land(facts.rows) if n in ready), *parked(facts.rows).merge}, reverse=True)
+    return sorted(parked(facts.rows).merge, reverse=True)
 
 
 def landing_fix(facts: Facts) -> str | None:

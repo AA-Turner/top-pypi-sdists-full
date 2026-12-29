@@ -18,7 +18,7 @@ Items evidence, and chat channels inside a workspace the owner controls. "Has wr
 NOT one of them - a stranger's own earlier mail, a historical import or a retry never turns them
 into someone the owner deals with.
 """
-import json, re
+import hashlib, json, re
 from loguru import logger
 
 from .projects import PUBLIC_MAIL
@@ -74,15 +74,15 @@ def sender_org(store, m: dict) -> dict:
     return {k: v for k, v in (('domain', '' if d in PUBLIC_MAIL else d), ('tenant', tenant)) if v}
 
 
-def trust_org(store, tid: int, actor: str) -> dict:
+def trust_org(store, tid: int, actor: str, seen: str = '') -> dict:
     """The owner's word that the task's opener's whole organisation is theirs: its mail domain (and, from Teams, its tenant) - or its
     Slack workspace - joins trusted_orgs, and the task is vouched for. Raises ValueError when there is no organisation to name (a
-    public mail domain, a sender nobody can place)."""
+    public mail domain, a sender nobody can place). `seen`: as raise_to's."""
     from . import origin
     m = whom(store, store.list_messages(tid), since(store.get_task(tid) or {}))
     if not m: raise ValueError('nobody else wrote on this task')
     if (ch := str(m.get('Channel') or '').lower()) in TRACKERS + ALERTS:          # a project's or an alert source's every item, from now on
-        store.remember_trust(ch, _place(m), 'you trust this source'); origin.raise_to(store, tid, 'trusted', actor)
+        with store.one_write(): origin.raise_to(store, tid, 'trusted', actor, seen); store.remember_trust(ch, _place(m), 'you trust this source')
         return {'domain': '', 'tenant': '', 'name': str(m.get('SourceName') or '')}
     if not (o := sender_org(store, m)):
         d = _domain(m.get('FromEmail'))
@@ -92,8 +92,9 @@ def trust_org(store, tid: int, actor: str) -> dict:
     hit = next((x for x in orgs if any(o.get(k) and x.get(k) == o[k] for k in _ORG_KEYS)), None)
     if hit: hit.update({k: v for k, v in o.items() if v and not hit.get(k)})
     else: orgs.append(o)
-    store.set_setting('trusted_orgs', json.dumps(orgs), actor)
-    origin.raise_to(store, tid, 'trusted', actor)
+    with store.one_write():
+        store.set_setting('trusted_orgs', json.dumps(orgs), actor)
+        origin.raise_to(store, tid, 'trusted', actor, seen)
     return {'domain': o.get('domain', ''), 'tenant': o.get('tenant', ''), **{k: o[k] for k in ('team', 'name') if o.get(k)}}
 
 
@@ -105,10 +106,13 @@ def _org_label(o: dict) -> str:
     return (f"everyone at {o['domain']}" if o.get('domain') else f"the Slack workspace {o.get('name') or o['team']}" if o.get('team')
             else 'their organisation on Teams')
 
+UNVERIFIED = 'unverified:'      # ...before the mailbox: his Trust of an address whose mail there fails verification
+
 def trusted(store) -> list:
     "[{kind: 'person' | 'org', key, label, via}] - every sender and organisation the owner trusted, newest first."
     ps = [{'kind': 'person', 'key': {'mailbox': r['Mailbox'], 'address': r['Address']}, 'label': r['Address'],
-           'via': r['Mailbox'] if '@' in (r['Mailbox'] or '') else (r['Mailbox'] or '').capitalize(), 'at': r['CheckedAt']}
+           'via': f"{r['Mailbox'][len(UNVERIFIED):]}, unverified mail too" if (r['Mailbox'] or '').startswith(UNVERIFIED) else
+                  r['Mailbox'] if '@' in (r['Mailbox'] or '') else (r['Mailbox'] or '').capitalize(), 'at': r['CheckedAt']}
           for r in store.trusts(OWNER_SAID)]
     return ps + [{'kind': 'org', 'key': {k: o[k] for k in _ORG_KEYS if o.get(k)}, 'label': _org_label(o), 'via': ''} for o in trusted_orgs(store)]
 
@@ -285,11 +289,11 @@ def _known(store, msg: dict, exclude_mid=None, deep: bool = False, memo: dict = 
     who = _person(msg, addr)
     # before any rule that reads the address: a forged From would otherwise borrow a colleague's trust, or the owner's own
     if auth(msg) == 'fail':
-        # ...ON THE TASK HE VOUCHED FOR THEM ON, HIS PRESS STANDS (the owner, 2026-12-07: "this trust thing is still broken??? have to hit trust 50
-        # times"): a vendor whose mail always fails verification was held again on each reply, its Trust lit again. His press is remembered for
-        # that address on that task alone (vouch) - their mail anywhere else, where a forger could start an agent, is still held
-        if msg.get('task_id') and _vouched(store, f"task:{msg['task_id']}", addr, memo) in OWNER_SAID:
-            return True, _said(f'You vouched for {who} on this task, though their mail fails sender verification.')
+        # ...HIS PRESS ON SUCH A MAIL STANDS ON EVERY TASK (the owner, 2026-12-28: "any time you hit trust it should work for all chats/tasks of
+        # course"): an accounting system's reports, sent as a colleague, asked for Trust again each month. Kept apart from a Trust pressed on a
+        # verified mail (UNVERIFIED), which never lets a forged one in. `task:`: the presses kept before that day, one task each
+        if any(_vouched(store, k, addr, memo) in OWNER_SAID for k in (UNVERIFIED + (msg.get('source_name') or '').strip().lower(), f"task:{msg.get('task_id')}")):
+            return True, _said(f'You vouched for {who}, though their mail fails sender verification.')
         return False, _said(f'{addr} failed sender verification (DMARC/DKIM), so the From address may be forged and no agent starts on it by itself.', True, True)
     # ...the owner's addresses and domains read once across a memo's lines, as its settings are
     once = (lambda k, f: f()) if memo is None else (lambda k, f: memo[k] if k in memo else memo.setdefault(k, f()))
@@ -450,9 +454,9 @@ def vouch(store, rows) -> None:
         if ch in CHAT_CHANNELS and (who := chat_key(m)): _keep(store, ch, who)
         # a tracker's author, else (no author to name) its project; an alert's source - never "everyone who can raise an alert"
         elif ch in TRACKERS + ALERTS: _keep(store, ch, (ch in TRACKERS and _author(m)) or _place(m))
-        # ...a mail sender per mailbox, like the Sent Items hit. A From that failed verification may be forged: kept for this task alone (known)
+        # ...a mail sender per mailbox, like the Sent Items hit. A From that failed verification may be forged: kept as that (known)
         elif ch == 'email' and '@' in (addr := str(m.get('FromEmail') or '')):
-            _keep(store, (m.get('SourceName') or '') if auth(m) != 'fail' else f"task:{m.get('TaskId')}", addr)
+            _keep(store, ('' if auth(m) != 'fail' else UNVERIFIED) + (m.get('SourceName') or '').strip(), addr)
 
 def _keep(store, where: str, who: str):
     if store.trusted_sender(where, who) not in OWNER_SAID: store.remember_trust(where, who, 'you vouched for them')
@@ -643,6 +647,13 @@ def since(t: dict, through: int | None = None):
     "past(message): is this line one the task's vouch (or `through`, a lift's own line) does not cover?"
     n, late = int(t.get('TrustedThrough') or 0) if through is None else int(through), joined_late(t)
     return lambda m: int(m.get('MessageId') or 0) > n or int(m.get('MessageId') or 0) in late
+def unvouched(t: dict, msgs) -> str:
+    """WHICH MESSAGES A TRUST PRESS ON THIS TASK COVERS, as one name: everyone's but his own that no earlier press did. By who is in it, never by
+    the newest: an older mail that joins the task late is as new to him as one just written."""
+    from .ingest import is_ours
+    past = since(t)
+    return hashlib.sha1(','.join(str(i) for i in sorted(int(m['MessageId']) for m in msgs if past(m) and not is_ours(m))).encode()).hexdigest()[:12]
+class Moved(ValueError): "Somebody else wrote on the task since the Trust he pressed was drawn."
 def joined_late(t: dict) -> set: return {int(x) for x in str(t.get('JoinedLate') or '').split(',') if x.strip().isdigit()}
 # ...AND THE LINES HIS OWN PRESS PUT ON A TASK ARE COVERED BY IT, AS THE ITEM IT STARTED ON IS (walk 34: four FYIs on one box, "One line each" -
 # three reached the agent as "Not passed - sender not verified"). Those lines only: never their senders (a later line from them is judged on

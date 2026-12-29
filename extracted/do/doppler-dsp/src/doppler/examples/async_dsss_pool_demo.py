@@ -17,11 +17,14 @@ What the run shows:
 - **One receiver per emitter.** While A, B and C are on the air, each is
   held by exactly one receiver, and no two receivers hold one signal.
 - **A departure frees a receiver.** After B leaves, its receiver is
-  released once both of its lock detectors have stayed down for
-  ``lost_confirm_s``, and it returns to idle for the controller's search to
+  released once its symbol lock has stayed down for
+  ``fade_hold_s``, and it returns to idle for the controller's search to
   seed again.
 - **The freed receiver takes the newcomer.** D is acquired by the receiver
   that was free, without disturbing the two that track A and C.
+- **A weak emitter is taken beside a much stronger one.** D arrives 16 dB
+  below A, which stays on the air. The search has to tell D from the
+  sidelobes of the signals already held.
 
 The pool works in groups of code periods, and is fed one group per push, so
 that every status it reports is the push's end. The checks and the figure read
@@ -55,8 +58,7 @@ POINT = ccsds415_point()
 SF = POINT.code_len  # Gold code period, chips
 FS = POINT.sample_rate  # the capture's sample rate
 # The demo's own choices.
-ESN0_DB = 10.0  # Es/N0 of each emitter at the input: 6 dB above the floor
-LOST_CONFIRM_S = 0.1  # both lock detectors down this long before a release
+FADE_HOLD_S = 0.1  # the symbol lock down this long before a release
 N_RECEIVERS = 3
 DATA_STEP = 3000  # symbols between the starts of two emitters' data
 SEED_NOISE = 5
@@ -76,12 +78,15 @@ GOLD = Gold().generate(SF)
 #: first push, so the code phases sit hundreds of chips apart), and the
 #: pushes it is on the air, [first, end).
 EMITTERS = (
-    ("A", 1000.0, 200, (20, 560)),
+    ("A", 1000.0, 200, (20, 760)),
     ("B", -1200.0, 2100, (65, 265)),
-    ("C", 400.0, 200, (115, 560)),
-    ("D", -600.0, 500, (335, 560)),
+    ("C", 400.0, 200, (115, 760)),
+    ("D", -600.0, 500, (335, 760)),
 )
-N_PUSHES = 560  # 2.9 s
+#: Each one's Es/N0 at the input, dB. D is 16 dB below A, and 2 dB above the
+#: link's floor.
+ESN0_DB = {"A": 22.0, "B": 10.0, "C": 10.0, "D": 6.0}
+N_PUSHES = 760  # 3.9 s
 
 
 class Emitter:
@@ -181,15 +186,16 @@ def make_emitters():
 
 def stream(emitters, seed: int = SEED_NOISE):
     """The capture, a push at a time: each emitter while it is on the air,
-    plus :class:`~doppler.source.AWGN` at the Es/N0 they share."""
-    snr_db = ESN0_DB - 10.0 * np.log10(FS / POINT.symbol_rate)
+    at its own Es/N0, plus :class:`~doppler.source.AWGN`."""
+    snr_db = -10.0 * np.log10(FS / POINT.symbol_rate)  # Es/N0 of 0 dB
     noise = AWGN(seed=seed, amplitude=float(wfm_awgn_amplitude(snr_db, 1.0)))
     for e in range(N_PUSHES):
         x = np.zeros(PUSH, np.complex64)
-        for em, (_, _, _, (a, b)) in zip(emitters, EMITTERS):
+        for em, (name, _, _, (a, b)) in zip(emitters, EMITTERS):
             if a <= e < b:
                 at = max(em.start - e * PUSH, 0)
-                x[at:] += em.take(PUSH - at)
+                level = np.float32(10 ** (ESN0_DB[name] / 20))
+                x[at:] += level * em.take(PUSH - at)
         yield x + noise.generate(PUSH)
 
 
@@ -207,14 +213,15 @@ def run(pushes) -> dict:
 
     The pool is built like one :class:`~doppler.dsss.Ccsds415Receiver`, plus
     ``n_receivers``: it takes the code and the carrier, and the rest is the
-    point's. ``lost_confirm_s`` arms each receiver's release rule, which is
+    point's. ``fade_hold_s`` arms each receiver's release rule, which is
     what frees a receiver whose emitter left.
 
     Returns
     -------
     rec : dict
         ``state``, ``phase``, ``locked`` (symbol lock) and ``usable``
-        (``status().locked``, all locks up), each ``(pushes, receivers)``;
+        (``status().locked``, all locks up, and ``polarity_known``, so the
+        symbols are not inverted), each ``(pushes, receivers)``;
         ``symbols``, every symbol each receiver emitted, and ``sym_push``,
         the push that emitted each; and the pool's ``released_lost`` and
         ``released_duplicate`` counts.
@@ -223,7 +230,7 @@ def run(pushes) -> dict:
         GOLD,
         n_receivers=N_RECEIVERS,
         carrier_freq_hz=POINT.carrier_freq_hz,
-        lost_confirm_s=LOST_CONFIRM_S,
+        fade_hold_s=FADE_HOLD_S,
     )
     shape = (N_PUSHES, N_RECEIVERS)
     state = np.zeros(shape, int)
@@ -242,7 +249,7 @@ def run(pushes) -> dict:
                 st.chip_phase,
                 st.symbol_locked,
             )
-            usable[e, i] = st.locked
+            usable[e, i] = st.locked and st.polarity_known
             symbols[i].append(np.array(pool.symbols(i)))
     return {
         "state": state,
@@ -288,7 +295,8 @@ def holder_of(rec: dict, emitters) -> np.ndarray:
 
 
 #: The marker the BER meter detects: this many of an emitter's data symbols.
-MARKER = 128
+#: At 128 the meter refuses some, where the data resembles itself nearby.
+MARKER = 256
 #: How far the push a symbol came from may misplace it, in symbols: a push is
 #: 15 long, and the receiver's delay is a few more.
 SLACK = 32
@@ -301,14 +309,15 @@ def own_symbols(rec: dict, held: np.ndarray, k: int, end: int):
     """Give emitter ``k``'s symbols, and the push each came from.
 
     They are those of the first receiver to hold it, from the first push that
-    ends with ``status().locked`` up until the emitter leaves at push ``end``.
-    Symbol lock comes up sooner, while the timing is still settling. Once
-    ``locked`` has been up nothing is left out, even where it drops: a missing
-    piece would read as lost symbols.
+    starts with ``status().locked`` up and the sign known until the emitter
+    leaves at push ``end``: the push that finds the sign still holds symbols
+    from before. Symbol lock comes up sooner, while the timing is still
+    settling. From there nothing is left out, even where a flag drops: a
+    missing piece would read as lost symbols.
     """
     i = int(np.flatnonzero((held == k).any(axis=0))[0])
     up = rec["usable"][:, i] == 1
-    first = int(np.argmax(up & (held[:, i] == k)))
+    first = int(np.argmax(up & (held[:, i] == k))) + 1
     push = rec["sym_push"][i]
     on = (push >= first) & (push < end)
     return rec["symbols"][i][on], push[on]
@@ -320,17 +329,15 @@ def read_data(sym, push, em):
     :class:`~doppler.ber.BerMeter` finds where the symbols lie in what the
     emitter sent by detecting a marker, a stretch of its data, against a
     false-alarm limit, or it refuses. The pushes the symbols came in say
-    where to look. The marker's phase is the receiver's half turn, which the
-    pool does not settle (#4041), so the errors choose neither the place nor
-    the sign.
+    where to look. The marker's phase says whether the symbols are inverted,
+    and the pool has settled that, so an inverted one is refused. The errors
+    choose neither the place nor the sign.
 
     One marker is near the stream's start and one near its end. A symbol lost
     or repeated between them moves the second, so both must give one lag.
 
     Returns
     -------
-    sign : int
-        The receiver's half turn, +1 or -1.
     ber : BerInterval
         The bit error rate over the data symbols, the code-only ones left
         out and the first marker too, with its confidence interval.
@@ -361,26 +368,25 @@ def read_data(sym, push, em):
         assert meter.align(
             sym, t0=t0 - base, n_marker=MARKER, lag_span=2 * SLACK
         ), "its data was not found in the symbols"
-        at.append((meter.lag, 1 if np.cos(meter.phase) > 0 else -1))
-    assert at[0][0] == at[1][0], "a symbol was lost or repeated"
-    assert at[0][1] == at[1][1], "the sign changed"
-    lag, sign = at[1]
-    sent = base + lag  # the symbol sent, for the first one read
+        assert np.cos(meter.phase) > 0, "its symbols are inverted"
+        at.append(meter.lag)
+    assert at[0] == at[1], "a symbol was lost or repeated"
+    sent = base + at[1]  # the symbol sent, for the first one read
     for f in range(sent // frame * frame, sent + len(sym), frame):
         meter.score(sym, max(f + only - sent, 0), max(f + frame - sent, 0))
     ber = meter.ber()
     assert ber.lo < MAX_BER, f"{ber.errors} of {ber.symbols} bits wrong"
-    return sign, ber
+    return ber
 
 
 def check(rec: dict, held: np.ndarray, emitters) -> dict:
     """The run's claims, asserted from the pool's own reports.
 
     Settling margins: an emitter is counted from 0.5 s after it arrives,
-    and a departed one from ``lost_confirm_s`` plus 0.2 s after it leaves.
+    and a departed one from ``fade_hold_s`` plus 0.2 s after it leaves.
     """
     settle = int(0.5 / PUSH_S)
-    gone = int((LOST_CONFIRM_S + 0.2) / PUSH_S)
+    gone = int((FADE_HOLD_S + 0.2) / PUSH_S)
     arrive_ms = {}
     for k, (name, _, _, (a, b)) in enumerate(EMITTERS):
         span = held[a + settle : b]
@@ -391,7 +397,7 @@ def check(rec: dict, held: np.ndarray, emitters) -> dict:
         first = np.flatnonzero((held[a:b] == k).any(axis=1))[0]
         # Read at the end of the push it was first held in.
         arrive_ms[name] = (first + 1) * PUSH_S * 1e3
-        if b < N_PUSHES:  # left: released within the confirm time
+        if b < N_PUSHES:  # left: released within the hold time
             assert not (held[b + gone :] == k).any(), (
                 f"{name} still held after it left"
             )
@@ -405,7 +411,7 @@ def check(rec: dict, held: np.ndarray, emitters) -> dict:
     # Every receiver holding a signal at the end has symbol lock.
     for i in range(N_RECEIVERS):
         assert rec["locked"][-1, i] == 1, f"receiver {i} not symbol-locked"
-    # Each emitter's data is its own.
+    # Each emitter's data is its own, and not inverted.
     data = {}
     for k, (name, _, _, (_, b)) in enumerate(EMITTERS):
         try:
@@ -440,12 +446,13 @@ def main(out_path: str = "async_dsss_pool_demo.png") -> None:
         f"B left; receiver {t['b_rx']} was released "
         f"{t['release_ms']:.0f} ms later "
         f"({rec['released_lost']} release(s), "
-        f"{rec['released_duplicate']} duplicate(s)) and took D"
+        f"{rec['released_duplicate']} duplicate(s)) and took D, "
+        f"{ESN0_DB['A'] - ESN0_DB['D']:.0f} dB below A"
     )
-    for name, (sign, ber) in t["data"].items():
+    for name, ber in t["data"].items():
         print(
-            f"{name}: half turn {sign:+d}; with it, {ber.errors} of "
-            f"{ber.symbols} data bits wrong, a rate of at most {ber.hi:.1e}"
+            f"{name}: {ber.errors} of {ber.symbols} data bits wrong, "
+            f"a rate of at most {ber.hi:.1e}"
         )
 
     colors = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728"]
@@ -464,7 +471,7 @@ def main(out_path: str = "async_dsss_pool_demo.png") -> None:
         top.text(
             a * PUSH_S + 0.02,
             N_RECEIVERS + 0.8 + 0.5 * k,
-            f"{name} ({freq:+.0f} Hz)",
+            f"{name} ({freq:+.0f} Hz, {ESN0_DB[name]:.0f} dB)",
             fontsize=7,
             va="center",
         )
@@ -589,7 +596,7 @@ def main(out_path: str = "async_dsss_pool_demo.png") -> None:
     fig.suptitle(
         f"Ccsds415Pool at {POINT.carrier_freq_hz / 1e9:.1f} GHz: "
         f"{N_RECEIVERS} receivers, {len(EMITTERS)} emitters on Gold-{SF}, "
-        f"Es/N0={ESN0_DB:.0f} dB each",
+        "each at its own Es/N0",
         fontsize=10,
     )
     fig.tight_layout()

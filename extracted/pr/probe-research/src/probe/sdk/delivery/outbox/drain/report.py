@@ -86,6 +86,8 @@ class LaneStall:
     #: Held because the run waits for its chat's project (daemon-files-runs B4): waiting by design, not an error
     #: (no `DeliveryErrorKind`, never status.json's `last_error`).
     is_waiting_for_chat: bool = False
+    #: Held because it is a big captured output and a close goes first (`_is_behind_a_close`): by design too.
+    is_behind_a_close: bool = False
 
 
 @dataclass

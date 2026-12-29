@@ -10726,6 +10726,8 @@ class CallRecord(BaseModel):
     transcriptionLanguage: TranscriptionLanguage | None = None
     startedAt: AwareDatetime | None = None
     answeredAt: AwareDatetime | None = None
+    bridgeStartedAt: AwareDatetime | None = None
+    transferStartedAt: AwareDatetime | None = None
     endedAt: AwareDatetime | None = None
     transferredAt: AwareDatetime | None = None
     durationSeconds: int | None = None
@@ -17971,7 +17973,7 @@ class Platform49(BaseModel):
 
 class PostRetryRequest(BaseModel):
     """
-    Optional. Omit the body to retry every failed or pending platform of the post.
+    Optional. Omit the body to retry every failed or pending platform of the post, or only the failed ones while the post is `publishing`.
     """
 
     platforms: Annotated[List[Platform49] | None, Field(min_length=1)] = None
@@ -24133,6 +24135,7 @@ class Metrics6(BaseModel):
     revenue: float | None = None
     trials: float | None = None
     paidSubscriptions: float | None = None
+    lifetimeRevenue: float | None = None
 
 
 class AdKeywordListItem(AdKeyword):

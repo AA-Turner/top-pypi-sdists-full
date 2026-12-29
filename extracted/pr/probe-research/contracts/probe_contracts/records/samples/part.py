@@ -24,9 +24,10 @@ class PartRole(StrEnum):
     SCORER = "scorer"  # a grade added later (a Harbor regrade, a judge)
     HARBOR = "harbor"  # the Harbor trial: environment, trace, sandbox
     ATTEMPT = "attempt"  # a live attempt's start, progress or end (`attempt_kind`), keyed by its attempt; never final
-    #: Turns read again later from what Probe already stores (a repair, or a newer reader): the turn fields, and the
-    #: task and episode label as the last owner (harbor-turns-durable D14: a sample whose generator part was lost still
-    #: shows). The newest delivery wins, and only where the generator and Harbor hold no conversation. Never final.
+    #: Turns read again later from what Probe already stores (a repair, or a newer reader): the turn fields, and as the
+    #: last owner the content (a row saved without saying its input from its output) and the task and episode label
+    #: (harbor-turns-durable D14: a sample whose generator part was lost still shows). The newest delivery wins, and
+    #: only where the generator and Harbor hold no conversation. Never final.
     REREAD = "reread"
 
 
@@ -77,6 +78,9 @@ FIELD_OWNERS: dict[str, tuple[PartRole, ...]] = {
     #: does, so the SDK sends it only to a server declaring `samples_reread_task`.
     **dict.fromkeys(_TASK, (_GENERATOR, _HARBOR, _ATTEMPT, _REREAD)),
     **dict.fromkeys(_CONTENT, (_GENERATOR,)),
+    #: A reread says it last, for a sample whose generator named no input or output (`REREAD_LABEL_FIELDS`). A server
+    #: before it strips it, so the SDK sends it only to a server declaring `samples_reread_content`.
+    "content": (_GENERATOR, _REREAD),
     **dict.fromkeys(_TURNS, (_GENERATOR, _HARBOR, _REREAD)),
     **dict.fromkeys(_CONSUMPTION, (_TRAINER,)),
     #: `failure_reason` is read from the part whose reward is shown (`store/failure_reason/`), not field by field; the
@@ -108,6 +112,12 @@ FIELD_OWNERS: dict[str, tuple[PartRole, ...]] = {
     #: both, so the SDK sends them only to a server declaring `samples_data_epoch`.
     "data_epoch": (_GENERATOR, _TRAINER, _REREAD),
     "timestamp": (_GENERATOR, _TRAINER),
+    #: The trainer's name for the set wins over the Harbor trial's (a person typed it for this run). A server that does
+    #: not store it drops it, so the SDK sends it only to one declaring `samples_dataset_name`, and with it
+    #: `sampling.max_context_tokens`.
+    #: A reread labels it last, as it does the epoch: a finished run's trainer part is in, and a second is never read.
+    #: Only a backfill sends one, never the SDK: a server from before this takes the name off and stores an empty reread.
+    "dataset_name": (_GENERATOR, _TRAINER, _HARBOR, _ATTEMPT, _REREAD),
     **dict.fromkeys(("metrics", "extras"), (_GENERATOR, _TRAINER, _SCORER, _HARBOR, _ATTEMPT)),
 }
 #: The conversation: a read takes all three from the first owner whose part holds `turns` or `turns_blob`, never
@@ -127,9 +137,12 @@ def get_present_owners(name: str, roles: Collection[PartRole]) -> tuple[PartRole
     if name in GENERATOR_DECIDES and PartRole.GENERATOR in roles:
         return (PartRole.GENERATOR,)
     return tuple(role for role in FIELD_OWNERS[name] if role in roles)
-#: What a reread may hold besides `data_epoch`. One holding a data epoch and none of them only labels its sample's
-#: epoch (a backfill, episodes T9): its own kind, which every read skips but `data_epoch`'s (`is_epoch_reread`).
-REREAD_CONTENT_FIELDS = tuple(name for name, owners in FIELD_OWNERS.items() if _REREAD in owners and name != "data_epoch")
+#: What an old sample is labelled with later: a backfill's epoch or dataset, or which content the model read and made
+#: (`content`, for a row saved without it). A reread holding one of them and no turns, task or episode
+#: (`is_label_reread`) is its own kind, which every read skips but that label's.
+REREAD_LABEL_FIELDS = ("data_epoch", "dataset_name", "content")
+#: What a reread may hold besides its labels.
+REREAD_CONTENT_FIELDS = tuple(name for name, owners in FIELD_OWNERS.items() if _REREAD in owners and name not in REREAD_LABEL_FIELDS)
 
 
 def holds_reread_content(fields: Mapping[str, Any]) -> bool:
@@ -138,10 +151,22 @@ def holds_reread_content(fields: Mapping[str, Any]) -> bool:
     return any(fields.get(name) not in (None, [], {}) for name in REREAD_CONTENT_FIELDS)
 
 
-def is_epoch_reread(role: str, fields: Mapping[str, Any]) -> bool:
-    """Whether a part of ``role`` sending ``fields`` is a reread holding a data epoch and no content: so every part of
-    the kind holds the epoch its newest one is read for, and a newer reread of the other kind never hides it."""
-    return role == PartRole.REREAD and fields.get("data_epoch") is not None and not holds_reread_content(fields)
+def list_reread_labels(fields: Mapping[str, Any]) -> list[str]:
+    """The `REREAD_LABEL_FIELDS` that ``fields`` hold a value for."""
+    return [name for name in REREAD_LABEL_FIELDS if fields.get(name) is not None]
+
+
+def is_label_reread(role: str, fields: Mapping[str, Any]) -> bool:
+    """Whether a part of ``role`` sending ``fields`` is a reread holding a label and no content. It holds one label
+    (`SamplePartIn` refuses two), so the newest part of each label's kind never hides the other label or a content."""
+    return role == PartRole.REREAD and bool(list_reread_labels(fields)) and not holds_reread_content(fields)
+
+
+def is_empty_reread(role: str, fields: Mapping[str, Any]) -> bool:
+    """Whether a part of ``role`` sending ``fields`` is a reread holding no label and no content (a blank name, a null
+    epoch, a field its receiver took off). Stored, it would be the newest reread and hide an earlier one's turns and
+    task, so the SDK sends none and the server stores none."""
+    return role == PartRole.REREAD and not list_reread_labels(fields) and not holds_reread_content(fields)
 
 
 #: What a part carries besides its role: the producer-writable fields of `Sample`.
@@ -184,6 +209,12 @@ def find_foreign_fields(role: PartRole, fields: dict) -> list[str]:
     """Fields holding a value that `role` may not send (an empty list or dict is no value)."""
     return sorted(name for name, value in fields.items()
                   if value not in (None, [], {}) and role not in FIELD_OWNERS.get(name, (role,)))
+
+
+def holds_dataset_fields(part: Mapping[str, Any]) -> bool:
+    """Whether a part's JSON names its dataset or its context limit: the two a server takes, or drops, together."""
+    sampling = part.get("sampling") or {}
+    return part.get("dataset_name") is not None or sampling.get("max_context_tokens") is not None
 
 
 def _get_fields(value: Any) -> Mapping[str, Any]:
@@ -250,6 +281,8 @@ class SamplePartIn(_SAMPLE_PART):
             raise ValueError("a generator part names its task_key")
         if self.role is PartRole.ATTEMPT:
             self._check_attempt()
+        if is_label_reread(self.role, fields) and len(list_reread_labels(fields)) > 1:
+            raise ValueError(f"a reread that only labels its sample sends one of {', '.join(REREAD_LABEL_FIELDS)}")
         return self
 
     def _check_attempt(self) -> None:

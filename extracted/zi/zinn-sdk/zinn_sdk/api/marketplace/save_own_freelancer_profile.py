@@ -75,7 +75,9 @@ def sync_detailed(
      Requires `marketplace.sell` in the seller's organisation. Every key is optional; an absent key is
     left as it is. Publishing needs a headline and at least one skill. Skills are de-duplicated case-
     blind (up to 20, 40 characters each). `rate_minor` is integer minor units of `rate_currency`, null
-    for "ask for a quote".
+    for "ask for a quote". New business here has moved to Zinn Hub®: `422` with detail code
+    `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/become-freelancer/ (or `CLOSED`, with no
+    address, for a branded reseller's client).
 
     Args:
         body (SaveOwnFreelancerProfileBody):
@@ -109,7 +111,9 @@ def sync(
      Requires `marketplace.sell` in the seller's organisation. Every key is optional; an absent key is
     left as it is. Publishing needs a headline and at least one skill. Skills are de-duplicated case-
     blind (up to 20, 40 characters each). `rate_minor` is integer minor units of `rate_currency`, null
-    for "ask for a quote".
+    for "ask for a quote". New business here has moved to Zinn Hub®: `422` with detail code
+    `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/become-freelancer/ (or `CLOSED`, with no
+    address, for a branded reseller's client).
 
     Args:
         body (SaveOwnFreelancerProfileBody):
@@ -138,7 +142,9 @@ async def asyncio_detailed(
      Requires `marketplace.sell` in the seller's organisation. Every key is optional; an absent key is
     left as it is. Publishing needs a headline and at least one skill. Skills are de-duplicated case-
     blind (up to 20, 40 characters each). `rate_minor` is integer minor units of `rate_currency`, null
-    for "ask for a quote".
+    for "ask for a quote". New business here has moved to Zinn Hub®: `422` with detail code
+    `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/become-freelancer/ (or `CLOSED`, with no
+    address, for a branded reseller's client).
 
     Args:
         body (SaveOwnFreelancerProfileBody):
@@ -170,7 +176,9 @@ async def asyncio(
      Requires `marketplace.sell` in the seller's organisation. Every key is optional; an absent key is
     left as it is. Publishing needs a headline and at least one skill. Skills are de-duplicated case-
     blind (up to 20, 40 characters each). `rate_minor` is integer minor units of `rate_currency`, null
-    for "ask for a quote".
+    for "ask for a quote". New business here has moved to Zinn Hub®: `422` with detail code
+    `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/become-freelancer/ (or `CLOSED`, with no
+    address, for a branded reseller's client).
 
     Args:
         body (SaveOwnFreelancerProfileBody):

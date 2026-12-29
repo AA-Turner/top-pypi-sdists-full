@@ -37,6 +37,7 @@ from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.condition_null_proofs import concepts_implied_non_null
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functions import (
+    BuildAggregateWrapper,
     BuildFilterItem,
     BuildFunction,
     is_grain_pinned,
@@ -76,7 +77,6 @@ def elect_extent_owners(
         if gid != FINAL_NODE_ID
         and (owned := spans & (set(attr.output_concepts) | set(attr.members)))
     }
-    reads = _exposer_reads(group_graph, exposes)
 
     # Only a span some group actually delivers can be routed. One nobody
     # exposes (a transitive dimension's key reached purely through a join)
@@ -101,37 +101,30 @@ def elect_extent_owners(
     # source's, which whatever pads it joins its partial one onto: every copy
     # holds every member, so it has no holder.
     for span in sorted(elected - keyspace.completion_kept_spans):
-        if any(span in r.spans for r in keyspace.live_regions) and (
-            leaf := _region_source(span, exposes, reads, attrs)
-        ):
-            holders[leaf] = holders.get(leaf, frozenset()) | {span}
+        if any(span in r.spans for r in keyspace.live_regions):
+            for leaf in _region_sources(span, exposes, group_graph, attrs):
+                holders[leaf] = holders.get(leaf, frozenset()) | {span}
     return ExtentOwnership(holders=holders)
 
 
-def _region_source(
+def _region_sources(
     span: str,
     exposes: dict[str, frozenset[str]],
-    reads: dict[str, frozenset[str]],
+    group_graph: nx.DiGraph,
     attrs: dict[str, GroupAttrs],
-) -> str | None:
-    """The one exposer of `span` padding its region's rows: the exposer no
-    other exposer of it is upstream of, or among several the statement's row
-    stream."""
+) -> set[str]:
+    """The exposers of `span` padding its region's rows: the one reading no
+    other exposer of it, or among several the statement's row stream and the
+    sources of its gates. A gate without the span (`count(city) by *`) hands
+    the row stream no city, so each side of it pads its own rows."""
     exposers = {g for g, owned in exposes.items() if span in owned}
-    sources = [g for g in exposers if not reads[g] & exposers]
-    if len(sources) > 1:
-        sources = [g for g in sources if attrs[g].reason == RootReason.ROW_STREAM]
-    return sources[0] if len(sources) == 1 else None
-
-
-def _exposer_reads(
-    group_graph: nx.DiGraph, exposes: dict[str, frozenset[str]]
-) -> dict[str, frozenset[str]]:
-    """gid -> the other exposers it reads."""
-    return {
-        gid: frozenset(nx.ancestors(group_graph, gid) & exposes.keys())
-        for gid in exposes
-    }
+    sources = {g for g in exposers if exposers.isdisjoint(group_graph.predecessors(g))}
+    if len(sources) == 1:
+        return sources
+    streams = {g for g in sources if attrs[g].reason == RootReason.ROW_STREAM}
+    if len(streams) != 1:
+        return set()
+    return streams | (sources & nx.ancestors(group_graph, *streams))
 
 
 def null_on_padding(
@@ -177,6 +170,19 @@ def _null_on_padding(
         null_on_padding(environment.concepts[address], region, keyspace, environment)
         for address in concepts_implied_non_null(value, per_group=True)
         if address in environment.concepts
+    )
+
+
+def aggregates_nothing_on(
+    concept: BuildConcept,
+    region: Region,
+    keyspace: Keyspace,
+    environment: BuildEnvironment,
+) -> bool:
+    """An aggregate of a `region` row alone is 0 or NULL, as no row reads."""
+    return isinstance(concept.lineage, BuildAggregateWrapper) and all(
+        null_on_padding(arg, region, keyspace, environment)
+        for arg in concept.lineage.function.arguments
     )
 
 

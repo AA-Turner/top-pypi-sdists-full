@@ -222,6 +222,223 @@ StateFilterObj_reset (StateFilterObject *self, PyObject *Py_UNUSED (ignored))
 }
 
 static PyObject *
+StateFilterObj_seed (StateFilterObject *self, PyObject *args, PyObject *kwds)
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  static char *_kwlist[] = { "integ", "rate", NULL };
+  double       integ     = 0.0;
+  double       rate      = 0.0;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "dd", _kwlist, &integ, &rate))
+    return NULL;
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  dp_state_filter_seed (self->handle, integ, rate);
+  Py_RETURN_NONE;
+}
+
+static PyObject *
+StateFilterObj_set_rate_average (StateFilterObject *self, PyObject *args,
+                                 PyObject *kwds)
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  static char *_kwlist[] = { "t_avg", NULL };
+  double       t_avg     = 0.0;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "d", _kwlist, &t_avg))
+    return NULL;
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  int _rc = dp_state_filter_set_rate_average (self->handle, t_avg);
+  if (_rc != 0)
+    {
+      PyErr_Format (PyExc_ValueError, "%s (rc=%lld)",
+                    "t_avg must be finite and >= 0; nothing changed",
+                    (long long)_rc);
+      return NULL;
+    }
+  Py_RETURN_NONE;
+}
+
+static PyObject *
+StateFilterObj_mark (StateFilterObject *self, PyObject *Py_UNUSED (ignored))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  dp_state_filter_mark (self->handle);
+  Py_RETURN_NONE;
+}
+
+static PyObject *
+StateFilterObj_step_held (StateFilterObject *self, PyObject *args)
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  double x;
+  if (!PyArg_ParseTuple (args, "d", &x))
+    return NULL;
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  double y = dp_state_filter_step_held (self->handle, x);
+  return PyFloat_FromDouble (y);
+}
+
+static PyObject *
+StateFilterObj_coast (StateFilterObject *self, PyObject *Py_UNUSED (ignored))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  double y = dp_state_filter_coast (self->handle);
+  return PyFloat_FromDouble (y);
+}
+
+static PyObject *
+StateFilterObj_coast_noise (StateFilterObject *self, PyObject *args,
+                            PyObject *kwds)
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  static char       *_kwlist[] = { "s", "n", "s_d", "d", NULL };
+  double             s         = 0.0;
+  PyObject          *n_obj     = NULL;
+  unsigned long long n_raw     = 0ULL;
+  double             s_d       = 0.0;
+  PyObject          *d_obj     = NULL;
+  unsigned long long d_raw     = 0;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "dO|dO", _kwlist, &s, &n_obj,
+                                    &s_d, &d_obj))
+    return NULL;
+  if (n_obj != NULL)
+    {
+      PyObject *_ix = PyNumber_Index (n_obj);
+      if (_ix == NULL)
+        {
+          return NULL;
+        }
+      n_raw = PyLong_AsUnsignedLongLong (_ix);
+      if ((n_raw == (unsigned long long)-1 && PyErr_Occurred ())
+          || n_raw > (unsigned long long)SIZE_MAX)
+        {
+          PyErr_Format (PyExc_OverflowError,
+                        "n: %S is out of range for size_t [0, %llu]", _ix,
+                        (unsigned long long)SIZE_MAX);
+          Py_DECREF (_ix);
+          return NULL;
+        }
+      Py_DECREF (_ix);
+    }
+  size_t n = (size_t)n_raw;
+  if (d_obj != NULL)
+    {
+      PyObject *_ix = PyNumber_Index (d_obj);
+      if (_ix == NULL)
+        {
+          return NULL;
+        }
+      d_raw = PyLong_AsUnsignedLongLong (_ix);
+      if ((d_raw == (unsigned long long)-1 && PyErr_Occurred ())
+          || d_raw > (unsigned long long)SIZE_MAX)
+        {
+          PyErr_Format (PyExc_OverflowError,
+                        "d: %S is out of range for size_t [0, %llu]", _ix,
+                        (unsigned long long)SIZE_MAX);
+          Py_DECREF (_ix);
+          return NULL;
+        }
+      Py_DECREF (_ix);
+    }
+  size_t d = (size_t)d_raw;
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  double y = dp_state_filter_coast_noise (self->handle, s, n, s_d, d);
+  return PyFloat_FromDouble (y);
+}
+
+static PyObject *
+StateFilterObj_coast_lag (StateFilterObject *self, PyObject *args,
+                          PyObject *kwds)
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  static char       *_kwlist[] = { "j", "n", NULL };
+  double             j         = 0.0;
+  PyObject          *n_obj     = NULL;
+  unsigned long long n_raw     = 0ULL;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "dO", _kwlist, &j, &n_obj))
+    return NULL;
+  if (n_obj != NULL)
+    {
+      PyObject *_ix = PyNumber_Index (n_obj);
+      if (_ix == NULL)
+        {
+          return NULL;
+        }
+      n_raw = PyLong_AsUnsignedLongLong (_ix);
+      if ((n_raw == (unsigned long long)-1 && PyErr_Occurred ())
+          || n_raw > (unsigned long long)SIZE_MAX)
+        {
+          PyErr_Format (PyExc_OverflowError,
+                        "n: %S is out of range for size_t [0, %llu]", _ix,
+                        (unsigned long long)SIZE_MAX);
+          Py_DECREF (_ix);
+          return NULL;
+        }
+      Py_DECREF (_ix);
+    }
+  size_t n = (size_t)n_raw;
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  double y = dp_state_filter_coast_lag (self->handle, j, n);
+  return PyFloat_FromDouble (y);
+}
+
+static PyObject *
 StateFilterObj_bandwidth (StateFilterObject *self, PyObject *args,
                           PyObject *kwds)
 {
@@ -264,6 +481,87 @@ StateFilterObj_stable (StateFilterObject *self, PyObject *args, PyObject *kwds)
     }
   bool y = dp_state_filter_stable (self->handle, delay, gain);
   return PyBool_FromLong ((long)(y));
+}
+
+static PyStructSequence_Field StateFilterObj_margins_fields[] = {
+  { "gain_low", "The loop gain, times nominal, at or below which the loop is "
+                "not stable; 0 if it has no lower edge." },
+  { "gain_high",
+    "The loop gain, times nominal, at or above which it is not stable." },
+  { "phase_deg", "Phase margin, degrees: the least phase that, taken off "
+                 "where the open loop's gain is 1, puts a pole on the unit "
+                 "circle. Infinite if it is nowhere 1." },
+  { "delay", "Delay margin, updates: the transport delay, on top of the one "
+             "asked about, that does the same." },
+  { NULL, NULL },
+};
+static PyStructSequence_Desc StateFilterObj_margins_desc = {
+  "doppler.track.StateFilterMargins",
+  "StateFilter's margins: the loop gains it is stable between, times nominal, "
+  "the phase margin in degrees and the delay margin in updates.",
+  StateFilterObj_margins_fields, 4
+};
+static PyTypeObject *StateFilterObj_margins_type = NULL;
+
+static PyObject *
+StateFilterObj_margins (StateFilterObject *self, PyObject *args,
+                        PyObject *kwds)
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  static char *_kwlist[] = { "delay", NULL };
+  double       delay     = 0.0;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "|d", _kwlist, &delay))
+    return NULL;
+  if (!StateFilterObj_margins_type)
+    {
+      StateFilterObj_margins_type
+          = PyStructSequence_NewType (&StateFilterObj_margins_desc);
+      if (!StateFilterObj_margins_type)
+        {
+          return NULL;
+        }
+    }
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  dp_state_filter_margins_t _r = dp_state_filter_margins (self->handle, delay);
+  PyObject *_o = PyStructSequence_New (StateFilterObj_margins_type);
+  if (!_o)
+    return NULL;
+  PyStructSequence_SET_ITEM (_o, 0, PyFloat_FromDouble (_r.gain_low));
+  PyStructSequence_SET_ITEM (_o, 1, PyFloat_FromDouble (_r.gain_high));
+  PyStructSequence_SET_ITEM (_o, 2, PyFloat_FromDouble (_r.phase_deg));
+  PyStructSequence_SET_ITEM (_o, 3, PyFloat_FromDouble (_r.delay));
+  return _o;
+}
+
+static PyObject *
+StateFilterObj_settle_time (StateFilterObject *self, PyObject *args,
+                            PyObject *kwds)
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  static char *_kwlist[] = { "delay", "eps", NULL };
+  double       delay     = 0.0;
+  double       eps       = 0.02;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "|dd", _kwlist, &delay, &eps))
+    return NULL;
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  double y = dp_state_filter_settle_time (self->handle, delay, eps);
+  return PyFloat_FromDouble (y);
 }
 
 static PyObject *
@@ -431,6 +729,49 @@ StateFilter_getprop_t (StateFilterObject *self, void *Py_UNUSED (closure))
     }
   return PyFloat_FromDouble (self->handle->t);
 }
+static PyObject *
+StateFilter_getprop_t_avg (StateFilterObject *self, void *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  return PyFloat_FromDouble (self->handle->t_avg);
+}
+static PyObject *
+StateFilter_getprop_rate_avg (StateFilterObject *self,
+                              void              *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  return PyFloat_FromDouble (self->handle->rate_avg);
+}
+static PyObject *
+StateFilter_getprop_held_integ (StateFilterObject *self,
+                                void              *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  return PyFloat_FromDouble (self->handle->held_integ);
+}
+static PyObject *
+StateFilter_getprop_held_rate (StateFilterObject *self,
+                               void              *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  return PyFloat_FromDouble (self->handle->held_rate);
+}
 
 static PyGetSetDef StateFilter_getset[]
     = { { "kp", (getter)StateFilter_getprop_kp, NULL,
@@ -452,6 +793,14 @@ static PyGetSetDef StateFilter_getset[]
           "loop noise bandwidth, normalized cycles/sample.\n", NULL },
         { "t", (getter)StateFilter_getprop_t, NULL,
           "update period in samples.\n", NULL },
+        { "t_avg", (getter)StateFilter_getprop_t_avg, NULL,
+          "averaging time in samples; 0 is no averaging.\n", NULL },
+        { "rate_avg", (getter)StateFilter_getprop_rate_avg, NULL,
+          "running average of rate, what mark() holds.\n", NULL },
+        { "held_integ", (getter)StateFilter_getprop_held_integ, NULL,
+          "the mark's frequency, brought up to this update.\n", NULL },
+        { "held_rate", (getter)StateFilter_getprop_held_rate, NULL,
+          "the mark's rate.\n", NULL },
         { NULL, NULL, NULL, NULL, NULL } };
 
 static PyObject *
@@ -491,8 +840,10 @@ static PyMethodDef StateFilterObj_methods[] = {
     "Advance the loop one update with error x and return the control\n"
     "value the tracker should apply.\n"
     "\n"
-    "`rate += kr*x; integ += rate + ki*x; control = integ + kp*x`. Inline,\n"
-    "with no test of any kind: this is the hot step of a tracking loop.\n"
+    "`rate += kr*x; integ += rate + ki*x; control = integ + kp*x`. It also\n"
+    "averages the rate and advances the mark, neither of which the control\n"
+    "depends on. Inline, with no test of its input: this is the hot step of\n"
+    "a tracking loop.\n"
     "\n"
     "Parameters\n"
     "----------\n"
@@ -553,8 +904,10 @@ static PyMethodDef StateFilterObj_methods[] = {
     "the domain.\n"
     "\n"
     "As dp_loop_filter_configure() does for the second-order filter: widen\n"
-    "to acquire, narrow to track, holding the estimates. A `(bn, t)` outside\n"
-    "dp_state_filter_params_ok() is refused and changes nothing.\n"
+    "to acquire, narrow to track, holding the estimates, the mark and the\n"
+    "averaging time. A `(bn, t)` outside dp_state_filter_params_ok() is\n"
+    "refused and changes nothing. The rates are per update: after a change\n"
+    "of t the owner seeds them again.\n"
     "\n"
     "Parameters\n"
     "----------\n"
@@ -585,7 +938,8 @@ static PyMethodDef StateFilterObj_methods[] = {
   { "reset", (PyCFunction)StateFilterObj_reset, METH_NOARGS,
     "reset() -> None\n"
     "\n"
-    "Zero the frequency and rate estimates; keep the configured gains.\n"
+    "Zero the frequency and rate estimates and the mark; keep the configured "
+    "gains and averaging time.\n"
     "\n"
     "Examples\n"
     "--------\n"
@@ -598,6 +952,242 @@ static PyMethodDef StateFilterObj_methods[] = {
     ">>> sf.reset()\n"
     ">>> sf.integ, sf.rate                  # cleared, gains kept\n"
     "(0.0, 0.0)\n" },
+  { "seed", (PyCFunction)(void *)StateFilterObj_seed,
+    METH_VARARGS | METH_KEYWORDS,
+    "seed(integ, rate) -> None\n"
+    "\n"
+    "Start the filter on a known frequency and rate: sets the estimates and "
+    "the mark, and starts the rate's average over.\n"
+    "\n"
+    "Sets the estimates, the rate's average and the mark, so a coast before\n"
+    "the first dp_state_filter_mark() runs on the seed. integ is the\n"
+    "frequency at the last update: the next step or coast adds rate to it.\n"
+    "Writing integ or rate directly moves the live estimate only.\n"
+    "\n"
+    "The average starts over: rate is what a coast runs on until the first\n"
+    "step, and no part of the average after it.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "integ : float\n"
+    "    Frequency, control units per update.\n"
+    "rate : float\n"
+    "    Its slope, control units per update per update (R Hz/s at an update\n"
+    "    period of T seconds is `R * T^2`).\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> from doppler.track import StateFilter\n"
+    ">>> sf = StateFilter(bn=0.01, t=1.0)\n"
+    ">>> sf.seed(0.5, 0.25)\n"
+    ">>> sf.coast(), sf.coast()             # it runs on the seed\n"
+    "(0.75, 1.0)\n" },
+  { "set_rate_average", (PyCFunction)(void *)StateFilterObj_set_rate_average,
+    METH_VARARGS | METH_KEYWORDS,
+    "set_rate_average(t_avg) -> None\n"
+    "\n"
+    "Set the time, in samples, the rate a coast runs on is averaged over; 0 "
+    "is no averaging. Raises ValueError, changing nothing, when it is "
+    "negative or not finite.\n"
+    "\n"
+    "dp_state_filter_mark() holds a first-order average of rate with this\n"
+    "time constant. The loop's own output does not depend on it. A long\n"
+    "average lowers the noise of a coast (dp_state_filter_coast_noise()) and\n"
+    "follows a rate that changes later (dp_state_filter_coast_lag()). The\n"
+    "average itself is kept across the call; with 0 the mark holds rate as\n"
+    "it is.\n"
+    "\n"
+    "The average starts at the first step after dp_state_filter_seed(),\n"
+    "dp_state_filter_reset(), dp_state_filter_init() or no averaging. At\n"
+    "first it is the plain mean of the rates since, each new one weighed 1,\n"
+    "1/2, 1/3 and so on, until that weight has fallen to the average's own;\n"
+    "from there it is the first-order average. So the seeded rate is in it\n"
+    "only through what the loop still holds of it. The price is paid by a\n"
+    "seed that was right: before the mean is as long as the average, a coast\n"
+    "has more noise than one on the seed would have.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "t_avg : float\n"
+    "    Averaging time in samples, finite and >= 0; 0 is none.\n"
+    "\n"
+    "Raises\n"
+    "------\n"
+    "ValueError\n"
+    "    If the C call returns a non-zero status. The exception message is\n"
+    "    ``t_avg must be finite and >= 0; nothing changed``, with the return\n"
+    "    code appended (gh-869).\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> from doppler.track import StateFilter\n"
+    ">>> sf = StateFilter(bn=0.01, t=1.0)\n"
+    ">>> sf.t_avg                           # none unless asked for\n"
+    "0.0\n"
+    ">>> sf.set_rate_average(900.0)\n"
+    ">>> sf.t_avg\n"
+    "900.0\n" },
+  { "mark", (PyCFunction)StateFilterObj_mark, METH_NOARGS,
+    "mark() -> None\n"
+    "\n"
+    "Trust the present estimate: a later coast runs on it. Not an update.\n"
+    "\n"
+    "Holds the frequency and the averaged rate, with the weight a new rate\n"
+    "has in that average. Call it after the step whose estimate is good. It\n"
+    "is not an update: it does not advance the filter.\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> from doppler.track import StateFilter\n"
+    ">>> sf = StateFilter(bn=0.05, t=1.0)\n"
+    ">>> _ = sf.step(1.0)\n"
+    ">>> sf.mark()\n"
+    ">>> (sf.held_integ, sf.held_rate) == (sf.integ, sf.rate)\n"
+    "True\n"
+    ">>> _ = sf.step(5.0)                   # noise: never marked\n"
+    ">>> sf.held_integ == sf.integ\n"
+    "False\n" },
+  { "step_held", (PyCFunction)StateFilterObj_step_held, METH_VARARGS,
+    "step_held(x) -> float\n"
+    "\n"
+    "Advance one update with a measurement and the rate held: a second-order "
+    "loop on a known ramp, for pulling in after a coast.\n"
+    "\n"
+    "`integ += rate + ki*x; control = integ + kp*x`: dp_state_filter_step()\n"
+    "with the rate and its average left as they are. It is a second-order\n"
+    "loop, of damping 0.707, on a ramp taken as known, so it has no lower\n"
+    "gain edge and an error it takes in while pulling in does not move the\n"
+    "rate. It follows a signal whose rate is the one held; on another it has\n"
+    "the second-order loop's steady error, `dr / ki` for a rate dr off, and\n"
+    "past the detector's range it does not pull in at all. So its caller\n"
+    "limits how long it runs.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "x : float\n"
+    "    Loop error (discriminator output) for this update.\n"
+    "\n"
+    "Returns\n"
+    "-------\n"
+    "float\n"
+    "    Control value `integ + kp*x`.\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> from doppler.track import StateFilter\n"
+    ">>> sf = StateFilter(bn=0.05, t=1.0)\n"
+    ">>> sf.seed(0.0, 0.5)\n"
+    ">>> _ = sf.step_held(3.0)              # the error moves the frequency\n"
+    ">>> sf.integ > 0.5, sf.rate            # and not the rate\n"
+    "(True, 0.5)\n" },
+  { "coast", (PyCFunction)StateFilterObj_coast, METH_NOARGS,
+    "coast() -> float\n"
+    "\n"
+    "Advance one update without a measurement, on the marked estimate, and "
+    "return the frequency.\n"
+    "\n"
+    "It is dp_state_filter_step() with an error of zero, taken from the\n"
+    "marked estimate, so it follows a constant rate exactly. Whatever steps\n"
+    "ran since the mark are discarded, from the rate's average too, which\n"
+    "goes on from where the mark left it; and a second coast starts where an\n"
+    "unbroken one would be. Repeat it for as long as the signal is away; the\n"
+    "next step ends it and carries on from the frequency it reached.\n"
+    "\n"
+    "Exactly one of step, step_held and coast belongs to each update. The\n"
+    "filter cannot see a broken count. An update with none leaves the live\n"
+    "and the marked frequency one rate and one held_rate short. An update\n"
+    "with both advances the mark twice, so it is one held_rate ahead, and\n"
+    "the live estimate is what the later of the two calls made of it.\n"
+    "\n"
+    "Returns\n"
+    "-------\n"
+    "float\n"
+    "    Control value: the marked frequency at this update.\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> from doppler.track import StateFilter\n"
+    ">>> sf = StateFilter(bn=0.05, t=1.0)\n"
+    ">>> sf.seed(0.0, 0.5)\n"
+    ">>> sf.coast(), sf.coast()\n"
+    "(0.5, 1.0)\n"
+    ">>> _ = sf.step(3.0)                   # an update on noise, not marked\n"
+    ">>> sf.coast()                         # as if it had coasted "
+    "throughout\n"
+    "2.0\n" },
+  { "coast_noise", (PyCFunction)(void *)StateFilterObj_coast_noise,
+    METH_VARARGS | METH_KEYWORDS,
+    "coast_noise(s, n, s_d, d) -> float\n"
+    "\n"
+    "Rms frequency error a coast ends with from detector noise: `s` on the "
+    "signal, `n` updates since the mark, and `d` updates at `s_d` on noise "
+    "alone before it. NaN for a frozen loop.\n"
+    "\n"
+    "Exact for this filter in a loop of unit gain and no delay whose\n"
+    "detector error is white: the covariance of the settled discrete loop,\n"
+    "carried through the updates given. The loop has run on a signal long\n"
+    "enough for itself and the average to settle, then d updates on noise\n"
+    "alone before the mark (a lock flag falls after the signal does), then n\n"
+    "updates after it. It costs one Lyapunov solve and a loop over d: a\n"
+    "sizing call, not one for every update.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "s : float\n"
+    "    Rms of the detector's error an update, on the signal.\n"
+    "n : int\n"
+    "    Updates since the mark.\n"
+    "s_d : float, default 0.0\n"
+    "    Rms of the detector's error an update, on noise alone.\n"
+    "d : int, default 0\n"
+    "    Updates on noise alone before the mark; 0 for none.\n"
+    "\n"
+    "Returns\n"
+    "-------\n"
+    "float\n"
+    "    Rms error of the frequency, control units per update, or NaN where\n"
+    "    the settled loop has none (a frozen loop).\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> from doppler.track import StateFilter\n"
+    ">>> sf = StateFilter(bn=0.01, t=1.0)\n"
+    ">>> raw = sf.coast_noise(0.1, 900)\n"
+    ">>> sf.set_rate_average(900.0)\n"
+    ">>> sf.coast_noise(0.1, 900) < raw / 4 # averaging the rate pays\n"
+    "True\n" },
+  { "coast_lag", (PyCFunction)(void *)StateFilterObj_coast_lag,
+    METH_VARARGS | METH_KEYWORDS,
+    "coast_lag(j, n) -> float\n"
+    "\n"
+    "Frequency error a coast ends with, `n` updates since the mark, when the "
+    "rate itself changes by `j` every update.\n"
+    "\n"
+    "A rate that changes by j every update leaves the settled estimate\n"
+    "behind by a fixed amount, and the coast adds what the held rate misses:\n"
+    "`j * (kp/kr + n*(ki/kr + (1-g)/g) + n*(n+1)/2)`, with `g` the average's\n"
+    "weight. It is exact, and 0 on a constant rate.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "j : float\n"
+    "    Change of the rate per update.\n"
+    "n : int\n"
+    "    Updates since the mark.\n"
+    "\n"
+    "Returns\n"
+    "-------\n"
+    "float\n"
+    "    The frequency the input has while the control is applied, less the\n"
+    "    control, in control units per update; infinite, with the sign of j,\n"
+    "    for a frozen loop.\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> from doppler.track import StateFilter\n"
+    ">>> sf = StateFilter(bn=0.01, t=1.0)\n"
+    ">>> sf.coast_lag(0.0, 900)             # a constant rate is followed\n"
+    "0.0\n" },
   { "bandwidth", (PyCFunction)(void *)StateFilterObj_bandwidth,
     METH_VARARGS | METH_KEYWORDS,
     "bandwidth(delay, gain) -> float\n"
@@ -666,6 +1256,72 @@ static PyMethodDef StateFilterObj_methods[] = {
     "False\n"
     ">>> sf.stable(gain=0.05)               # ...and far too low\n"
     "False\n" },
+  { "margins", (PyCFunction)(void *)StateFilterObj_margins,
+    METH_VARARGS | METH_KEYWORDS,
+    "margins(delay) -> StateFilterMargins record (gain_low, gain_high, "
+    "phase_deg, delay)\n"
+    "\n"
+    "The loop gains, as multiples of nominal, between which this loop is "
+    "stable at a detector delay of `delay` updates, with its phase margin in "
+    "degrees and its delay margin in updates. NaN in every field when it is "
+    "not stable there.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "delay : float, default 0.0\n"
+    "    Detector delay in updates, from 0 to DP_STATE_FILTER_DELAY_LIMIT.\n"
+    "\n"
+    "Returns\n"
+    "-------\n"
+    "StateFilterMargins\n"
+    "    The margins, or NaN in every field if the loop is not stable there.\n"
+    "\n"
+    "See Also\n"
+    "--------\n"
+    "dp_state_filter_loop_margins()\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> from doppler.track import StateFilter\n"
+    ">>> sf = StateFilter(bn=0.01, t=1.0)\n"
+    ">>> m = sf.margins(delay=0.5)          # averaged over an update\n"
+    ">>> round(m.gain_low, 3), round(m.gain_high, 1)\n"
+    "(0.25, 83.7)\n"
+    ">>> round(m.phase_deg, 1), round(m.delay, 1)\n"
+    "(59.3, 43.2)\n" },
+  { "settle_time", (PyCFunction)(void *)StateFilterObj_settle_time,
+    METH_VARARGS | METH_KEYWORDS,
+    "settle_time(delay, eps) -> float\n"
+    "\n"
+    "Samples until the phase error of a phase step stays at or under `eps` of "
+    "it, for a detector delay of `delay` updates. Infinity for a loop that "
+    "does not settle.\n"
+    "\n"
+    "dp_state_filter_loop_settle_time() times the update period. `t_avg` is\n"
+    "not in it: the averaged rate is what a coast runs on and feeds no\n"
+    "detector while the loop tracks.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "delay : float, default 0.0\n"
+    "    Detector delay in updates, >= 0.\n"
+    "eps : float, default 0.02\n"
+    "    The error called settled, as a fraction of the step, > 0.\n"
+    "\n"
+    "Returns\n"
+    "-------\n"
+    "float\n"
+    "    The samples; infinity for a loop that does not settle.\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> from doppler.track import StateFilter\n"
+    ">>> StateFilter(bn=0.01, t=1.0).settle_time()\n"
+    "566.0\n"
+    ">>> StateFilter(bn=0.0001, t=100.0).settle_time(delay=2.25)\n"
+    "55800.0\n"
+    ">>> StateFilter(bn=0.0).settle_time()      # a frozen loop\n"
+    "inf\n" },
   { "state_bytes", (PyCFunction)StateFilterObj_state_bytes, METH_NOARGS,
     "Size in bytes of this object's serialized state.\n"
     "\n"

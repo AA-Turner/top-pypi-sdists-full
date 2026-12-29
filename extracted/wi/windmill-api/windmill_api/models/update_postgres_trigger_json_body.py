@@ -29,6 +29,8 @@ class UpdatePostgresTriggerJsonBody:
         is_flow (bool): True if script_path points to a flow, false if it points to a script
         postgres_resource_path (str): Path to the PostgreSQL resource containing connection configuration
         mode (Union[Unset, UpdatePostgresTriggerJsonBodyMode]): job trigger mode
+        apply_mode (Union[Unset, bool]): Also apply `mode`, which an update of this kind of trigger otherwise ignores. A
+            fork keeps its own mode either way
         publication (Union[Unset, UpdatePostgresTriggerJsonBodyPublication]): Configuration for creating/managing the
             publication (tables, operations)
         error_handler_path (Union[Unset, str]): Path to a script to run when the triggered job fails. A bare path,
@@ -50,6 +52,7 @@ class UpdatePostgresTriggerJsonBody:
     is_flow: bool
     postgres_resource_path: str
     mode: Union[Unset, UpdatePostgresTriggerJsonBodyMode] = UNSET
+    apply_mode: Union[Unset, bool] = UNSET
     publication: Union[Unset, "UpdatePostgresTriggerJsonBodyPublication"] = UNSET
     error_handler_path: Union[Unset, str] = UNSET
     error_handler_args: Union[Unset, "UpdatePostgresTriggerJsonBodyErrorHandlerArgs"] = UNSET
@@ -70,6 +73,7 @@ class UpdatePostgresTriggerJsonBody:
         if not isinstance(self.mode, Unset):
             mode = self.mode.value
 
+        apply_mode = self.apply_mode
         publication: Union[Unset, Dict[str, Any]] = UNSET
         if not isinstance(self.publication, Unset):
             publication = self.publication.to_dict()
@@ -103,6 +107,8 @@ class UpdatePostgresTriggerJsonBody:
         )
         if mode is not UNSET:
             field_dict["mode"] = mode
+        if apply_mode is not UNSET:
+            field_dict["apply_mode"] = apply_mode
         if publication is not UNSET:
             field_dict["publication"] = publication
         if error_handler_path is not UNSET:
@@ -148,6 +154,8 @@ class UpdatePostgresTriggerJsonBody:
         else:
             mode = UpdatePostgresTriggerJsonBodyMode(_mode)
 
+        apply_mode = d.pop("apply_mode", UNSET)
+
         _publication = d.pop("publication", UNSET)
         publication: Union[Unset, UpdatePostgresTriggerJsonBodyPublication]
         if isinstance(_publication, Unset):
@@ -185,6 +193,7 @@ class UpdatePostgresTriggerJsonBody:
             is_flow=is_flow,
             postgres_resource_path=postgres_resource_path,
             mode=mode,
+            apply_mode=apply_mode,
             publication=publication,
             error_handler_path=error_handler_path,
             error_handler_args=error_handler_args,

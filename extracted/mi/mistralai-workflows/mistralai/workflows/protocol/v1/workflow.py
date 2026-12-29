@@ -75,6 +75,8 @@ def _validate_deployment_name(v: object) -> str | None:
     return v
 
 
+validate_deployment_name = _validate_deployment_name
+
 DeploymentName = Annotated[str | None, BeforeValidator(_validate_deployment_name)]
 RequiredDeploymentName = Annotated[str, BeforeValidator(_validate_deployment_name)]
 

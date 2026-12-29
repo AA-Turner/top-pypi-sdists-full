@@ -105,6 +105,7 @@ from .literals import (
     CmafClientCacheType,
     CmafCodecSpecificationType,
     CmafEncryptionTypeType,
+    CmafFinalSegmentFillType,
     CmafImageBasedTrickPlayType,
     CmafInitializationVectorInManifestType,
     CmafIntervalCadenceType,
@@ -141,6 +142,7 @@ from .literals import (
     ColorSpaceUsageType,
     ContainerTypeType,
     CopyProtectionActionType,
+    DashIsoFinalSegmentFillType,
     DashIsoGroupAudioChannelConfigSchemeIdUriType,
     DashIsoHbbtvComplianceType,
     DashIsoImageBasedTrickPlayType,
@@ -287,6 +289,7 @@ from .literals import (
     HlsDescriptiveVideoServiceFlagType,
     HlsDirectoryStructureType,
     HlsEncryptionTypeType,
+    HlsFinalSegmentFillType,
     HlsIFrameOnlyManifestType,
     HlsImageBasedTrickPlayType,
     HlsInitializationVectorInManifestType,
@@ -742,6 +745,7 @@ __all__ = (
     "MsSmoothGroupSettingsTypeDef",
     "MultiViewInputTypeDef",
     "MultiViewSettingsTypeDef",
+    "MxfAs10ProfileSettingsTypeDef",
     "MxfSettingsTypeDef",
     "MxfXavcProfileSettingsTypeDef",
     "NexGuardFileMarkerSettingsTypeDef",
@@ -1876,6 +1880,9 @@ class MsSmoothAdditionalManifestTypeDef(TypedDict):
 class MultiViewInputTypeDef(TypedDict):
     FileInput: NotRequired[str]
 
+class MxfAs10ProfileSettingsTypeDef(TypedDict):
+    ShimName: NotRequired[Literal["HIGH_HD_2014"]]
+
 class MxfXavcProfileSettingsTypeDef(TypedDict):
     DurationMode: NotRequired[MxfXavcDurationModeType]
     MaxAncDataSize: NotRequired[int]
@@ -2397,10 +2404,12 @@ DolbyVisionTypeDef = TypedDict(
 )
 
 class DynamicMultiviewSettingsOutputTypeDef(TypedDict):
+    BorderWidth: NotRequired[int]
     Enabled: NotRequired[DynamicMultiviewSettingsEnabledType]
     Regions: NotRequired[list[RectangleTypeDef]]
 
 class DynamicMultiviewSettingsTypeDef(TypedDict):
+    BorderWidth: NotRequired[int]
     Enabled: NotRequired[DynamicMultiviewSettingsEnabledType]
     Regions: NotRequired[Sequence[RectangleTypeDef]]
 
@@ -2798,6 +2807,8 @@ class M2tsSettingsTypeDef(TypedDict):
     VideoPid: NotRequired[int]
 
 class MotionImageInserterTypeDef(TypedDict):
+    Duration: NotRequired[int]
+    EndTime: NotRequired[str]
     Framerate: NotRequired[MotionImageInsertionFramerateTypeDef]
     Input: NotRequired[str]
     InsertionMode: NotRequired[MotionImageInsertionModeType]
@@ -2810,6 +2821,7 @@ class MultiViewSettingsTypeDef(TypedDict):
 
 class MxfSettingsTypeDef(TypedDict):
     AfdSignaling: NotRequired[MxfAfdSignalingType]
+    As10ProfileSettings: NotRequired[MxfAs10ProfileSettingsTypeDef]
     Profile: NotRequired[MxfProfileType]
     UncompressedAudioWrapping: NotRequired[MxfUncompressedAudioWrappingType]
     XavcProfileSettings: NotRequired[MxfXavcProfileSettingsTypeDef]
@@ -3247,6 +3259,7 @@ class CmafGroupSettingsOutputTypeDef(TypedDict):
     Destination: NotRequired[str]
     DestinationSettings: NotRequired[DestinationSettingsTypeDef]
     Encryption: NotRequired[CmafEncryptionSettingsOutputTypeDef]
+    FinalSegmentFill: NotRequired[CmafFinalSegmentFillType]
     FragmentLength: NotRequired[int]
     ImageBasedTrickPlay: NotRequired[CmafImageBasedTrickPlayType]
     ImageBasedTrickPlaySettings: NotRequired[CmafImageBasedTrickPlaySettingsTypeDef]
@@ -3279,6 +3292,7 @@ class CmafGroupSettingsTypeDef(TypedDict):
     Destination: NotRequired[str]
     DestinationSettings: NotRequired[DestinationSettingsTypeDef]
     Encryption: NotRequired[CmafEncryptionSettingsTypeDef]
+    FinalSegmentFill: NotRequired[CmafFinalSegmentFillType]
     FragmentLength: NotRequired[int]
     ImageBasedTrickPlay: NotRequired[CmafImageBasedTrickPlayType]
     ImageBasedTrickPlaySettings: NotRequired[CmafImageBasedTrickPlaySettingsTypeDef]
@@ -3310,6 +3324,7 @@ class DashIsoGroupSettingsOutputTypeDef(TypedDict):
     Destination: NotRequired[str]
     DestinationSettings: NotRequired[DestinationSettingsTypeDef]
     Encryption: NotRequired[DashIsoEncryptionSettingsOutputTypeDef]
+    FinalSegmentFill: NotRequired[DashIsoFinalSegmentFillType]
     FragmentLength: NotRequired[int]
     HbbtvCompliance: NotRequired[DashIsoHbbtvComplianceType]
     ImageBasedTrickPlay: NotRequired[DashIsoImageBasedTrickPlayType]
@@ -3338,6 +3353,7 @@ class DashIsoGroupSettingsTypeDef(TypedDict):
     Destination: NotRequired[str]
     DestinationSettings: NotRequired[DestinationSettingsTypeDef]
     Encryption: NotRequired[DashIsoEncryptionSettingsTypeDef]
+    FinalSegmentFill: NotRequired[DashIsoFinalSegmentFillType]
     FragmentLength: NotRequired[int]
     HbbtvCompliance: NotRequired[DashIsoHbbtvComplianceType]
     ImageBasedTrickPlay: NotRequired[DashIsoImageBasedTrickPlayType]
@@ -3374,6 +3390,7 @@ class HlsGroupSettingsOutputTypeDef(TypedDict):
     DestinationSettings: NotRequired[DestinationSettingsTypeDef]
     DirectoryStructure: NotRequired[HlsDirectoryStructureType]
     Encryption: NotRequired[HlsEncryptionSettingsOutputTypeDef]
+    FinalSegmentFill: NotRequired[HlsFinalSegmentFillType]
     ImageBasedTrickPlay: NotRequired[HlsImageBasedTrickPlayType]
     ImageBasedTrickPlaySettings: NotRequired[HlsImageBasedTrickPlaySettingsTypeDef]
     ImageBasedTrickPlayVariants: NotRequired[list[HlsImageBasedTrickPlayVariantTypeDef]]
@@ -3409,6 +3426,7 @@ class HlsGroupSettingsTypeDef(TypedDict):
     DestinationSettings: NotRequired[DestinationSettingsTypeDef]
     DirectoryStructure: NotRequired[HlsDirectoryStructureType]
     Encryption: NotRequired[HlsEncryptionSettingsTypeDef]
+    FinalSegmentFill: NotRequired[HlsFinalSegmentFillType]
     ImageBasedTrickPlay: NotRequired[HlsImageBasedTrickPlayType]
     ImageBasedTrickPlaySettings: NotRequired[HlsImageBasedTrickPlaySettingsTypeDef]
     ImageBasedTrickPlayVariants: NotRequired[Sequence[HlsImageBasedTrickPlayVariantTypeDef]]

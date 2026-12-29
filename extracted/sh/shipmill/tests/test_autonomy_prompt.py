@@ -9,20 +9,22 @@ from typing import Any
 import pytest
 
 from shipmill import cli_command
-from shipmill.agents import AgentsConfig
-from shipmill.autonomy import Autonomy, AutonomyPolicy, Hold, Stage, StageKind
-from shipmill.config import CONFIG_PATH, land_autonomy_toml
-from shipmill.doctor import doctor
-from shipmill.errors import ReleaseError
-from shipmill.github import UPGRADE_LABEL
+from shipmill.commands.doctor import REFUSED
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.items.label_registry import UPGRADE
+from shipmill.domain.items.stage import StageKind
 from shipmill.ops.config_zones import stage_policy
 from shipmill.ops.upgrade_issue import propose
 from shipmill.policy import Policy, load
+from shipmill.policy.agents import AgentsConfig
+from shipmill.policy.autonomy import Autonomy, AutonomyPolicy, Hold, Stage
+from shipmill.policy.table import CONFIG_PATH
 from shipmill.policy.upgrade import UpgradeId
 from shipmill.policy.upgrade_catalogue import find
 from shipmill.policy.upgrade_issue import body, title
 
 from .conftest import POLICY, FakeGitHub, Repo
+from .doctoring import doctor
 from .test_autonomy_cli import levels
 from .test_decide_cli import commit, zone_levels
 from .upgrading import upgraded
@@ -65,7 +67,7 @@ OTHER = [
 @pytest.mark.parametrize("prompt", LANDING + OTHER)
 def test_s040_6_every_reader_gives_land_its_default_whatever_the_prompt_says(tmp_path: Path, prompt: str) -> None:
     text = POLICY + agents(prompt)
-    path = write(tmp_path, text)
+    write(tmp_path, text)
     old = Policy.parse(tomllib.loads(text), "shipmill.toml")
     new = load(text, "shipmill.toml")
     assert old.agents is not None and new.agents is not None
@@ -73,7 +75,6 @@ def test_s040_6_every_reader_gives_land_its_default_whatever_the_prompt_says(tmp
     read.append(stage_policy(tomllib.loads(text), "shipmill.toml")[0])
     assert {a.configured(LAND) for a in read} == {Autonomy.PROPOSE}
     assert {r.source.value for a in read for r in a.levels(Hold()) if r.stage == "land"} == {"default"}
-    assert land_autonomy_toml(tomllib.loads(text), path) == "propose"
 
 
 @pytest.mark.parametrize("prompt", LANDING)
@@ -111,19 +112,14 @@ def test_s169_8_autonomy_and_decide_levels_read_no_level_from_the_prompt(
 
 
 @pytest.mark.parametrize(("value", "land"), [("true", "propose"), ("false", "propose"), ("true", "observe")])
-def test_s040_9_prs_in_the_config_makes_doctor_warn_naming_autonomy_land(repo: Repo, value: str, land: str) -> None:
+def test_s040_9_prs_in_the_config_is_a_refused_row_and_changes_no_level(repo: Repo, value: str, land: str) -> None:
     text = POLICY + agents("triage {repo}") + f"prs = {value}\n" + f'\n[autonomy]\nland = "{land}"\n'
     repo.write(repo.policy_file, text)
-    found = [(c.status, c.detail) for c in doctor(repo.root, repo.github) if c.name == "autonomy"]
-    assert found[1:] == [
-        (
-            "WARN",
-            f"[agents] prs is deprecated and ignored: [autonomy] land ({land}) decides whether the gate works on"
-            " open pull requests, under propose or act, not under observe; delete prs",
-        )
-    ]
+    found = doctor(repo.root, repo.github)
+    assert [c.detail.split(" was ")[0] for c in found if c.name == REFUSED] == ["[agents] prs"]
     repo.write(repo.policy_file, POLICY + agents("triage {repo}") + f'\n[autonomy]\nland = "{land}"\n')
-    assert [c.status for c in doctor(repo.root, repo.github) if c.name == "autonomy"] == ["PASS"]
+    others = [c for c in found if c.name not in (REFUSED, "upgrade")]  # drop-agents-prs is offered beside them
+    assert [c for c in doctor(repo.root, repo.github) if c.name != "upgrade"] == others
 
 
 def test_s040_9_prs_is_accepted_and_ignored() -> None:
@@ -142,8 +138,8 @@ def test_d63_a_config_from_before_spec_040_keeps_loading(tmp_path: Path, value: 
 
 ROOT = Path(__file__).parent.parent
 _TELLS_THE_PROMPT_READING = (
-    ROOT / "src" / "shipmill" / "autonomy.py",
-    ROOT / "src" / "shipmill" / "doctor.py",
+    ROOT / "src" / "shipmill" / "policy" / "autonomy.py",
+    ROOT / "src" / "shipmill" / "commands" / "doctor.py",
     ROOT / "src" / "shipmill" / "policy" / "upgrade_catalogue.py",
     ROOT / "skills" / "github-ship-watch" / "scripts" / "watch_state.py",
     ROOT / "src" / "shipmill" / "commands" / "state_setup.py",
@@ -222,7 +218,7 @@ def test_s040_7_apply_writes_the_three_keys_and_keeps_every_other_byte(
     assert after == text.replace(anchor, anchor + added, 1)  # after the table's last line, the comment below it kept
     autonomy = Policy.parse(tomllib.loads(after), "shipmill.toml").autonomy
     assert (autonomy.triage, autonomy.fix, autonomy.land) == (Autonomy.ACT, Autonomy.ACT, Autonomy.PROPOSE)
-    with pytest.raises(ReleaseError, match="agent-autonomy is already decided"):
+    with pytest.raises(ShipmillError, match="agent-autonomy is already decided"):
         upgraded(tmp_path, "--apply", "agent-autonomy")
 
 
@@ -253,14 +249,14 @@ def test_s040_7_apply_adds_autonomy_beside_a_sub_table_only(tmp_path: Path) -> N
 
 def test_s040_7_apply_refuses_a_config_without_agents(tmp_path: Path) -> None:
     write(tmp_path, FRAGMENTS)
-    with pytest.raises(ReleaseError, match=r"agent-autonomy doesn't apply: \.github/shipmill\.toml has no \[agents\]"):
+    with pytest.raises(ShipmillError, match=r"agent-autonomy doesn't apply: \.github/shipmill\.toml has no \[agents\]"):
         upgraded(tmp_path, "--apply", "agent-autonomy")
 
 
 def test_s040_7_a_decided_issue_closes_naming_the_key_the_config_sets() -> None:
     upgrade = find(UpgradeId("agent-autonomy"))
     github = FakeGitHub()
-    number = github.create_issue(title(upgrade), body(upgrade), (UPGRADE_LABEL,))
+    number = github.create_issue(title(upgrade), body(upgrade), (UPGRADE,))
     raw = tomllib.loads(FRAGMENTS + agents("triage {repo}") + '\n[autonomy]\nland = "propose"\n')
     assert [p.issue for p in propose(raw, Autonomy.PROPOSE, github, "")] == [number]
     assert github.closed[number] == (

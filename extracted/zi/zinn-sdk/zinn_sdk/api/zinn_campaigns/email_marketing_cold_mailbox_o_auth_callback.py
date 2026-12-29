@@ -72,8 +72,9 @@ def sync_detailed(
 
      Anonymous (the provider redirects a browser with no token); authorised by the signed `state` alone,
     valid ten minutes, and only on the callback of the provider the state was minted for. Always answers
-    `302` to the Cold Outreach page with
-    `mailboxOAuth=connected|reconnected|cancelled|scope|refused|failed`.
+    `302` to the Cold Outreach page with `mailboxOAuth=finish|cancelled|failed`. It connects nothing by
+    itself: with `finish` comes a one-time ticket, which the member who started it completes with
+    `finishConnect`.
 
     Args:
         provider (EmailMarketingColdMailboxOAuthCallbackProvider):
@@ -115,8 +116,9 @@ async def asyncio_detailed(
 
      Anonymous (the provider redirects a browser with no token); authorised by the signed `state` alone,
     valid ten minutes, and only on the callback of the provider the state was minted for. Always answers
-    `302` to the Cold Outreach page with
-    `mailboxOAuth=connected|reconnected|cancelled|scope|refused|failed`.
+    `302` to the Cold Outreach page with `mailboxOAuth=finish|cancelled|failed`. It connects nothing by
+    itself: with `finish` comes a one-time ticket, which the member who started it completes with
+    `finishConnect`.
 
     Args:
         provider (EmailMarketingColdMailboxOAuthCallbackProvider):

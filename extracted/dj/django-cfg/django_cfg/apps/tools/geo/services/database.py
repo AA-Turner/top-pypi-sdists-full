@@ -4,10 +4,34 @@ Geographic database service.
 PostgreSQL-based geographic database with LRU caching and geodesic distance calculations.
 """
 
+import re
+import unicodedata
 from functools import lru_cache
 from typing import Optional, Sequence
 
 from .schemas import CityDTO, CountryDTO, NearbyResult, StateDTO
+
+#: What Unicode does not take apart by itself; an apostrophe goes without a trace ("Arthur's" is "arthurs"), "&" is read as "and".
+_LETTERS = str.maketrans({
+    **dict.fromkeys("'’‘ʻʼ`´", ""), "&": " and ",
+    "ł": "l", "Ł": "l", "ø": "o", "Ø": "o", "đ": "d", "Đ": "d", "ð": "d", "Ð": "d", "ı": "i", "þ": "th", "Þ": "th",
+    "æ": "ae", "Æ": "ae", "œ": "oe", "Œ": "oe",
+})
+_ASCII_PUNCTUATION = re.compile(r"[\x00-/:-@\[-`{-\x7f]+")
+
+
+def plain_name(text: str) -> str:
+    """For comparing names of places: "México" is "mexico", "Port-au-Prince" is "port au prince"."""
+    text = text.translate(_LETTERS)
+    if not text.isascii():
+        letters = (char for char in unicodedata.normalize("NFKD", text) if not unicodedata.combining(char))
+        text = "".join(char if unicodedata.category(char)[0] in "LMN" else " " for char in letters)
+    return " ".join(_ASCII_PUNCTUATION.sub(" ", text.casefold()).split())
+
+
+def without_the(name: str) -> str:
+    """The plain name of a country or a province: "the bahamas" is "bahamas". Not for towns: "The Red Hills" is not Red Hills."""
+    return name.removeprefix("the ")
 
 
 class GeoDatabase:
@@ -127,7 +151,6 @@ class GeoDatabase:
         ).select_related("country").order_by("name")
         return [self._state_to_dto(s) for s in states]
 
-    @lru_cache(maxsize=5000)
     def get_city(self, city_id: int) -> Optional[CityDTO]:
         """
         Get city by ID (cached).
@@ -138,6 +161,14 @@ class GeoDatabase:
         Returns:
             CityDTO or None if not found
         """
+        from .own_rows import city_points
+
+        city = self._held_city(city_id)
+        return self._at_its_point(city, city_points()) if city else None
+
+    @lru_cache(maxsize=5000)
+    def _held_city(self, city_id: int) -> Optional[CityDTO]:
+        """As its row has it: this cache lives as long as the process, and the project can put a point right at any time."""
         from ..models import City
 
         try:
@@ -153,7 +184,7 @@ class GeoDatabase:
         limit: int = 20
     ) -> Sequence[CityDTO]:
         """
-        Search cities with smart multi-word support.
+        Search cities with smart multi-word support, for a person who types and chooses. What an address names is asked of ``resolve``.
 
         Supports:
         - Single word: "bali" -> searches city name
@@ -172,6 +203,7 @@ class GeoDatabase:
         from django.db.models import Case, IntegerField, Q, Value, When
 
         from ..models import City
+        from .own_rows import city_points
 
         term = term.strip()
         if not term:
@@ -235,7 +267,8 @@ class GeoDatabase:
         ).order_by("relevance", "name")
 
         qs = qs.select_related("state", "country")[:limit]
-        return [self._city_to_dto(c) for c in qs]
+        point = city_points()
+        return [self._at_its_point(self._city_to_dto(c), point) for c in qs]
 
     def get_nearby_cities(
         self,
@@ -258,7 +291,10 @@ class GeoDatabase:
         Returns:
             List of NearbyResult sorted by distance
         """
+        from django.db.models import Q
+
         from ..models import City
+        from .own_rows import city_points, own_rows
 
         try:
             from geopy.distance import geodesic
@@ -270,20 +306,22 @@ class GeoDatabase:
         # 1 degree ≈ 111 km at equator
         degree_radius = radius_km / 111.0
 
-        qs = City.objects.filter(
-            is_active=True,
+        near = Q(
             latitude__range=(latitude - degree_radius, latitude + degree_radius),
             longitude__range=(longitude - degree_radius, longitude + degree_radius),
-        ).select_related("state", "country")
+        )
+        own = own_rows()
+        if own.cities:
+            near |= Q(pk__in=own.cities)  # their rows stand elsewhere
+        qs = City.objects.filter(near, is_active=True).select_related("state", "country")
 
         results = []
-        point = (latitude, longitude)
+        point, stands_at = (latitude, longitude), city_points(own)
 
         for city in qs:
-            city_coords = (city.latitude, city.longitude)
-            distance = geodesic(point, city_coords).kilometers
+            city_dto = self._at_its_point(self._city_to_dto(city), stands_at)
+            distance = geodesic(point, city_dto.coordinates).kilometers
             if distance <= radius_km:
-                city_dto = self._city_to_dto(city)
                 results.append(NearbyResult(city=city_dto, distance_km=distance))
 
         results.sort(key=lambda x: x.distance_km)
@@ -328,7 +366,7 @@ class GeoDatabase:
         self.get_country.cache_clear()
         self.get_all_countries.cache_clear()
         self.get_state.cache_clear()
-        self.get_city.cache_clear()
+        self._held_city.cache_clear()
 
     # Private helpers
 
@@ -344,6 +382,14 @@ class GeoDatabase:
             longitude=state.longitude,
             country_iso2=state.country.iso2 if state.country else None,
         )
+
+    @staticmethod
+    def _at_its_point(city: CityDTO, stands_at) -> CityDTO:
+        """A City that the project has corrected stands where the project says (`city_points`)."""
+        latitude, longitude = stands_at(city.id, city.latitude, city.longitude)
+        if (latitude, longitude) == city.coordinates:
+            return city
+        return city.model_copy(update={"latitude": latitude, "longitude": longitude})
 
     def _city_to_dto(self, city) -> CityDTO:
         """Convert City model to CityDTO."""

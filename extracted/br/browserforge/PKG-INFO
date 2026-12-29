@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: browserforge
-Version: 2.1.0
+Version: 2.1.1
 Summary: Realistic browser fingerprints and headers, drawn from real devices
 Project-URL: Repository, https://github.com/daijro/browserforge
 Author-email: daijro <daijro.dev@gmail.com>

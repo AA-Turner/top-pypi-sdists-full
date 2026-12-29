@@ -59,8 +59,9 @@ def sync_detailed(
     """Canva's browser redirect after consent.
 
      Unauthenticated: it trusts only the signed, time-limited `state`, from which the PKCE verifier is
-    derived. Exchanges `code`, stores the tokens in Vault, then 302s to the dashboard
-    `/social?canva=connected|cancelled|badState|canvaRefused|canvaUnavailable|failed`.
+    derived, and connects nothing by itself. It 302s to the dashboard `/social?canva=finish` with a one-
+    time ticket, which the member who started it completes with `finishConnect`, or to
+    `/social?canva=cancelled|badState`.
 
     Args:
         code (str | Unset):
@@ -95,8 +96,9 @@ async def asyncio_detailed(
     """Canva's browser redirect after consent.
 
      Unauthenticated: it trusts only the signed, time-limited `state`, from which the PKCE verifier is
-    derived. Exchanges `code`, stores the tokens in Vault, then 302s to the dashboard
-    `/social?canva=connected|cancelled|badState|canvaRefused|canvaUnavailable|failed`.
+    derived, and connects nothing by itself. It 302s to the dashboard `/social?canva=finish` with a one-
+    time ticket, which the member who started it completes with `finishConnect`, or to
+    `/social?canva=cancelled|badState`.
 
     Args:
         code (str | Unset):

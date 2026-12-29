@@ -107,9 +107,7 @@ class Algorithm:
         # the time when the algorithm has been setup for the first time
         self.start_time: float | None = None
 
-    def setup(
-        self, problem: Problem, verbose=False, progress=False, **kwargs
-    ) -> "Algorithm":
+    def setup(self, problem: Problem, verbose=False, progress=False, **kwargs) -> "Algorithm":
 
         # the problem to be solved by the algorithm
         self.problem = problem
@@ -203,9 +201,7 @@ class Algorithm:
 
         return infills
 
-    def advance(
-        self, infills: Population | None = None, **kwargs
-    ) -> Population | Result:
+    def advance(self, infills: Population | None = None, **kwargs) -> Population | Result:
 
         # if infills have been provided set them as offsprings and feed them into advance
         self.off = infills
@@ -246,7 +242,7 @@ class Algorithm:
 
         # add the infill solutions to an archive
         if self.archive is not None and infills is not None:
-            self.archive = self.archive.add(infills)
+            self.archive = self.archive.add(infills, random_state=self.random_state)
 
         return ret
 
@@ -262,17 +258,24 @@ class Algorithm:
         res.archive = self.archive
         res.data = self.data
 
-        # get the optimal solution found
+        # get the optimal solution found, and report it honestly via
+        # success/message (left as None only if result() never ran).
         opt = self.opt
+        res.success, res.message = True, "Optimization terminated successfully."
         if opt is None or len(opt) == 0:  # type: ignore
             opt = None
+            res.success = False
+            res.message = "No solution found — the optimum is empty."
 
         # if no feasible solution has been found
         elif not np.any(opt.get("FEAS")):
+            res.success = False
             if self.return_least_infeasible:
                 opt = filter_optimum(opt, least_infeasible=True)
+                res.message = "No feasible solution found — returning the least-infeasible solution."
             else:
                 opt = None
+                res.message = "No feasible solution found."
         res.opt = opt
 
         # if optimum is set to none to not report anything

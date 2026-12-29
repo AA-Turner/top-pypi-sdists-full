@@ -35,8 +35,6 @@ TELEMETRY_TIMEOUT_S = 2.0
 TELEMETRY_CONFIRM_TIMEOUT_S = 8.0
 #: The keep-alive connection, gone (the service stopped), connects again after this.
 HOLD_RETRY_S = 5.0
-#: The state root under the outbox root, on a home nobody can write (`prepare_state_root`).
-FALLBACK_ROOT_NAME = ".probe-service"
 _log = logging.getLogger(__name__)
 
 #: The hello cap of a machine service that serves `FENCED_SDK_METHODS` to a fenced caller that drains
@@ -218,7 +216,7 @@ def prepare_state_root(outbox_root: str | os.PathLike | None = None) -> None:
         outbox_root = ensure_private_fallback_root() if place.placement.is_private else place.root
         if not _is_writable(outbox_root):
             outbox_root = ensure_private_fallback_root()
-    paths.set_root(os.path.join(str(outbox_root), FALLBACK_ROOT_NAME))
+    paths.set_root(os.path.join(str(outbox_root), paths.FALLBACK_ROOT_NAME))
 
 
 def _is_writable(folder) -> bool:
@@ -448,15 +446,17 @@ def _is_drop_picked() -> bool:
 def _open_socket(timeout: float):
     """The machine service's socket (`service_api.Connection`), or None when none answers there. It picks this
     process's transport (`transports.set_transport`): the socket once it answered, the drop folder once a
-    sandbox refused it (EPERM/EACCES). A service of this process's own is never picked for."""
+    sandbox refused it (EPERM/EACCES), never a closed home. A service of this process's own is never picked for."""
+    from . import paths
     from .service_api import Connection
     from .transports import FENCED_ERRNOS, DropTransport, SocketTransport, set_transport
 
+    drop_dir = paths.get_drop_dir()  # named first: another thread may move the root while this one connects
     try:
         connection = Connection.open(timeout)
     except PermissionError as exc:
         # A private-folder check raises PermissionError too, with no errno: never read as fenced.
-        if exc.errno in FENCED_ERRNOS and not _own_root:
+        if exc.errno in FENCED_ERRNOS and not _own_root and not paths.is_folder_closed(drop_dir):
             set_transport(DropTransport())
         return None
     except OSError:

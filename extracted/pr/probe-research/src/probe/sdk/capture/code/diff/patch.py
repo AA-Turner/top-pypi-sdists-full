@@ -55,6 +55,11 @@ class FileChange:
         return None if self.new_mode == _GITLINK_MODE or _NO_OID.match(self.new_oid) else self.new_oid
 
     @property
+    def old_file_oid(self) -> str | None:
+        """The file's bytes before; None when no file was there."""
+        return None if self.old_mode == _GITLINK_MODE or _NO_OID.match(self.old_oid) else self.old_oid
+
+    @property
     def is_new_file(self) -> bool:
         """No file was there before: nothing, or a submodule."""
         return self.old_mode == _GITLINK_MODE or self.status == "A"

@@ -6,6 +6,8 @@ from typing import Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="ContainerAppSleep")
 
 
@@ -18,11 +20,14 @@ class ContainerAppSleep:
             sleeps_when_idle (bool):
             idle_minutes (int | None):  Example: 30.
             asleep (bool):
+            stopped_after_failure (bool | Unset): True while a free app is stopped because it stayed `failed` for 24 hours
+                with no request. Nothing is deleted: its next deploy or the next visit starts it again.
     """
 
     sleeps_when_idle: bool
     idle_minutes: int | None
     asleep: bool
+    stopped_after_failure: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -33,6 +38,8 @@ class ContainerAppSleep:
 
         asleep = self.asleep
 
+        stopped_after_failure = self.stopped_after_failure
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -42,6 +49,8 @@ class ContainerAppSleep:
                 "asleep": asleep,
             }
         )
+        if stopped_after_failure is not UNSET:
+            field_dict["stopped_after_failure"] = stopped_after_failure
 
         return field_dict
 
@@ -59,10 +68,13 @@ class ContainerAppSleep:
 
         asleep = d.pop("asleep")
 
+        stopped_after_failure = d.pop("stopped_after_failure", UNSET)
+
         container_app_sleep = cls(
             sleeps_when_idle=sleeps_when_idle,
             idle_minutes=idle_minutes,
             asleep=asleep,
+            stopped_after_failure=stopped_after_failure,
         )
 
         container_app_sleep.additional_properties = d

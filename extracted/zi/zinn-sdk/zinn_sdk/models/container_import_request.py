@@ -21,6 +21,7 @@ class ContainerImportRequest:
         token (str):
         project_id (str):
         plan (ContainerImportRequestPlan):
+        location (str | Unset): A `code` of `listContainers`' `locations`; Nuremberg (`nbg1`) without it.
         name (str | Unset): The app name; empty takes the project's own name.
         git_url (str | Unset): Overrides the repository the platform names (required for Heroku).
         git_ref (str | Unset):
@@ -30,6 +31,7 @@ class ContainerImportRequest:
     token: str
     project_id: str
     plan: ContainerImportRequestPlan
+    location: str | Unset = UNSET
     name: str | Unset = UNSET
     git_url: str | Unset = UNSET
     git_ref: str | Unset = UNSET
@@ -43,6 +45,8 @@ class ContainerImportRequest:
         project_id = self.project_id
 
         plan = self.plan.value
+
+        location = self.location
 
         name = self.name
 
@@ -60,6 +64,8 @@ class ContainerImportRequest:
                 "plan": plan,
             }
         )
+        if location is not UNSET:
+            field_dict["location"] = location
         if name is not UNSET:
             field_dict["name"] = name
         if git_url is not UNSET:
@@ -80,6 +86,8 @@ class ContainerImportRequest:
 
         plan = ContainerImportRequestPlan(d.pop("plan"))
 
+        location = d.pop("location", UNSET)
+
         name = d.pop("name", UNSET)
 
         git_url = d.pop("git_url", UNSET)
@@ -91,6 +99,7 @@ class ContainerImportRequest:
             token=token,
             project_id=project_id,
             plan=plan,
+            location=location,
             name=name,
             git_url=git_url,
             git_ref=git_ref,

@@ -84,10 +84,21 @@ extern "C"
  *  fixture's (dp_s415_r_env(), native/tests/dp_s415_test.h), and a test
  *  holds the two equal, so this is derived, never fitted. */
 #define DP_CCSDS_415_R_ENV_HZ_S 11.0
+/** The largest Doppler of a link with no pre-compensation, one side, ppm of
+ *  the carrier: a pass from 350 km up, seen above 10 degrees, any
+ *  inclination, the Earth turning. The pass model's, rounded up, and held to
+ *  it by a test; no oscillator error is in it. */
+#define DP_CCSDS_415_RAW_SPAN_PPM 25.51
+/** The fastest that Doppler moves, ppm of the carrier a second: overhead, on
+ *  the lowest pass. As #DP_CCSDS_415_RAW_SPAN_PPM. */
+#define DP_CCSDS_415_RAW_RATE_PPM_S 0.607
 /** The sensitivity floor, Es/N0 dB. */
 #define DP_CCSDS_415_FLOOR_ESN0_DB 4.0
 /** Symbols a frame. */
 #define DP_CCSDS_415_FRAME_SYM 1000u
+/** How long a 415.1 receiver holds on when the signal disappears, seconds: a
+ *  new signal waits for the old one to be let go, so it is short. */
+#define DP_CCSDS_415_FADE_HOLD_S 0.3
 /** Of a frame's symbols, the code-only ones that open it. */
 #define DP_CCSDS_415_CODE_ONLY_SYM 275u
 /** The lock allocation from arrival, s: 415.1-B-1 §7.4.1's acquisition
@@ -268,7 +279,10 @@ typedef struct
   double cn0_dbhz;    /**< dp_ccsds_415_cn0() of the Es/N0 floor. */
   double pfa;         /**< 1e-3. */
   double pd;          /**< 0.9. */
-  double doppler_uncertainty;       /**< DP_CCSDS_415_SPAN_HZ. */
+  double doppler_uncertainty;       /**< DP_CCSDS_415_SPAN_HZ, or without
+                                         pre-compensation
+                                         DP_CCSDS_415_RAW_SPAN_PPM of the
+                                         carrier. */
   size_t segments;                  /**< 4. */
   size_t sps;                       /**< 8. */
   int    differential;              /**< 0: coherent demap. */
@@ -280,10 +294,12 @@ typedef struct
   bool   refine_sequential;         /**< false. */
   size_t refine_max_n_blocks;       /**< 100000. */
   double carrier_freq_hz;           /**< The caller's carrier. */
-  double lost_confirm_s;            /**< The caller's. */
-  bool   reacquire;                 /**< false. */
+  double fade_hold_s;            /**< The caller's. */
+  bool   reacquire;              /**< true, unless fade_hold_s is 0. */
   double code_only_s; /**< DP_CCSDS_415_CODE_ONLY_SYM / DP_CCSDS_415_SYM. */
-  double doppler_rate; /**< DP_CCSDS_415_R_ENV_HZ_S. */
+  double doppler_rate; /**< DP_CCSDS_415_R_ENV_HZ_S, or without
+                            pre-compensation DP_CCSDS_415_RAW_RATE_PPM_S of
+                            the carrier. */
   bool   refine;       /**< The caller's. */
 } dp_ccsds_415_rx_t;
 
@@ -291,29 +307,34 @@ typedef struct
  * @brief Fills @p a with the receiver's create arguments at the point, or
  *        refuses with the reason.
  *
- * The caller's choices are the code's length, the carrier, the lost
- * confirm time, the refine stage and the capture's sample rate; everything
+ * The caller's choices are the code's length, the carrier, the
+ * hold time, the refine stage, the capture's sample rate and whether the
+ * link is pre-compensated; everything
  * else is the point's (dp_ccsds_415_rx_t says which). Refused, each with
  * its own sentence in @p why: a code that is not DP_CCSDS_415_SF chips; a
  * sample rate that is not finite and above 0; a carrier that is not finite,
  * below DP_CCSDS_415_RX_FC_MIN or above DP_CCSDS_415_RX_FC_MAX at that
- * rate; a negative or NaN @p lost_confirm_s.
+ * rate; a negative or NaN @p fade_hold_s.
  *
  * @param a                Filled on success; untouched on a refusal.
  * @param code_len         The code's chips; the point's is 1,023.
  * @param carrier_freq_hz  The carrier, F_fwd, Hz.
- * @param lost_confirm_s   Both flags down for longer than this enters
- *                         lost; 0 never does.
+ * @param fade_hold_s      How long to hold on when the signal disappears, s:
+ *                         #DP_CCSDS_415_FADE_HOLD_S unless yours differs.
+ *                         After that the receiver searches again. 0 never
+ *                         lets go, and turns `reacquire` off.
  * @param refine           The refine stage on or off.
  * @param sample_rate      The capture's rate, complex samples/s;
  *                         DP_CCSDS_415_FS unless yours differs.
+ * @param precompensated   Whether the transmitter takes the pass's Doppler
+ *                         out. It sets doppler_uncertainty and doppler_rate.
  * @param why              Set to the reason on a refusal; may be NULL.
  * @return 0, or -1 with @p why set.
  *
  * @code
  * dp_ccsds_415_rx_t a;
  * const char       *why = NULL;
- * if (dp_ccsds_415_rx (&a, 1023, 2.0e9, 0.0, true, DP_CCSDS_415_FS, &why))
+ * if (dp_ccsds_415_rx (&a, 1023, 2.0e9, 0.0, true, DP_CCSDS_415_FS, true, &why))
  *   printf ("%s\n", why);
  * // carrier_freq_hz is below DP_CCSDS_415_RX_FC_MIN (about 2.1004 GHz):
  * // its chip rate is under 1,023 x 3,000, so a symbol is shorter than a
@@ -321,8 +342,9 @@ typedef struct
  * @endcode
  */
 int dp_ccsds_415_rx (dp_ccsds_415_rx_t *a, size_t code_len,
-                     double carrier_freq_hz, double lost_confirm_s,
-                     bool refine, double sample_rate, const char **why);
+                     double carrier_freq_hz, double fade_hold_s,
+                     bool refine, double sample_rate, bool precompensated,
+                     const char **why);
 
 #ifdef __cplusplus
 }

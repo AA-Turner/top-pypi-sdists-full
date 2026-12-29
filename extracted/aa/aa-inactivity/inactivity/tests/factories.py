@@ -4,11 +4,8 @@ from typing import Generic, TypeVar
 import factory
 import factory.fuzzy
 
-from django.contrib.auth.models import Group
-from django.db.models import Max
 from django.utils.timezone import now
 
-from allianceauth.authentication.models import State
 from app_utils.testdata_factories import UserMainFactory
 
 from inactivity.models import (
@@ -26,81 +23,11 @@ class BaseMetaFactory(Generic[T], factory.base.FactoryMetaClass):
         return super().__call__(*args, **kwargs)
 
 
-# class ResponseFactory(factory.Factory):
-#     class Meta:
-#         model = requests.Response
-
-#     @factory.post_generation
-#     def default_auth_group(self, create, extracted, **kwargs):
-#         if not create:
-#             return
-#         self.status_code = 200
-#         self.url = factory.Faker("url")
-
-
-class GroupFactory(factory.django.DjangoModelFactory, metaclass=BaseMetaFactory[Group]):
-    class Meta:
-        model = Group
-        django_get_or_create = ("name",)
-
-    name = factory.Faker("job")
-
-    @factory.post_generation
-    def default_auth_group(self, create, extracted, **kwargs):
-        if not create:
-            return
-        self.authgroup.internal = False
-        self.authgroup.hidden = False
-        self.authgroup.save()
-
-
-class StateFactory(factory.django.DjangoModelFactory, metaclass=BaseMetaFactory[State]):
-    class Meta:
-        model = State
-        django_get_or_create = ("name", "priority")
-
-    name = factory.Faker("color")
-
-    @factory.lazy_attribute
-    def priority(self):
-        last_id = State.objects.aggregate(Max("priority"))["priority__max"] or 100
-        return last_id + 10
-
-    @factory.post_generation
-    def member_characters(self, create, extracted, **kwargs):
-        if not create:
-            return
-        if extracted:
-            for obj in extracted:
-                self.member_characters.add(obj)
-
-    @factory.post_generation
-    def member_corporations(self, create, extracted, **kwargs):
-        if not create:
-            return
-        if extracted:
-            for obj in extracted:
-                self.member_corporations.add(obj)
-
-    @factory.post_generation
-    def member_alliances(self, create, extracted, **kwargs):
-        if not create:
-            return
-        if extracted:
-            for obj in extracted:
-                self.member_alliances.add(obj)
-
-    @factory.post_generation
-    def member_factions(self, create, extracted, **kwargs):
-        if not create:
-            return
-        if extracted:
-            for obj in extracted:
-                self.member_factions.add(obj)
-
-
 class UserMainRequestorFactory(UserMainFactory):
     """A normal user with access to this app."""
+
+    class Meta:
+        skip_postgeneration_save = True
 
     permissions__ = ["inactivity.basic_access", "memberaudit.basic_access"]
 
@@ -115,6 +42,9 @@ class UserMainRequestorFactory(UserMainFactory):
 
 class UserMainManagerFactory(UserMainFactory):
     """A user who can manage loa requests."""
+
+    class Meta:
+        skip_postgeneration_save = True
 
     permissions__ = ["inactivity.basic_access", "inactivity.manage_leave"]
 
@@ -156,8 +86,9 @@ class InactivityPingConfigFactory(
 ):
     class Meta:
         model = InactivityPingConfig
+        skip_postgeneration_save = True
 
-    name = factory.Faker("city")
+    name = factory.Sequence(lambda n: f"Policy {n + 1}")
     days = 3
     text = factory.Faker("sentences")
 
@@ -194,8 +125,9 @@ class WebhookFactory(
     class Meta:
         model = Webhook
         django_get_or_create = ("name", "url")
+        skip_postgeneration_save = True
 
-    name = factory.Faker("color")
+    name = factory.Sequence(lambda n: f"Webhook {n + 1}")
     notification_types = [
         Webhook.NotificationType.INACTIVE_USER,
         Webhook.NotificationType.LOA_APPROVED,

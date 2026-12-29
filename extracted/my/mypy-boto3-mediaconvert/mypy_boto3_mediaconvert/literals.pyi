@@ -105,6 +105,7 @@ __all__ = (
     "CmafClientCacheType",
     "CmafCodecSpecificationType",
     "CmafEncryptionTypeType",
+    "CmafFinalSegmentFillType",
     "CmafImageBasedTrickPlayType",
     "CmafInitializationVectorInManifestType",
     "CmafIntervalCadenceType",
@@ -143,6 +144,7 @@ __all__ = (
     "ContainerTypeType",
     "CopyProtectionActionType",
     "DashAdaptationSetGroupingType",
+    "DashIsoFinalSegmentFillType",
     "DashIsoGroupAudioChannelConfigSchemeIdUriType",
     "DashIsoHbbtvComplianceType",
     "DashIsoImageBasedTrickPlayType",
@@ -292,6 +294,7 @@ __all__ = (
     "HlsDescriptiveVideoServiceFlagType",
     "HlsDirectoryStructureType",
     "HlsEncryptionTypeType",
+    "HlsFinalSegmentFillType",
     "HlsIFrameOnlyManifestType",
     "HlsImageBasedTrickPlayType",
     "HlsInitializationVectorInManifestType",
@@ -399,6 +402,7 @@ __all__ = (
     "MsSmoothFragmentLengthControlType",
     "MsSmoothManifestEncodingType",
     "MxfAfdSignalingType",
+    "MxfAs10ShimNameType",
     "MxfProfileType",
     "MxfUncompressedAudioWrappingType",
     "MxfXavcDurationModeType",
@@ -726,6 +730,7 @@ ChromaPositionModeType = Literal["AUTO", "FORCE_CENTER", "FORCE_TOP_LEFT"]
 CmafClientCacheType = Literal["DISABLED", "ENABLED"]
 CmafCodecSpecificationType = Literal["RFC_4281", "RFC_6381"]
 CmafEncryptionTypeType = Literal["AES_CTR", "SAMPLE_AES"]
+CmafFinalSegmentFillType = Literal["BLACK", "DISABLED", "LAST_FRAME"]
 CmafImageBasedTrickPlayType = Literal[
     "ADVANCED", "NONE", "THUMBNAIL", "THUMBNAIL_AND_FULLFRAME", "VARIANTS"
 ]
@@ -851,6 +856,7 @@ ContainerTypeType = Literal[
 ]
 CopyProtectionActionType = Literal["PASSTHROUGH", "STRIP"]
 DashAdaptationSetGroupingType = Literal["CODEC"]
+DashIsoFinalSegmentFillType = Literal["BLACK", "DISABLED", "LAST_FRAME"]
 DashIsoGroupAudioChannelConfigSchemeIdUriType = Literal[
     "DOLBY_CHANNEL_CONFIGURATION", "MPEG_CHANNEL_CONFIGURATION"
 ]
@@ -1110,6 +1116,7 @@ HlsCodecSpecificationType = Literal["RFC_4281", "RFC_6381"]
 HlsDescriptiveVideoServiceFlagType = Literal["DONT_FLAG", "FLAG"]
 HlsDirectoryStructureType = Literal["SINGLE_DIRECTORY", "SUBDIRECTORY_PER_STREAM"]
 HlsEncryptionTypeType = Literal["AES128", "SAMPLE_AES"]
+HlsFinalSegmentFillType = Literal["BLACK", "DISABLED", "LAST_FRAME"]
 HlsIFrameOnlyManifestType = Literal["EXCLUDE", "INCLUDE", "INCLUDE_AS_TS"]
 HlsImageBasedTrickPlayType = Literal[
     "ADVANCED", "NONE", "THUMBNAIL", "THUMBNAIL_AND_FULLFRAME", "VARIANTS"
@@ -1451,7 +1458,8 @@ MsSmoothAudioDeduplicationType = Literal["COMBINE_DUPLICATE_STREAMS", "NONE"]
 MsSmoothFragmentLengthControlType = Literal["EXACT", "GOP_MULTIPLE"]
 MsSmoothManifestEncodingType = Literal["UTF16", "UTF8"]
 MxfAfdSignalingType = Literal["COPY_FROM_VIDEO", "NO_COPY"]
-MxfProfileType = Literal["D_10", "OP1A", "XAVC", "XDCAM", "XDCAM_RDD9"]
+MxfAs10ShimNameType = Literal["HIGH_HD_2014"]
+MxfProfileType = Literal["AS10", "D_10", "OP1A", "XAVC", "XDCAM", "XDCAM_RDD9"]
 MxfUncompressedAudioWrappingType = Literal["AES3", "AUTO"]
 MxfXavcDurationModeType = Literal["ALLOW_ANY_DURATION", "DROP_FRAMES_FOR_COMPLIANCE"]
 NielsenActiveWatermarkProcessTypeType = Literal["CBET", "NAES2_AND_NW", "NAES2_AND_NW_AND_CBET"]
@@ -1811,6 +1819,8 @@ ServiceName = Literal[
     "cloudtrail-data",
     "cloudwatch",
     "cloudwatchomni",
+    "coda",
+    "coda-access",
     "codeartifact",
     "codebuild",
     "codecatalyst",
@@ -1957,6 +1967,7 @@ ServiceName = Literal[
     "kinesisanalytics",
     "kinesisanalyticsv2",
     "kinesisvideo",
+    "kiro-admin",
     "kms",
     "lakeformation",
     "lambda",
@@ -1974,7 +1985,6 @@ ServiceName = Literal[
     "lightsail",
     "location",
     "logs",
-    "lookoutequipment",
     "m2",
     "machinelearning",
     "macie2",
@@ -2057,7 +2067,6 @@ ServiceName = Literal[
     "polly",
     "pricing",
     "pricing-plan-manager",
-    "proton",
     "qapps",
     "qbusiness",
     "qconnect",

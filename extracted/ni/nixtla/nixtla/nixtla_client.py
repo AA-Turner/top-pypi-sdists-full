@@ -34,7 +34,6 @@ from typing import (
 
 import httpx
 import numpy as np
-import orjson
 import pandas as pd
 import utilsforecast.processing as ufp
 import zstandard as zstd
@@ -48,6 +47,13 @@ from tenacity import (
 )
 from utilsforecast.compat import DataFrame, DFType, pl_DataFrame
 from utilsforecast.validation import ensure_time_dtype, validate_format
+
+try:
+    # Trail of Bits' patched fork: orjson has no fixed release for GHSA-x24x-6cph-g679.
+    import meteorjson as orjson
+except ModuleNotFoundError:
+    # Snowflake UDFs get their packages from Snowflake's channel, which has only orjson.
+    import orjson
 
 from . import _audit, _payloads
 from ._http import (
@@ -2654,7 +2660,9 @@ class NixtlaClient:
         Args:
             df (pandas or polars DataFrame): The dataframe to be audited.
             freq (str, int or pandas offset): Frequency of the timestamps.
-                Must be specified. See [pandas' available frequencies](https://pandas.pydata.org/pandas-docs/stable/user_guide/timeseries.html#offset-aliases).
+                For pandas timestamps, use a [pandas offset](https://pandas.pydata.org/pandas-docs/stable/user_guide/timeseries.html#offset-aliases) such as "D".
+                For Polars timestamps, use a Polars interval such as "1d".
+                Use an integer for integer time steps.
             id_col (str): Column that identifies each series. Defaults to
                 'unique_id'.
             time_col (str): Column that identifies each timestep, its values
@@ -2714,7 +2722,9 @@ class NixtlaClient:
             case_specific_dict (dict[str, DataFrame]): The case specific
                 dictionary from the audit_data method.
             freq (str, int or pandas offset): Frequency of the timestamps.
-                Must be specified. See [pandas' available frequencies](https://pandas.pydata.org/pandas-docs/stable/user_guide/timeseries.html#offset-aliases).
+                For pandas timestamps, use a [pandas offset](https://pandas.pydata.org/pandas-docs/stable/user_guide/timeseries.html#offset-aliases) such as "D".
+                For Polars timestamps, use a Polars interval such as "1d".
+                Use an integer for integer time steps.
             id_col (str): Column that identifies each series. Defaults to
                 'unique_id'.
             time_col (str): Column that identifies each timestep, its values

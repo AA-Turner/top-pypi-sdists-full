@@ -15,25 +15,44 @@ from rdflib.namespace import NamespaceManager
 from rdflib.parser import create_input_source
 from rdflib.query import Result
 from rdflib.store import Store as ReferenceStore
-from rdflib.util import from_n3, guess_format
+from rdflib.util import from_n3
 
 from ._canonical import GraphCanonicalization
-from ._conformance import _UNSET, _options, _require
+from ._conformance import _UNSET, _options
+from ._formulas import (
+    FormulaCopy,
+    FormulaDocument,
+    FormulaGraphError,
+    FormulaOwner,
+    MemoryView,
+    holds_formulas,
+    move_to_memory,
+)
 from ._ignored import log_ignored
 from ._inference import GraphInference, _change_rows
 from ._namespaces import NamespaceBindings, stage_namespaces
-from ._native import NativeStore
+from ._native import FormulaDocumentError, NativeStore
 from ._operations import _encode, _term
 from ._output import DEFAULT_OUTPUT, InferenceOutput
 from ._ownership import GraphOwnership
-from ._parsing import JsonLdOptions
+from ._parsers import Reader
+from ._parsing import (
+    TRIX_FORMATS,
+    XML_FORMATS,
+    JsonLdOptions,
+    as_file,
+    bytes_encoding,
+    given_bytes,
+)
 from ._reads import (
     _INPUT_TERMS,
     _TERM_FACTORIES,
+    FormulaTerm,
     ProjectedReads,
     context_names,
     encode,
     encode_graph,
+    has_formula_term,
     physical_rows,
     union_rows,
 )
@@ -43,12 +62,15 @@ from .store import Store, Transaction
 
 
 class RDFLibStore(ReferenceStore):
-    """Context-aware RDFLib Store contract backed exclusively by native storage."""
+    """Context-aware RDFLib Store contract backed by native storage.
+
+    Formulas and variables move its owner to RDFLib's Memory store (ADR 0094).
+    """
 
     context_aware = True
     graph_aware = True
     transaction_aware = True
-    formula_aware = False
+    formula_aware = True
 
     def __init__(
         self,
@@ -59,12 +81,12 @@ class RDFLibStore(ReferenceStore):
         conformance=_UNSET,
     ):
         super().__init__()
-        if backend is not None and not isinstance(backend, (Store, Transaction)):
+        if backend is not None and not isinstance(backend, (Store, Transaction, FormulaOwner)):
             raise TypeError("Native Store or Transaction required")
         if backend is None:
             backend = Store(**_options(conformance))
         else:
-            _require(backend._native, conformance)
+            backend._require_conformance(conformance)
         self.backend = backend
         self.default_identifier = default_identifier
         if namespaces is None:
@@ -86,14 +108,27 @@ class RDFLibStore(ReferenceStore):
         return json.dumps([*map(_encode, triple), self._graph(context)])
 
     def add(self, triple, context, quoted=False):
-        if quoted:
-            raise ValueError("Quoted graphs are unsupported")
         if context is None:
             raise ValueError("Graph context is required")
-        self.backend._native.insert_terms(*map(encode, triple), encode_graph(self, context))
+        if not quoted:
+            try:
+                self.backend._native.insert_terms(*map(encode, triple), encode_graph(self, context))
+                return
+            except (FormulaTerm, FormulaGraphError):
+                # RDFLib's Memory takes the statement. Nothing was inserted here.
+                pass
+        move_to_memory(self)
+        MemoryView(self).add(triple, context, quoted)
 
     def remove(self, triple, context=None):
-        self.backend._native.remove_pattern(self._pattern(triple, context))
+        try:
+            self.backend._native.remove_pattern(self._pattern(triple, context))
+        except FormulaGraphError:
+            MemoryView(self).remove(triple, context)
+        except TypeError:
+            # No native row has a formula or a variable, so there is nothing to remove.
+            if not has_formula_term(triple):
+                raise
 
     def triples(self, triple_pattern, context=None):
         if isinstance(self.backend, Store):
@@ -105,6 +140,11 @@ class RDFLibStore(ReferenceStore):
                         for identifier in context_names(self, cursor)
                     ),
                 )
+            return
+        if isinstance(self.backend, FormulaOwner):
+            yield from MemoryView(self).triples(triple_pattern, context)
+            return
+        if has_formula_term(triple_pattern):
             return
         rows = json.loads(
             self.backend._native.match_context_quads(self._pattern(triple_pattern, context))
@@ -124,11 +164,16 @@ class RDFLibStore(ReferenceStore):
             )
 
     def __len__(self, context=None):
+        if isinstance(self.backend, FormulaOwner):
+            return MemoryView(self).count(context)
         if context is None:
             return self.backend._native.count_pattern("[null,null,null,null]")
         return self.backend._native.graph_len(encode_graph(self, context))
 
     def contexts(self, triple=None):
+        if isinstance(self.backend, FormulaOwner):
+            yield from MemoryView(self).contexts(triple)
+            return
         if triple is not None:
             identifiers = {context for _, contexts in self.triples(triple) for context in contexts}
         else:
@@ -143,13 +188,18 @@ class RDFLibStore(ReferenceStore):
         return Graph(store=self, identifier=self.default_identifier)
 
     def add_graph(self, graph):
-        if (
+        if isinstance(self.backend, FormulaOwner):
+            MemoryView(self).add_graph(graph)
+        elif (
             graph.identifier != self.default_identifier
             and not self.backend._native.contains_named_graph(encode(graph.identifier))
         ):
             self.backend._native.change_graph(self._graph(graph), False)
 
     def remove_graph(self, graph):
+        if isinstance(self.backend, FormulaOwner):
+            MemoryView(self).remove_graph(graph)
+            return
         name = self._graph(graph)
         if name:
             self.backend._native.change_graph(name, True)
@@ -189,7 +239,7 @@ class RDFLibStore(ReferenceStore):
         **kwargs,
     ):
         try:
-            _require(self.backend._native, conformance)
+            self.backend._require_conformance(conformance)
             prepared = False
             if type(query) is not str:
                 from rdflib.plugins.sparql.sparql import Query
@@ -248,7 +298,7 @@ class RDFLibStore(ReferenceStore):
         **kwargs,
     ):
         try:
-            _require(self.backend._native, conformance)
+            self.backend._require_conformance(conformance)
             source = self._query_source(update, initNs, kwargs)
             bindings = json.dumps(
                 {str(Variable(name)): _encode(term) for name, term in initBindings.items()}
@@ -260,7 +310,7 @@ class RDFLibStore(ReferenceStore):
             if isinstance(self.backend, Transaction):
                 self.backend._native.rollback()
             raise
-        self.backend._native.update(source, bindings, graph)
+        self.backend._native.update(source, bindings, graph, queryGraph == "__UNION__")
 
     def commit(self):
         raise RuntimeError("Use Graph.transaction() or StoreDataset.transaction() scoped context")
@@ -308,12 +358,12 @@ class Graph(
         )
         if isinstance(store, str) and store in {"default", "Memory"}:
             store = RDFLibStore(default_identifier=identifier, conformance=conformance)
-        elif isinstance(store, (Store, Transaction)):
+        elif isinstance(store, (Store, Transaction, FormulaOwner)):
             store = RDFLibStore(store, conformance=conformance)
         elif not isinstance(store, RDFLibStore):
             raise TypeError("Graph requires a native RDFLibStore, Store or Transaction")
         else:
-            _require(store.backend._native, conformance)
+            store.backend._require_conformance(conformance)
         super().__init__(
             store=store,
             identifier=identifier,
@@ -333,7 +383,17 @@ class Graph(
         conformance=_UNSET,
         **kwargs,
     ):
-        _require(self.store.backend._native, conformance)
+        if holds_formulas(self):
+            self.store.backend._require_conformance(conformance)
+            if processor == "sparql":
+                # RDFLib's engine takes a while to load, and few graphs need it.
+                from ._formula_sparql import LocalQueryProcessor
+
+                processor = LocalQueryProcessor(self)
+            return RDFLibGraph.query(
+                self, query_object, processor, result, initNs, initBindings, False, **kwargs
+            )
+        self.store.backend._require_conformance(conformance)
         if processor != "sparql" or result != "sparql" or not use_store_provided:
             raise ValueError("Graph only supports its native SPARQL processor")
         return self.store.query(
@@ -354,8 +414,18 @@ class Graph(
         conformance=_UNSET,
         **kwargs,
     ):
+        if holds_formulas(self):
+            self.store.backend._require_conformance(conformance)
+            if processor == "sparql":
+                # RDFLib's engine takes a while to load, and few graphs need it.
+                from ._formula_sparql import LocalUpdateProcessor
+
+                processor = LocalUpdateProcessor(self)
+            return RDFLibGraph.update(
+                self, update_object, processor, initNs, initBindings, False, **kwargs
+            )
         try:
-            _require(self.store.backend._native, conformance)
+            self.store.backend._require_conformance(conformance)
             if processor != "sparql" or not use_store_provided:
                 raise ValueError("Graph only supports its native SPARQL processor")
             return self.store.update(
@@ -377,6 +447,8 @@ class Graph(
             # A caller-defined sink owns insertion callbacks and their ordering.
             # Parsing through a new base Graph would bypass that actual owner.
             try:
+                if format in XML_FORMATS or format in TRIX_FORMATS:
+                    source, data = as_file(source, data)
                 return RDFLibGraph.parse(
                     self, source, publicID, format, location, file, data, **args
                 )
@@ -386,6 +458,8 @@ class Graph(
                 raise
         if isinstance(self.store.backend, Transaction):
             try:
+                if format in TRIX_FORMATS:
+                    source, data = as_file(source, data)
                 input_source = create_input_source(
                     source=source,
                     publicID=publicID,
@@ -395,41 +469,53 @@ class Graph(
                     format=format,
                 )
                 try:
-                    rdf_format = (
-                        format
-                        or input_source.content_type
-                        or guess_format(input_source.getPublicId())
-                        or "turtle"
-                    )
+                    reader = Reader.of(format, input_source)
+                    if reader.native is None:
+                        with self._sink() as (sink, home):
+                            reader.parse(input_source, sink, args, home)
+                        return self
                     options = JsonLdOptions(
-                        rdf_format, args, publicID or input_source.getPublicId() or self.base
+                        reader.native, args, publicID or input_source.getPublicId() or self.base
                     )
                     # RDFLib's Turtle/TriG parser accesses the manager while
                     # resolving its base, even when the document has no prefixes.
-                    if options.format in {"turtle", "ttl", "trig"}:
+                    if options.format in {"turtle", "trig"}:
                         stage_namespaces(self)
                     if options.parse_plugin(input_source, self):
                         return self
-                    stream = input_source.getCharacterStream() or input_source.getByteStream()
-                    document = stream.read()
-                    if isinstance(document, bytes):
-                        document = document.decode("utf-8")
+                    document = given_bytes(source, data) if options.is_xml else None
+                    encoding = None
+                    if document is None:
+                        stream = input_source.getCharacterStream() or input_source.getByteStream()
+                        document = stream.read()
+                        if isinstance(document, bytes):
+                            if options.is_xml:
+                                encoding = input_source.getEncoding()
+                            else:
+                                document = document.decode(
+                                    bytes_encoding(input_source) if options.is_jsonld else "utf-8"
+                                )
                     if options.parse_remote_contexts(document, input_source, self):
                         return self
-                    prefixes, ignored = json.loads(
-                        self.store.backend._native.load_graph(
+                    try:
+                        found = self.store.backend._native.load_graph(
                             document,
                             options.format,
                             options.base,
                             "" if isinstance(self, StoreDataset) else self.store._graph(self),
-                            not isinstance(self, StoreDataset),
+                            encoding,
                         )
-                    )
+                    except FormulaDocumentError:
+                        # Inside another document, moving this graph would lose the rest.
+                        if getattr(self, "_target", None) is None:
+                            raise FormulaGraphError("An explicit transaction") from None
+                        raise FormulaDocument(document, options.base) from None
+                    prefixes, ignored = json.loads(found)
                     if prefixes:
                         stage_namespaces(self)
                     # RDFLib's RDF/XML parser keeps the prefix that a namespace has;
                     # its other parsers take the one of the document.
-                    override = options.format not in {"xml", "rdfxml"}
+                    override = not options.is_xml
                     for prefix, namespace in prefixes:
                         self.bind(prefix, URIRef(namespace), override=override)
                 finally:
@@ -444,20 +530,84 @@ class Graph(
             else:
                 staged.extend(ignored)
         else:
+            # Dataset parsing uses its default Graph's policy, independently
+            # of a manager assigned to the Dataset itself.
+            target = self.default_graph if isinstance(self, StoreDataset) else self
+            stage = self._document if holds_formulas(self) else self.transaction
             ignored = []
-            with self.transaction() as graph:
-                # Logged after the commit, when a handler may use this graph.
-                graph._ignored = ignored
-                # Dataset parsing uses its default Graph's policy, independently
-                # of a manager assigned to the Dataset itself. Keep initialization
-                # lazy in the stage so line formats do not publish extra bindings.
-                target = self.default_graph if isinstance(self, StoreDataset) else self
-                if target.__dict__["_Graph__namespace_manager"] is None:
-                    graph.namespace_manager = None
-                    graph._bind_namespaces = target._bind_namespaces
-                graph.parse(source, publicID, format, location, file, data, **args)
-            log_ignored(ignored)
+            try:
+                with stage() as graph:
+                    # Logged after the commit, when a handler may use this graph.
+                    graph._ignored = ignored
+                    graph._target = self
+                    # Keep initialization lazy in the stage so line formats do not
+                    # publish extra bindings.
+                    if target.__dict__["_Graph__namespace_manager"] is None:
+                        graph.namespace_manager = None
+                        graph._bind_namespaces = target._bind_namespaces
+                    graph.parse(source, publicID, format, location, file, data, **args)
+            except FormulaDocument as document:
+                document.add_to(target)
+            else:
+                log_ignored(ignored)
         return self
+
+    @contextmanager
+    def _sink(self):
+        """The graph for a registered parser, and its lasting store if it holds formulas.
+
+        The parser may also read the graph, and remove from it.
+
+        A graph with formulas has no transaction: there it is the graph itself, with
+        the prefixes of this stage.
+        """
+        target = getattr(self, "_target", None)
+        if target is None:
+            yield self, None
+            return
+        if not holds_formulas(target):
+            self._target = None
+            try:
+                yield self, None
+            except FormulaGraphError:
+                raise FormulaGraphError("A registered parser, for a graph without them,") from None
+            finally:
+                self._target = target
+            return
+        store = RDFLibStore(
+            target.store.backend, default_identifier=target.store.default_identifier
+        )
+        store._namespaces = self.store._namespaces
+        if isinstance(target, StoreDataset):
+            sink = StoreDataset._from_store(
+                store,
+                default_union=target.default_union,
+                default_graph_base=target.default_graph.base,
+            )
+        else:
+            sink = Graph(store, target.identifier, base=target.base, bind_namespaces="none")
+        yield sink, target.store
+
+    @contextmanager
+    def _document(self):
+        """A place to read a document in full before it joins formulas in a Memory."""
+        owner = self.store._namespaces
+        revision = owner.revision
+        store = RDFLibStore(
+            Store(conformance=self.conformance.requested),
+            default_identifier=self.store.default_identifier,
+            namespaces=owner,
+        )
+        if isinstance(self, StoreDataset):
+            place = StoreDataset._from_store(store, default_graph_base=self.default_graph.base)
+        else:
+            place = Graph(store, self.identifier, base=self.base, bind_namespaces="none")
+        with place.transaction() as graph:
+            yield graph
+        FormulaCopy(self.store).store(store)
+        prepared = owner.prepare_replacement(store._namespaces)
+        owner.reserve_replacement(prepared, revision)
+        owner.publish_replacement(prepared)
 
     @contextmanager
     def transaction(self):
@@ -504,12 +654,12 @@ class StoreDataset(
     ):
         if isinstance(store, str) and store in {"default", "Memory"}:
             store = RDFLibStore(conformance=conformance)
-        elif isinstance(store, (Store, Transaction)):
+        elif isinstance(store, (Store, Transaction, FormulaOwner)):
             store = RDFLibStore(store, conformance=conformance)
         elif not isinstance(store, RDFLibStore):
             raise TypeError("StoreDataset requires native storage")
         else:
-            _require(store.backend._native, conformance)
+            store.backend._require_conformance(conformance)
         super().__init__(
             store=store, default_union=default_union, default_graph_base=default_graph_base
         )
@@ -574,7 +724,7 @@ class StoreDataset(
     @classmethod
     def _from_native_graph(cls, graph, conformance):
         """Fork a native scope, placing an ordinary Graph's rows in the default graph."""
-        _require(graph.store.backend._native, conformance)
+        graph.store.backend._require_conformance(conformance)
         if isinstance(graph, RDFLibDataset):
             return cls._from_store(
                 graph.copy().store,
@@ -604,7 +754,7 @@ class StoreDataset(
         literal-subject statement and nothing the call read.
         """
         backend = self.store.backend
-        _require(backend._native, conformance)
+        backend._require_conformance(conformance)
         if isinstance(backend, Transaction):
             raise NotImplementedError("Delta capture requires a committed memory Store")
         source, target, identifier = self._inference_scope(destination)
@@ -669,6 +819,9 @@ class StoreDataset(
         result.default_graph.namespace_manager = manager
         for prefix, namespace in self.namespaces():
             result.bind(prefix, namespace, replace=True)
+        if holds_formulas(self):
+            FormulaCopy(result.store).dataset(self, result)
+            return result
         for context in self.graphs():
             target = (
                 result.default_graph
@@ -684,8 +837,16 @@ class StoreDataset(
     def graph(self, identifier=None, base=None):
         return super().graph(identifier, base)
 
+    def __iadd__(self, other):
+        if not holds_formulas(self):
+            return super().__iadd__(other)
+        # RDFLib's INSERT DATA adds triples to a Dataset, which RDFLib's own refuses.
+        self.addN((*row, self.default_graph) if len(row) == 3 else row for row in other)
+        return self
+
     def quads(self, quad=None):
-        if isinstance(self.store.backend, Transaction):
+        if not isinstance(self.store.backend, Store):
+            # RDFLib's Memory has its own reader (ADR 0094).
             # The existing transaction reader includes its uncommitted writes.
             # Committed snapshot cursors must never replace that owner.
             yield from super().quads(quad)
@@ -699,8 +860,6 @@ class StoreDataset(
                     yield (*triple, identifier)
 
     def get_context(self, identifier, quoted=False, base=None):
-        if quoted:
-            raise ValueError("Quoted graphs are unsupported")
         return Graph(self.store, identifier, self.namespace_manager, base)
 
     def query(
@@ -714,7 +873,17 @@ class StoreDataset(
         conformance=_UNSET,
         **kwargs,
     ):
-        _require(self.store.backend._native, conformance)
+        if holds_formulas(self):
+            self.store.backend._require_conformance(conformance)
+            if processor == "sparql":
+                # RDFLib's engine takes a while to load, and few graphs need it.
+                from ._formula_sparql import LocalQueryProcessor
+
+                processor = LocalQueryProcessor(self)
+            return RDFLibGraph.query(
+                self, query_object, processor, result, initNs, initBindings, False, **kwargs
+            )
+        self.store.backend._require_conformance(conformance)
         if processor != "sparql" or result != "sparql" or not use_store_provided:
             raise ValueError("StoreDataset only supports its native SPARQL processor")
         return self.store.query(
@@ -736,15 +905,25 @@ class StoreDataset(
         conformance=_UNSET,
         **kwargs,
     ):
+        if holds_formulas(self):
+            self.store.backend._require_conformance(conformance)
+            if processor == "sparql":
+                # RDFLib's engine takes a while to load, and few graphs need it.
+                from ._formula_sparql import LocalUpdateProcessor
+
+                processor = LocalUpdateProcessor(self)
+            return RDFLibGraph.update(
+                self, update_object, processor, initNs, initBindings, False, **kwargs
+            )
         try:
-            _require(self.store.backend._native, conformance)
+            self.store.backend._require_conformance(conformance)
             if processor != "sparql" or not use_store_provided:
                 raise ValueError("StoreDataset only supports its native SPARQL processor")
             return self.store.update(
                 update_object,
                 dict(self.namespaces()) if initNs is None else initNs,
                 {} if initBindings is None else initBindings,
-                DATASET_DEFAULT_GRAPH_ID,
+                "__UNION__" if self.default_union else DATASET_DEFAULT_GRAPH_ID,
                 _dataset_context=True,
                 **kwargs,
             )
@@ -754,6 +933,8 @@ class StoreDataset(
             raise
 
     parse = Graph.parse
+    _document = Graph._document
+    _sink = Graph._sink
 
     @contextmanager
     def transaction(self):

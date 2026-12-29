@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from probe.generated.code_state import CODE_DIFF_KIND
+from probe.sdk.delivery.ops.ops import POINTER_KEY, is_sent_after_close
 from probe.sdk.keep_secrets import WITHHELD_PATH, should_withhold_path, use_keep_reason
 
 if TYPE_CHECKING:
@@ -33,6 +34,11 @@ def _upload_fallback_request(op: dict) -> tuple[str, dict] | None:
     anchor, anchor_id = upload.get("anchor"), upload.get("anchor_id")
     if anchor != "run" or not anchor_id or not upload.get("name") or upload.get("kind") == CODE_DIFF_KIND:
         return None
+    if is_sent_after_close(op):
+        # The run shows this file's path and size already: the same row, now with why the bytes never came.
+        body = op["multipart"][POINTER_KEY]["body"]
+        failed = {"upload": "failed", "upload_error": op.get("last_error")}
+        return f"/v1/runs/{anchor_id}/artifacts", {**body, "meta": {**body["meta"], **failed}}
     source = upload.get("src_path") or ""
     # The op's own reason: this row is also made where no `op_handler` block is open (`probe outbox`).
     with use_keep_reason(op.get("keep_secrets")):

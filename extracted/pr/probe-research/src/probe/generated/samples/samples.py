@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
@@ -21,7 +22,7 @@ from pydantic import (
 )
 
 from probe.foundation.compat.compat import StrEnum
-from probe.generated.text import keep_text_end, measure_text_bytes
+from probe.generated.text import keep_text_end, measure_text_bytes, to_valid_text
 from .record import Record
 from .evidence import CompactEvidence, GradeStatus
 from .outcome import SampleOutcome, SampleSplit, ShownSplit, TolerantSplit, validate_drop_reason
@@ -42,6 +43,10 @@ MAX_ERROR_MESSAGE_CHARS = 1024
 MAX_LOG_TAIL_BYTES = 4 * 1024
 #: Short machine names: host, worker, engine, sandbox id, environment type.
 MAX_NAME_CHARS = 256
+#: The dataset or eval set a rollout's task came from (`dataset_name`).
+MAX_DATASET_NAME_CHARS = 256
+#: Past any real context limit: a tokenizer with none reports 1e30, which no store's integer holds.
+MAX_CONTEXT_TOKENS = 2**31 - 1
 #: Turn text a row holds inline; past it the producer sends `turns_blob`.
 MAX_TURN_TEXT_BYTES = 64 * 1024
 #: Lifecycle events on the row; past it they go in the log bundle.
@@ -67,6 +72,31 @@ def drop_naive_time(value: datetime | None) -> datetime | None:
 
 #: A producer's own clock reading, zoned.
 ZonedTime = Annotated[datetime | None, AfterValidator(drop_naive_time)]
+
+
+def cut_dataset_name(value: object) -> str | None:
+    """Cut, never refused (a 422 would dead-letter the batch): the first line with text, its control characters as
+    spaces and half an emoji as U+FFFD, at most `MAX_DATASET_NAME_CHARS`; blank or not text is no name."""
+    if not isinstance(value, str):
+        return None
+    lines = (_CONTROL_CHARS.sub(" ", line).strip() for line in to_valid_text(value).splitlines())
+    return next(filter(None, lines), "")[:MAX_DATASET_NAME_CHARS].strip() or None
+
+
+def to_context_limit(value: object) -> int | None:
+    """Dropped, never refused (a 422 would dead-letter the batch): anything but a whole number from 1 to
+    `MAX_CONTEXT_TOKENS`."""
+    is_number = isinstance(value, int | float) and not isinstance(value, bool)
+    return int(value) if is_number and 1 <= value <= MAX_CONTEXT_TOKENS and value == int(value) else None
+
+
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+DatasetName = Annotated[
+    Annotated[str, Field(min_length=1, max_length=MAX_DATASET_NAME_CHARS)] | None, BeforeValidator(cut_dataset_name)
+]
+ContextLimit = Annotated[
+    Annotated[int, Field(ge=1, le=MAX_CONTEXT_TOKENS)] | None, BeforeValidator(to_context_limit)
+]
 
 
 def check_log_tail(value: str) -> str:
@@ -263,6 +293,8 @@ class SamplingSettings(BaseModel):
     top_k: int | None = None
     #: The cap on new tokens (Miles/sglang `max_new_tokens`).
     max_response_tokens: int | None = None
+    #: The most tokens one call may hold, prompt and reply together (the trainer's own setting).
+    max_context_tokens: ContextLimit = None
 
 
 class TokenStats(BaseModel):
@@ -340,6 +372,9 @@ class Sample(Record):
     parent_turn: int | None = Field(default=None, ge=0)
     #: The 0-based pass over the training data this rollout's task was drawn in; none when the trainer did not say.
     data_epoch: int | None = Field(default=None, ge=0)
+    #: The dataset or eval set the task came from, one line; not `environment_name` (what the agent runs in), not a
+    #: task's `family`. One task may sit in two sets.
+    dataset_name: DatasetName = None
     #: The producer's own time for this rollout (e.g. the GPU host's clock), for a run that plots by its own clock.
     timestamp: ZonedTime = None
 

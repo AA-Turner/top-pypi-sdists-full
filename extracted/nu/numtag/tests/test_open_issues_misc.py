@@ -104,3 +104,12 @@ def test_a_short_scale_word_in_a_money_text(text, lang, expected):
                                                ("2-х тысячный отряд", "ru", "2000"), ("5अरब देशों", "hi", "5")])
 def test_a_scale_word_behind_digits(text, lang, value):
     assert values(text, lang) == [value]
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#1134: a scale word with a count and a half reads a wrong value")
+@pytest.mark.parametrize("text, lang, value", [
+    ("iki milyon yarım", "az", "2500000"), ("iki yarım milyon", "az", "2500000"), ("2 milioane jumătate", "ro", "2500000"),
+    ("साढ़े तीन हजार", "mwr", "3500"),
+])
+def test_a_count_and_a_half_before_a_scale_word(text, lang, value):
+    assert values(text, lang) == [value]

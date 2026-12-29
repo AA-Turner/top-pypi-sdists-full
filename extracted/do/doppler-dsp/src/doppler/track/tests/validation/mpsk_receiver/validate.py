@@ -96,6 +96,7 @@ from doppler.ber import (
 )
 from doppler.mpsk import mpsk_map
 from doppler.snr import snr_m2m4_db
+from doppler.telemetry import Telemetry
 from doppler.tests._repo import build_dir, exe, repo_root
 from doppler.tests._validation_common import (
     Report,
@@ -105,7 +106,7 @@ from doppler.tests._validation_common import (
     run_stamp,
     wilson,
 )
-from doppler.track import MpskReceiver
+from doppler.track import MpskReceiver, MpskReceiverR
 from doppler.track.tests._mpsk_rx_harness import freq_offset_inside_bw
 
 HERE = Path(__file__).resolve().parent
@@ -1423,6 +1424,63 @@ def characterise(R, write):
             "lock_agc_on,lock_agc_off",
             agc_sweep,
         )
+    off = []
+    for amp in (1.0, 0.03125):
+        x, _lab = _signal(2, 20.0, seed=3, amp=amp, nsym=4000)
+        rx = MpskReceiver(m=2, sps=SPS, bn_carrier=0, bn_timing=0.01)
+        rx.steps(x)
+        off.append([amp, rx.agc_gain_db, rx.lock, rx.norm_freq])
+    d["carrier_off"] = off
+    R.md(
+        "**With the carrier loop off (`bn_carrier = 0`) the AGC follows the "
+        "timing loop alone.** On one BPSK record at amplitudes "
+        f"{off[0][0]:g} and {off[1][0]:g} it reads {off[0][1]:+.3f} and "
+        f"{off[1][1]:+.3f} dB, the carrier lock statistic is "
+        f"{off[0][2]:.3f} and {off[1][2]:.3f}, and `norm_freq` stays at "
+        "exactly 0, since these records carry no offset."
+    )
+    R.md()
+
+    def real_turn(f: float) -> tuple[float, int]:
+        """BPSK at `f`, loop off: its angle modulo 180 degrees, `locked`."""
+        bits = np.random.default_rng(5).integers(0, 2, 3000)
+        k = np.arange(3000 * 16)
+        x = (1 - 2 * bits[k // 16]) * np.cos(2 * np.pi * f * k)
+        rr = MpskReceiverR(
+            m=2, sps=16, m_out=4, bn_carrier=0, init_norm_freq=f
+        )
+        y = np.asarray(rr.steps(x.astype(np.float32)))[1000:]
+        return float(np.degrees(np.angle(np.sum(y**2))) / 2), int(rr.locked)
+
+    # The delay is the turn's slope. Two carriers 0.004 apart tell any delay
+    # under 62 samples from any other.
+    step = 0.004
+    rise = real_turn(0.25 + step)[0] - real_turn(0.25)[0]
+    slope = -((rise + 90) % 180 - 90) / (360 * step)
+    delay = round(slope)
+    # Off the multiples of 0.05 too: there delays 20 samples apart give the
+    # same angle, so those carriers alone cannot tell the delay.
+    turned = [
+        (f, _real_turn(f, delay), *real_turn(f))
+        for f in (0.1, 0.12, 0.13, 0.2, 0.25, 0.27, 0.4)
+    ]
+    d["real_delay"] = slope
+    d["real_turn"] = turned
+    R.md(
+        "**A real input then comes out turned** by `-2 pi D (f - 0.25)`, `f` "
+        "being `init_norm_freq` and `D` the input halfband's delay: "
+        f"{slope:.2f} samples, from the turn between two carriers {step:g} "
+        "apart. BPSK through `MpskReceiverR`, no noise; "
+        "squaring removes the data, so the angle is read modulo 180 degrees:"
+    )
+    R.md()
+    R.table(
+        ["`f`", "turn stated, deg", "measured, deg", "`locked`"],
+        [
+            [f"{f:g}", f"{said:+.1f}", f"{got:+.1f}", str(up)]
+            for f, said, got, up in turned
+        ],
+    )
     R.md("![what m_out costs, and the AGC's level law](cascade.png)")
     R.md()
 
@@ -1478,6 +1536,16 @@ def characterise(R, write):
     counts = {k: len(v) for k, v in cap.probes.items()}
     nprobe = len(counts)
     nrec = sorted(set(counts.values()))
+
+    # The probes a receiver registers with its carrier loop on, and off.
+    names = {}
+    for bn in (0.01, 0.0):
+        tlm = Telemetry()
+        MpskReceiver(
+            m=2, sps=SPS, bn_carrier=bn, bn_timing=0.01
+        ).set_telemetry(tlm, "rx", 1)
+        names[bn] = set(tlm.probe_names)
+    d["off_probes"] = (names[0.01], names[0.0])
     d["life"] = {
         "state_bytes": len(blob),
         "resumed": resumed,
@@ -1529,6 +1597,14 @@ def characterise(R, write):
         "carrier loop, `rx.sync.*` for timing, `rx.agc.*` for the level — "
         "so the composition is observable per constituent and not only at "
         "its output."
+    )
+    R.md()
+    gone = ", ".join(f"`{n}`" for n in sorted(names[0.01] - names[0.0]))
+    R.md(
+        f"**With the carrier loop off (`bn_carrier = 0`)** {len(names[0.0])} "
+        f"probes are registered: {gone} are absent, since a loop that is "
+        "off has no frequency to report and a 0 there would read as no "
+        "carrier offset."
     )
     R.md()
 
@@ -2713,6 +2789,42 @@ def limits(R, d):
         f"derivation lands on a configuration that costs nothing",
     )
 
+    # §2.9, with the carrier loop off. The failing case is the bandwidth
+    # taken as the plain minimum of the two loops: 0, and no AGC.
+    loud, weak = d["carrier_off"]
+    span = 20 * np.log10(loud[0] / weak[0])
+    R.limit(
+        abs(weak[1] - loud[1] - span) < 0.1,
+        "with the carrier loop off the AGC still tracks the level: "
+        f"{weak[1] - loud[1]:.2f} dB of gain for {span:.2f} dB of input",
+    )
+    R.limit(
+        loud[3] == 0.0 and weak[3] == 0.0,
+        "and the LO stays exactly where it was put",
+    )
+    R.limit(
+        min(loud[2], weak[2]) > 0.9,
+        f"and `lock` still reads the carrier: {min(loud[2], weak[2]):.3f} at "
+        "the least, with the carrier removed ahead",
+    )
+    turned = d["real_turn"]
+    delay = round(d["real_delay"])
+    miss = max(_half_turn(g - s) for _f, s, g, _up in turned)
+    short = max(
+        _half_turn(g - _real_turn(f, delay - 2)) for f, _s, g, _up in turned
+    )
+    R.limit(
+        miss < 1.0 and short > 10.0,
+        "a real input comes out turned by `-2 pi D (f - 0.25)`, `D` the "
+        f"input halfband's {delay} samples, within {miss:.2f} degrees from "
+        f"0.1 to 0.4; a delay two samples shorter misses by up to {short:.0f}",
+    )
+    R.limit(
+        all(up == (_half_turn(s) < 1.0) for _f, s, _g, up in turned),
+        "and BPSK locks at just those of the carriers where that is a whole "
+        "number of half turns",
+    )
+
     # §2.11: the report's own scoring premise, and the bank A/B.
     pi = d["pullin"]
     built = {k: c for k, c in pi["cases"].items() if k[0] == "corrected"}
@@ -2838,7 +2950,7 @@ def limits(R, d):
         "and a clobbered blob is rejected rather than reinterpreted",
     )
     R.limit(
-        li["nprobe"] == 15,
+        li["nprobe"] == 17,
         f"the receiver publishes {li['nprobe']} telemetry probes spanning "
         f"all three subsystems (`rx.car.*`, `rx.sync.*`, `rx.agc.*`)",
     )
@@ -2847,6 +2959,12 @@ def limits(R, d):
         f"and the attach succeeds WHOLE: every probe carries the same "
         f"record count ({li['nrec']}), emitted once per symbol and thinned "
         f"by `decim` alone",
+    )
+    on, off = d["off_probes"]
+    R.limit(
+        on - off == {"rx.car.freq", "rx.car.nco"} and off < on,
+        "with `bn_carrier = 0` the carrier loop's two frequency probes, and "
+        f"no others, are absent: {len(off)} of {len(on)}",
     )
 
 
@@ -2983,6 +3101,16 @@ def plots(d):
 
 
 # ── the runner ───────────────────────────────────────────────────────────
+
+
+def _real_turn(f: float, delay: float) -> float:
+    """The turn a real input at `f` comes out with, degrees, loop off."""
+    return -360 * delay * (f - 0.25)
+
+
+def _half_turn(deg: float) -> float:
+    """How far `deg` is from a whole number of half turns, degrees."""
+    return abs((deg + 90) % 180 - 90)
 
 
 def build(write: bool = True) -> Report:

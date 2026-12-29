@@ -10,16 +10,18 @@ from pathlib import Path
 import pytest
 
 from shipmill import cli_command
-from shipmill.agents import AgentsConfig, Author, gh_identity_of
-from shipmill.config import CONFIG_PATH, Table
-from shipmill.doctor import Check, doctor
+from shipmill.commands._doctor.row import Row
+from shipmill.domain.errors import ShipmillError
 from shipmill.domain.gate.person_token import UserLogin, UserToken
-from shipmill.errors import ReleaseError
 from shipmill.forge.gh_merge import with_body
+from shipmill.host.checkout import gh_identity
 from shipmill.host.client_secret import client_secret_file
+from shipmill.policy.agents import AgentsConfig, Author
+from shipmill.policy.table import CONFIG_PATH, Table
 from shipmill.store.person_files import save_user_token
 
 from .conftest import POLICY, Repo
+from .doctoring import a_row, doctor
 from .test_app import APP_ID, REPO
 from .test_app_gh_merge import connected, pinned_to
 from .test_credit import (
@@ -60,7 +62,7 @@ class EnvRunner(Runner):
 
 @pytest.mark.parametrize("value", ["App", "person", "", "off", True, 1])
 def test_s051_1_any_other_author_fails_to_load_naming_the_key_and_both_values(value: object) -> None:
-    with pytest.raises(ReleaseError) as raised:  # cli.run prints it and exits 2
+    with pytest.raises(ShipmillError) as raised:  # cli.run prints it and exits 2
         AgentsConfig.parse(agents(app_id=APP_ID, author=value))
     message = str(raised.value)
     assert "[agents] author" in message and '"app"' in message and '"decider"' in message
@@ -69,7 +71,7 @@ def test_s051_1_any_other_author_fails_to_load_naming_the_key_and_both_values(va
 
 @pytest.mark.parametrize("value", ["app", "decider"])
 def test_s051_1_author_without_app_id_fails_to_load_naming_the_key_and_both_values(value: str) -> None:
-    with pytest.raises(ReleaseError) as raised:
+    with pytest.raises(ShipmillError) as raised:
         AgentsConfig.parse(agents(author=value))
     message = str(raised.value)
     assert f'[agents] author = "{value}" needs [agents] app_id' in message
@@ -82,10 +84,10 @@ def test_s051_1_author_reads_as_set_and_as_none_without_the_key(tmp_path: Path) 
     assert AgentsConfig.parse(agents(app_id=APP_ID, author="decider")).author is Author.DECIDER
     (tmp_path / CONFIG_PATH).parent.mkdir()
     (tmp_path / CONFIG_PATH).write_text(POLICY + WITH_APP + 'author = "decider"\n', encoding="utf-8")
-    assert gh_identity_of(tmp_path).author is Author.DECIDER
+    assert gh_identity(tmp_path).author is Author.DECIDER
     (tmp_path / CONFIG_PATH).write_text(POLICY + '\n[agents]\nprompt = "/t"\nauthor = "app"\n', encoding="utf-8")
-    with pytest.raises(ReleaseError, match=r"needs \[agents\] app_id"):  # every reader refuses it, gh too
-        gh_identity_of(tmp_path)
+    with pytest.raises(ShipmillError, match=r"needs \[agents\] app_id"):  # every reader refuses it, gh too
+        gh_identity(tmp_path)
 
 
 # -- S-051-2: neither key ----------------------------------------------------------------------
@@ -127,7 +129,9 @@ def test_s051_3_author_names_the_decider_in_co_authored_by_whatever_credit_says(
     assert body_of(argv) == CREDITED
     # S-051-9: author = "decider" writes as the App when the decider stored no token, saying so
     fallback = "" if author == "app" else f"author: the App; `@octocat` has not run {cli_command()} app-login\n"
-    assert runner.stderr == ["credit: `@octocat` approved the pull request\n" + fallback]
+    # S-175-27: credit was removed, so the merge says it reads past it
+    removed = "" if credit is None else "shipmill: refused: [agents] credit was removed (spec 166); delete it\n"
+    assert runner.stderr == [f"{removed}credit: `@octocat` approved the pull request\n{fallback}"]
     [env] = runner.envs
     assert env["GH_TOKEN"] == "token-1"
 
@@ -137,16 +141,16 @@ def test_s051_3_the_apis_merge_refusal_names_author(
 ) -> None:
     key = connected(repo, tmp_path, POLICY + WITH_APP + 'author = "app"\ncredit = "off"\n')
     reader, runner = CreditReader(FakeCredit(reviews=[approved("octocat")])), Runner(capsys)
-    with pytest.raises(ReleaseError) as raised:
+    with pytest.raises(ShipmillError) as raised:
         gh(repo, tmp_path, key, ["api", "-X", "PUT", f"repos/{REPO}/pulls/7/merge"], runner, reader)
     assert '[agents] author = "app"' in str(raised.value)
     assert (runner.calls, reader.envs) == ([], [])
 
 
-# -- S-051-4: credit alone keeps spec 049's reading --------------------------------------------
+# -- S-175-27, which replaces S-051-4: credit alone is read past -------------------------------
 
 
-def test_s051_4_credit_decider_without_author_merges_by_spec_049(
+def test_s175_27_credit_without_author_names_no_decider_and_says_the_key_was_removed(
     repo: Repo, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     key = connected(repo, tmp_path, POLICY + WITH_APP + 'credit = "decider"\n')
@@ -154,7 +158,8 @@ def test_s051_4_credit_decider_without_author_merges_by_spec_049(
     runner = Runner(capsys)
     assert gh(repo, tmp_path, key, MERGE, runner, reader) == 0
     [argv] = runner.calls
-    assert body_of(argv) == CREDITED
+    assert body_of(argv) == UNCREDITED
+    assert "refused: [agents] credit was removed" in "".join(runner.stderr) + capsys.readouterr().err
 
 
 def test_s051_4_credit_off_without_author_merges_with_its_origin_alone(
@@ -173,7 +178,7 @@ def configure(repo: Repo, text: str) -> None:
     repo.write(str(CONFIG_PATH), repo.read(str(CONFIG_PATH)) + text)
 
 
-def credit_rows(repo: Repo) -> list[Check]:
+def credit_rows(repo: Repo) -> list[Row]:
     return [c for c in doctor(repo.root, repo.github) if c.name == "credit"]
 
 
@@ -182,42 +187,29 @@ DECIDER = "decider, a merge names who decided it in Co-authored-by"
 
 
 @pytest.mark.parametrize("credit", ["off", "decider"])
-def test_s051_3_doctor_warns_that_author_replaces_credit_when_both_are_set(repo: Repo, credit: str) -> None:
+def test_s051_3_doctor_reads_author_alone_when_both_are_set(repo: Repo, credit: str) -> None:
     configure(repo, AGENTS + f'author = "app"\ncredit = "{credit}"\n')
     [row] = credit_rows(repo)
-    assert row == Check(
-        "WARN",
-        "credit",
-        f'{DECIDER} ([agents] author = "app", spec 051); [agents] author replaces [agents] credit, which is '
-        "ignored: delete credit",
-    )
+    assert row == a_row(
+        "PASS", "credit", f'{DECIDER} ([agents] author = "app", spec 051)'
+    )  # the credit key is its own `refused` row (S-175-24)
 
 
 @pytest.mark.parametrize("author", ["app", "decider"])
 def test_s051_3_doctor_passes_author_alone_as_naming_the_decider(repo: Repo, author: str) -> None:
     configure(repo, AGENTS + f'author = "{author}"\n')
-    assert credit_rows(repo) == [Check("PASS", "credit", f'{DECIDER} ([agents] author = "{author}", spec 051)')]
-
-
-@pytest.mark.parametrize(("credit", "reading"), [("decider", f"{DECIDER} (spec 049)"), ("off", "off")])
-def test_s051_4_doctor_warns_that_credit_is_deprecated_naming_author_app(repo: Repo, credit: str, reading: str) -> None:
-    configure(repo, AGENTS + f'credit = "{credit}"\n')
-    [row] = credit_rows(repo)
-    assert (row.status, row.name) == ("WARN", "credit")
-    assert row.detail.startswith(f"{reading}; [agents] credit is deprecated (spec 051)")
-    assert 'set [agents] author = "app" instead' in row.detail
-    assert "a repo that wants no trailer, leave both unset" in row.detail
+    assert credit_rows(repo) == [a_row("PASS", "credit", f'{DECIDER} ([agents] author = "{author}", spec 051)')]
 
 
 def test_s051_2_doctor_passes_off_with_neither_key(repo: Repo) -> None:
     configure(repo, AGENTS)
-    assert credit_rows(repo) == [Check("PASS", "credit", "off")]
+    assert credit_rows(repo) == [a_row("PASS", "credit", "off")]
 
 
 # -- S-051-15: doctor's author row -------------------------------------------------------------
 
 
-def author_rows(repo: Repo, home: Path) -> list[Check]:
+def author_rows(repo: Repo, home: Path) -> list[Row]:
     return [c for c in doctor(repo.root, repo.github, home=home) if c.name == "author"]
 
 
@@ -241,7 +233,7 @@ def put_secret(home: Path, mode: int = 0o600, content: str = CLIENT_SECRET_VALUE
 def test_s051_15_doctor_names_autonomous_mode(repo: Repo, tmp_path: Path) -> None:
     configure(repo, AGENTS + 'author = "app"\n')
     assert author_rows(repo, tmp_path) == [
-        Check("PASS", "author", "app, the App writes and names the decider (spec 051)")
+        a_row("PASS", "author", "app, the App writes and names the decider (spec 051)")
     ]
 
 
@@ -252,7 +244,7 @@ def test_s051_15_doctor_lists_the_logins_with_a_stored_token_in_assisted_mode(re
     store(tmp_path, APP_ID + 1, "monalisa")  # another App's token is not this App's consent
     secret = put_secret(tmp_path)
     [row] = author_rows(repo, tmp_path)
-    assert row == Check(
+    assert row == a_row(
         "PASS",
         "author",
         f"decider, 2 people authorized (spec 051): `@hubot`, `@octocat`; the App's client secret is at {secret} "
@@ -266,7 +258,7 @@ def test_s051_15_doctor_names_one_person_authorized(repo: Repo, tmp_path: Path) 
     store(tmp_path, APP_ID, "octocat")
     secret = put_secret(tmp_path, 0o400)
     assert author_rows(repo, tmp_path) == [
-        Check(
+        a_row(
             "PASS",
             "author",
             f"decider, 1 person authorized (spec 051): `@octocat`; the App's client secret is at {secret} (mode 0400)",
@@ -312,7 +304,7 @@ def test_s051_15_doctor_never_reads_the_client_secret(repo: Repo, tmp_path: Path
     configure(repo, AGENTS + 'author = "decider"\n')
     path = put_secret(tmp_path, 0o200)  # write-only: reading it would fail
     [row] = author_rows(repo, tmp_path)
-    assert row == Check(
+    assert row == a_row(
         "PASS",
         "author",
         f"decider, 0 people authorized (spec 051): every write goes as the App until a person runs "
@@ -338,19 +330,9 @@ def test_s051_15_doctor_warns_on_a_stored_file_named_without_a_login(repo: Repo,
 
 
 @pytest.mark.parametrize(
-    ("config", "detail"),
-    [
-        ("", "unset (spec 051)"),
-        (
-            'credit = "decider"\n',
-            'unset (spec 051); the deprecated [agents] credit = "decider" reads as a merge names the decider in '
-            "Co-authored-by (spec 049)",
-        ),
-        ('credit = "off"\n', 'unset (spec 051); the deprecated [agents] credit = "off" reads as no trailer (spec 049)'),
-    ],
+    "config",
+    ["", 'credit = "decider"\n', 'credit = "off"\n'],
 )
-def test_s051_15_doctor_names_author_unset_with_the_credit_reading(
-    repo: Repo, tmp_path: Path, config: str, detail: str
-) -> None:
+def test_s051_15_doctor_names_author_unset_whatever_credit_says(repo: Repo, tmp_path: Path, config: str) -> None:
     configure(repo, AGENTS + config)
-    assert author_rows(repo, tmp_path) == [Check("PASS", "author", detail)]
+    assert author_rows(repo, tmp_path) == [a_row("PASS", "author", "unset (spec 051)")]

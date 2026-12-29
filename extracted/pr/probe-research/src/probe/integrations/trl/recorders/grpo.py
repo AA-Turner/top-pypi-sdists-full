@@ -22,6 +22,7 @@ from ..rows import (
     NO_SERVING_GPU,
     TOOL_FIELDS,
     build_completion,
+    get_context_limit,
     has_response_schema,
     make_prompt_key,
     pick_rows,
@@ -325,8 +326,8 @@ class GrpoRecorder(Recorder):
                                failed_async_calls=fact.get(FAILED_ASYNC_CALLS)),
             "host": self.tracker.host,
         }
-        for name in ("label", "name", "description", "finish_reason", "prompt_tokens", "response_tokens",
-                     "environment_type"):
+        for name in ("label", "name", "description", "dataset_name", "finish_reason", "prompt_tokens",
+                     "response_tokens", "environment_type"):
             if fact.get(name) is not None:
                 part[name] = fact[name]
         parts = {str(name): value for name, value in ((name, to_finite(value)) for name, value in rewards.items())
@@ -425,10 +426,11 @@ def _pick_rollout_fields(fields: Mapping[str, Any], row: int) -> dict[str, Any]:
 
 
 def get_sampling(args: Any) -> dict | None:
-    """How GRPO / RLOO sampled (`GRPOConfig` temperature, top_p, top_k, max_completion_length), with
+    """How GRPO / RLOO sampled (`GRPOConfig` temperature, top_p, top_k, max_completion_length, the context limit), with
     `generation_kwargs` over them as TRL applies it."""
     found = {name: getattr(args, name, None) for name in ("temperature", "top_p", "top_k")}
     found["max_response_tokens"] = getattr(args, "max_completion_length", None)
+    found["max_context_tokens"] = get_context_limit(args)
     merged = {**(to_sampling_settings(found) or {}),
               **(to_sampling_settings(getattr(args, "generation_kwargs", None)) or {})}
     return merged or None

@@ -40,6 +40,7 @@ class SamplesSort(StrEnum):
     SCORED_STEPS = "scoredSteps"
     WORST = "worst"
     EPISODES = "episodes"
+    NEWLY_PASSING = "newly_passing"
 
 
 class SortDirection(StrEnum):
@@ -51,7 +52,7 @@ class SortDirection(StrEnum):
 TASK_SORTS = frozenset({SamplesSort.MIXED, SamplesSort.NAME, SamplesSort.TASK, SamplesSort.COUNT,
                         SamplesSort.RATE, SamplesSort.SCORED_STEPS})
 TOTALS_SORTS = frozenset({SamplesSort.WORST, SamplesSort.NAME, SamplesSort.EPISODES, SamplesSort.RATE,
-                          SamplesSort.SCORED_STEPS})
+                          SamplesSort.SCORED_STEPS, SamplesSort.NEWLY_PASSING})
 EPISODE_SORTS = frozenset(SamplesSort) - (TASK_SORTS - {SamplesSort.TASK}) - TOTALS_SORTS
 
 
@@ -91,6 +92,7 @@ class SamplesQuery:
     filter: str = ""
     search: str = ""
     task_search: str = ""
+    dataset: str = ""
     show_mixed_only: bool | None = None
     snapshot: str = ""
     sort: str = ""

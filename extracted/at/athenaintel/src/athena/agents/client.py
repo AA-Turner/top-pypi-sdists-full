@@ -5,7 +5,12 @@ from __future__ import annotations
 import typing
 
 from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
+from ..core.pagination import AsyncPager, SyncPager
+from ..core.request_options import RequestOptions
+from ..types.agent_out import AgentOut
 from .raw_client import AsyncRawAgentsClient, RawAgentsClient
+from .types.list_agents_request_sort_by import ListAgentsRequestSortBy
+from .types.list_agents_request_sort_direction import ListAgentsRequestSortDirection
 
 if typing.TYPE_CHECKING:
     from .general.client import AsyncGeneralClient, GeneralClient
@@ -27,6 +32,86 @@ class AgentsClient:
         RawAgentsClient
         """
         return self._raw_client
+
+    def list(
+        self,
+        *,
+        query: typing.Optional[str] = None,
+        created_by: typing.Optional[typing.Sequence[str]] = None,
+        favorites_only: typing.Optional[bool] = None,
+        sort_by: typing.Optional[ListAgentsRequestSortBy] = None,
+        sort_direction: typing.Optional[ListAgentsRequestSortDirection] = None,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        workspace_id: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> SyncPager[AgentOut]:
+        """
+        The agents of one workspace the caller can open, the last changed first: each one's name, what it is for, who made it, whether it is published and whether the caller may edit it. How an agent works (its instructions, model and tools) is not part of it. Archived agents are never listed. To send one a message, `POST /api/v0/collab-agents/{asset_id}/messages`.
+
+        Parameters
+        ----------
+        query : typing.Optional[str]
+            Words to find in names and tags: every one must match.
+
+        created_by : typing.Optional[typing.Sequence[str]]
+            Only agents these users made: user ids, or `me`.
+
+        favorites_only : typing.Optional[bool]
+            Only the caller's own favorites.
+
+        sort_by : typing.Optional[ListAgentsRequestSortBy]
+            What to order by. `title` is the name; `relevance` puts the best match for `query` first, whichever the direction.
+
+        sort_direction : typing.Optional[ListAgentsRequestSortDirection]
+            `desc`: the newest, or the last by name, first. `updated_at` takes no other.
+
+        limit : typing.Optional[int]
+            How many agents to return.
+
+        cursor : typing.Optional[str]
+            `next_cursor` of the page before, with the same filters.
+
+        workspace_id : typing.Optional[str]
+            The workspace whose agents to list; the caller must be a member. Left out, the one the person has selected in Athena.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        SyncPager[AgentOut]
+            Successful Response
+
+        Examples
+        --------
+        from athena import Athena
+
+        client = Athena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+        response = client.agents.list(
+            favorites_only=True,
+            limit=50,
+        )
+        for item in response:
+            yield item
+        # alternatively, you can paginate page-by-page
+        for page in response.iter_pages():
+            yield page
+        """
+        return self._raw_client.list(
+            query=query,
+            created_by=created_by,
+            favorites_only=favorites_only,
+            sort_by=sort_by,
+            sort_direction=sort_direction,
+            limit=limit,
+            cursor=cursor,
+            workspace_id=workspace_id,
+            request_options=request_options,
+        )
 
     @property
     def general(self):
@@ -53,6 +138,95 @@ class AsyncAgentsClient:
         AsyncRawAgentsClient
         """
         return self._raw_client
+
+    async def list(
+        self,
+        *,
+        query: typing.Optional[str] = None,
+        created_by: typing.Optional[typing.Sequence[str]] = None,
+        favorites_only: typing.Optional[bool] = None,
+        sort_by: typing.Optional[ListAgentsRequestSortBy] = None,
+        sort_direction: typing.Optional[ListAgentsRequestSortDirection] = None,
+        limit: typing.Optional[int] = None,
+        cursor: typing.Optional[str] = None,
+        workspace_id: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncPager[AgentOut]:
+        """
+        The agents of one workspace the caller can open, the last changed first: each one's name, what it is for, who made it, whether it is published and whether the caller may edit it. How an agent works (its instructions, model and tools) is not part of it. Archived agents are never listed. To send one a message, `POST /api/v0/collab-agents/{asset_id}/messages`.
+
+        Parameters
+        ----------
+        query : typing.Optional[str]
+            Words to find in names and tags: every one must match.
+
+        created_by : typing.Optional[typing.Sequence[str]]
+            Only agents these users made: user ids, or `me`.
+
+        favorites_only : typing.Optional[bool]
+            Only the caller's own favorites.
+
+        sort_by : typing.Optional[ListAgentsRequestSortBy]
+            What to order by. `title` is the name; `relevance` puts the best match for `query` first, whichever the direction.
+
+        sort_direction : typing.Optional[ListAgentsRequestSortDirection]
+            `desc`: the newest, or the last by name, first. `updated_at` takes no other.
+
+        limit : typing.Optional[int]
+            How many agents to return.
+
+        cursor : typing.Optional[str]
+            `next_cursor` of the page before, with the same filters.
+
+        workspace_id : typing.Optional[str]
+            The workspace whose agents to list; the caller must be a member. Left out, the one the person has selected in Athena.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncPager[AgentOut]
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from athena import AsyncAthena
+
+        client = AsyncAthena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+
+
+        async def main() -> None:
+            response = await client.agents.list(
+                favorites_only=True,
+                limit=50,
+            )
+            async for item in response:
+                yield item
+
+            # alternatively, you can paginate page-by-page
+            async for page in response.iter_pages():
+                yield page
+
+
+        asyncio.run(main())
+        """
+        return await self._raw_client.list(
+            query=query,
+            created_by=created_by,
+            favorites_only=favorites_only,
+            sort_by=sort_by,
+            sort_direction=sort_direction,
+            limit=limit,
+            cursor=cursor,
+            workspace_id=workspace_id,
+            request_options=request_options,
+        )
 
     @property
     def general(self):

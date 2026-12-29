@@ -83,7 +83,7 @@ class TrainingPlanMethods:
         The model is not trained for a number of iterations given by epochs,
         but merely until the epoch of index epochs is reached.
         example: trainingObject.epochs(100)
-        default: 10
+        default: 1, trained in each cycle
         """
         self._plan.epochs(epochs)
 
@@ -92,7 +92,8 @@ class TrainingPlanMethods:
         Set number of cycles
         parameters: integer type values.
         example: trainingObject.cycles(10)
-        default: 1
+        default: by task, for example 20 for image classification and 8 for text
+        classification; get_training_plan() shows it
         """
         self._plan.cycles(cycles)
 
@@ -219,13 +220,17 @@ class TrainingPlanMethods:
             value
         )
 
-    def loss_function(self, loss_function: dict[str, Any]) -> None:
+    def loss_function(self, loss_function: dict[str, Any], keep_custom: bool = False) -> None:
         """
         Set the loss function.
 
         Parameters: String type values or custom loss function.
 
-        Default: {'type': 'standard', 'value': 'mse'}
+        Default for image classification: {'type': 'standard', 'value': 'crossentropy'}.
+        A model that already ends in a softmax or sigmoid starts with 'mse'.
+
+        With keep_custom=True, a training that has a custom loss (the loss.py
+        beside your model file) keeps it, and this call changes nothing.
 
         Set standard loss functions like this:
         Example: `trainingObject.loss_function({'type': 'standard', 'value': 'crossentropy'})`
@@ -254,7 +259,7 @@ class TrainingPlanMethods:
         trainingObject.loss_function({'type': 'custom', 'value': custom_mse})
 
         """
-        self._loss_config().loss_function(loss_function)
+        self._loss_config().loss_function(loss_function, keep_custom)
 
     def layers_freeze(self, layers_freeze: list[Any]) -> None:
         """

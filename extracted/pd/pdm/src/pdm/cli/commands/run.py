@@ -301,6 +301,7 @@ class TaskRunner:
             check_project_file(project)
             project_env = project.environment
         this_path = project_env.get_paths()["scripts"]
+        os.environ.pop("PYTHONPATH", None)
         os.environ.update(project_env.process_env)
         if env_file is not None:
             if isinstance(env_file, str):
@@ -638,4 +639,7 @@ def run_script_if_present(script_name: str, sender: Project, hooks: HookManager,
 
 
 for hook in pdm_signals:
+    if hook == "pre_invoke":
+        # This plugin signal fires even for commands that should never run project scripts.
+        continue
     pdm_signals.signal(hook).connect(partial(run_script_if_present, hook), weak=False)

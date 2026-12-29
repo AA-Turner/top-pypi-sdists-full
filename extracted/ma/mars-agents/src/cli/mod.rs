@@ -50,11 +50,21 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use crate::error::{ConfigError, LockError, MarsError};
 pub use crate::types::MarsContext;
 
-pub const WELL_KNOWN: &[&str] = &[".agents"];
+/// Directories that tools other than Mars's harnesses read. Grok reads `.grok/skills/`.
+const WELL_KNOWN: &[&str] = &[".agents", ".grok"];
 
-/// `.agents` or a harness's target directory.
+/// A [`WELL_KNOWN`] directory or a harness's target directory.
 pub fn is_recognized_target(name: &str) -> bool {
     WELL_KNOWN.contains(&name) || crate::harness::registry::harness_for_target(name).is_some()
+}
+
+/// The names of the directories [`is_recognized_target`] accepts, without the dot.
+fn recognized_names() -> Vec<&'static str> {
+    mars_schema::harness::ALL
+        .iter()
+        .map(|harness| harness.as_str())
+        .chain(WELL_KNOWN.iter().map(|dir| dir.trim_start_matches('.')))
+        .collect()
 }
 
 impl MarsContext {
@@ -181,10 +191,10 @@ pub enum Command {
     /// Set a local dev override for a source.
     Override(override_cmd::OverrideArgs),
 
-    /// Add a managed target directory (e.g. .claude).
+    /// Add managed target directories (e.g. `mars link claude codex`).
     Link(link::LinkArgs),
 
-    /// Remove a managed target directory.
+    /// Remove managed target directories.
     Unlink(unlink::UnlinkArgs),
 
     /// Dry-run the compiler pipeline and report diagnostics without writing.
@@ -324,6 +334,15 @@ fn open_root(cli: &Cli, opens: &Opens) -> Result<MarsContext, MarsError> {
                     Err(_) => in_place()?,
                 },
                 WithoutProject::InitsProject => {
+                    // A command that refuses its arguments must not leave a new project behind.
+                    if let Command::Link(args) = &cli.command {
+                        let start = cli.root.clone().unwrap_or(std::env::current_dir()?);
+                        target::linkable_directories(
+                            &args.targets,
+                            &crate::layout::Layout::project(start),
+                        )?;
+                        args.host.host()?;
+                    }
                     let initialized = init::initialize_project(cli.root.as_deref(), None)?;
                     if !cli.json {
                         output::print_info(&format!(

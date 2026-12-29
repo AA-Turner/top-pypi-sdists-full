@@ -1497,6 +1497,61 @@ class PreviewMultiAttachInvoiceMode(BaseModel):
         return m
 
 
+PreviewMultiAttachMarketplaceModeIssueMethod = Literal[
+    "send",
+    "draft",
+]
+r"""Send releases the offer so the buyer can accept it immediately; draft leaves it in draft. Defaults to send."""
+
+
+class PreviewMultiAttachMarketplaceModeTypedDict(TypedDict):
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
+
+    marketplace: Literal["aws"]
+    r"""The marketplace that issues the private offer."""
+    issue_method: NotRequired[PreviewMultiAttachMarketplaceModeIssueMethod]
+    r"""Send releases the offer so the buyer can accept it immediately; draft leaves it in draft. Defaults to send."""
+    expires_in_days: NotRequired[int]
+    r"""How many days the buyer has to accept the offer. Defaults to the organization's default net terms, or 30."""
+    auto_renew: NotRequired[bool]
+    r"""Whether the offer renews automatically. Defaults to true; false omits the RenewalTerm so the agreement doesn't auto-renew."""
+
+
+class PreviewMultiAttachMarketplaceMode(BaseModel):
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
+
+    marketplace: Annotated[
+        Annotated[Literal["aws"], AfterValidator(validate_const("aws"))],
+        pydantic.Field(alias="marketplace"),
+    ] = "aws"
+    r"""The marketplace that issues the private offer."""
+
+    issue_method: Optional[PreviewMultiAttachMarketplaceModeIssueMethod] = "send"
+    r"""Send releases the offer so the buyer can accept it immediately; draft leaves it in draft. Defaults to send."""
+
+    expires_in_days: Optional[int] = None
+    r"""How many days the buyer has to accept the offer. Defaults to the organization's default net terms, or 30."""
+
+    auto_renew: Optional[bool] = None
+    r"""Whether the offer renews automatically. Defaults to true; false omits the RenewalTerm so the agreement doesn't auto-renew."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["issue_method", "expires_in_days", "auto_renew"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
 class PreviewMultiAttachAttachDiscountTypedDict(TypedDict):
     r"""A discount to apply. Can be either a reward ID or a promotion code."""
 
@@ -1991,6 +2046,8 @@ class PreviewMultiAttachParamsTypedDict(TypedDict):
     r"""Currency to bill this multi-attach in (e.g. usd, eur). Must match the customer's currency if they are already locked to one, and every plan must offer a paid price in it. Defaults to the customer's currency, then the org default."""
     invoice_mode: NotRequired[PreviewMultiAttachInvoiceModeTypedDict]
     r"""Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately."""
+    marketplace_mode: NotRequired[PreviewMultiAttachMarketplaceModeTypedDict]
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
     discounts: NotRequired[List[PreviewMultiAttachAttachDiscountTypedDict]]
     r"""List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code."""
     billing_behavior: NotRequired[PreviewMultiAttachBillingBehavior]
@@ -2036,6 +2093,9 @@ class PreviewMultiAttachParams(BaseModel):
     invoice_mode: Optional[PreviewMultiAttachInvoiceMode] = None
     r"""Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately."""
 
+    marketplace_mode: Optional[PreviewMultiAttachMarketplaceMode] = None
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
+
     discounts: Optional[List[PreviewMultiAttachAttachDiscount]] = None
     r"""List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code."""
 
@@ -2080,6 +2140,7 @@ class PreviewMultiAttachParams(BaseModel):
                 "starts_at",
                 "currency",
                 "invoice_mode",
+                "marketplace_mode",
                 "discounts",
                 "billing_behavior",
                 "billing_cycle_anchor",
@@ -2975,6 +3036,10 @@ except NameError:
     pass
 try:
     PreviewMultiAttachCreditSchema1.model_rebuild()
+except NameError:
+    pass
+try:
+    PreviewMultiAttachMarketplaceMode.model_rebuild()
 except NameError:
     pass
 try:

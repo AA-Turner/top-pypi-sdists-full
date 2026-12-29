@@ -6,7 +6,7 @@ reports nothing, and the database comparison sees a changed row.
 
 import gc
 import weakref
-from typing import cast
+from typing import Callable, cast
 
 import pytest
 
@@ -30,6 +30,7 @@ from tests.relation_invariants import (
     reachable_models,
     row_key,
     stored_key_mismatches,
+    strong_links_both_ways,
 )
 
 create_test_database = init_tests(zoo_config)
@@ -139,13 +140,16 @@ def test_stale_cache_is_reported() -> None:
 
 
 def test_dead_entry_is_reported() -> None:
+    # appended past the relation, so neither reading the list nor the views of
+    # the album drop it
     album, tracks = linked_album()
     gone = Track(id=3)
     list.append(album.tracks, weakref.proxy(gone))
     del gone
     gc.collect()
     assert check_relations(models=[album]) == RelationReport(
-        dead_entries={Slot(owner=ALBUM, field_name="tracks")}
+        dead_entries={Slot(owner=ALBUM, field_name="tracks")},
+        dead_in_views={Slot(owner=ALBUM, field_name="tracks")},
     )
 
 
@@ -163,6 +167,69 @@ def test_unsynced_list_slot_is_reported() -> None:
     assert check_relations(models=[album]) == RelationReport(
         unsynced_slots={Slot(owner=ALBUM, field_name="tracks")}
     )
+
+
+def test_stale_parent_key_is_reported() -> None:
+    album = Album(id=1, tracks=[Track(id=1)])
+    foreign_key = Track.ormar_config.model_fields["album"]
+    album._orm.key_cell(field=foreign_key).value = 9
+    assert check_relations(models=[album]) == RelationReport(
+        stale_parent_keys={Slot(owner=ALBUM, field_name="album"): (9, 1)}
+    )
+
+
+def test_stale_hash_is_reported() -> None:
+    album = Album(id=1)
+    object.__setattr__(album, "__cached_hash__", hash((2, Album)))
+    assert check_relations(models=[album]) == RelationReport(stale_hashes={ALBUM})
+
+
+def track_held_both_ways() -> tuple[Album, Track]:
+    """
+    :return: an album and a track holding each other strongly: the list holds
+        the track itself in place of the weak proxy it was given
+    :rtype: tuple[Album, Track]
+    """
+    album = Album(id=1)
+    track = Track(id=1, album=album)
+    list.__setitem__(album.tracks, 0, track)
+    return album, track
+
+
+def test_strong_link_both_ways_is_reported() -> None:
+    album, track = track_held_both_ways()
+    link = Edge(
+        source=FIRST_TRACK, field_name="album", back_name="tracks", target=ALBUM
+    )
+    assert strong_links_both_ways(models=[album, track]) == {link, link.reversed()}
+
+
+def linked_graph() -> list:
+    album, tracks = linked_album()
+    return [album, *tracks]
+
+
+def own_parent() -> list:
+    node = Node(id=1)
+    node.parent = node
+    return [node]
+
+
+def one_side_of_strong_link() -> list:
+    album, track = track_held_both_ways()
+    return [track]
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(linked_graph, id="linked-graph"),
+        pytest.param(own_parent, id="own-parent"),
+        pytest.param(one_side_of_strong_link, id="one-side-only"),
+    ],
+)
+def test_strong_link_both_ways_is_not_reported(build: Callable[[], list]) -> None:
+    assert strong_links_both_ways(models=build()) == set()
 
 
 @pytest.mark.asyncio

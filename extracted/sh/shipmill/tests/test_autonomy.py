@@ -9,19 +9,20 @@ from pathlib import Path
 
 import pytest
 
-from shipmill import release_marks
-from shipmill.autonomy import HOLD_LABEL, Autonomy, AutonomyPolicy, EnvironmentName, Hold, Stage, StageKind
-from shipmill.cli import main
-from shipmill.doctor import doctor
-from shipmill.errors import ReleaseError
-from shipmill.github import OPEN_LIMIT, PROPOSAL_LABEL
-from shipmill.planner import Decision, Event, Hotfix, Proposal
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.items.label_registry import PROPOSAL
+from shipmill.domain.items.stage import StageKind
+from shipmill.domain.release import release_marks
+from shipmill.domain.release.plan import Decision, Event, Hotfix, Proposal
+from shipmill.domain.release.version import Version
+from shipmill.ops.release_proposal import OPEN_LIMIT, Outcome, close_released, marker, propose, run_url
 from shipmill.policy import Lane, Policy
-from shipmill.propose import Outcome, close_released, marker, propose, run_url
-from shipmill.version import Version
+from shipmill.policy.autonomy import HOLD_LABEL, Autonomy, AutonomyPolicy, EnvironmentName, Hold, Stage
 
 from .conftest import POLICY, Repo, at_day
+from .doctoring import doctor
 from .moved_commands import answer, refused_by, text
+from .release_commands import release as released
 from .test_autonomy_cli import ran
 from .test_decide_cli import commit
 from .test_lanes import plan
@@ -85,7 +86,7 @@ def test_autonomy_parses_each_stage() -> None:
     ],
 )
 def test_autonomy_refuses_what_it_does_not_know(text: str, error: str) -> None:
-    with pytest.raises(ReleaseError, match=error):
+    with pytest.raises(ShipmillError, match=error):
         autonomy(text)
 
 
@@ -93,9 +94,9 @@ def test_intake_proposes_by_default_and_never_acts() -> None:
     assert autonomy("").intake is Autonomy.PROPOSE
     assert autonomy('intake = "observe"\n').intake is Autonomy.OBSERVE
     assert autonomy('intake = "propose"\n').intake is Autonomy.PROPOSE
-    with pytest.raises(ReleaseError, match=r"intake is observe or propose: only the maintainer accepts"):
+    with pytest.raises(ShipmillError, match=r"intake is observe or propose: only the maintainer accepts"):
         autonomy('intake = "act"\n')
-    with pytest.raises(ReleaseError, match=r"intake must be one of \['observe', 'propose'\], got 1"):
+    with pytest.raises(ShipmillError, match=r"intake must be one of \['observe', 'propose'\], got 1"):
         autonomy("intake = 1\n")
     # not a stage: the hold has nothing to turn, and doctor's stage list is unchanged
     assert [str(s) for s in autonomy('intake = "observe"\n').stages()] == ["release", "rollback"]
@@ -104,19 +105,19 @@ def test_intake_proposes_by_default_and_never_acts() -> None:
 def test_autonomy_deploy_names_a_declared_environment() -> None:
     known = r"known: staging, production$"
     with pytest.raises(
-        ReleaseError,
+        ShipmillError,
         match=r"^shipmill\.toml \[autonomy\]: deploy\.qa names no environment in \[environments\]; " + known,
     ):
         autonomy('deploy.qa = "propose"\n')
     with pytest.raises(
-        ReleaseError, match=r"deploy\.production names no environment in \[environments\]; known: none$"
+        ShipmillError, match=r"deploy\.production names no environment in \[environments\]; known: none$"
     ):
         autonomy('deploy.production = "propose"\n', environments="")
     assert autonomy('release = "propose"\n', environments="").release is Autonomy.PROPOSE
 
 
 def test_a_deploy_stage_names_its_environment() -> None:
-    with pytest.raises(ReleaseError, match="a deploy stage names its environment"):
+    with pytest.raises(ShipmillError, match="a deploy stage names its environment"):
         Stage(Stage.release().kind, EnvironmentName("production"))
 
 
@@ -170,15 +171,16 @@ def test_s040_1_agent_stages_default_to_act_act_propose_and_take_each_level(repo
 @pytest.mark.parametrize("value", ['"auto"', '"Act"', '""', "true", "1", '["act"]', '{ level = "act" }'])
 def test_s040_2_an_agent_stage_outside_the_three_levels_exits_2(key: str, value: str) -> None:
     levels = r"\['observe', 'propose', 'act'\]"
-    with pytest.raises(ReleaseError, match=rf"^shipmill\.toml \[autonomy\]: {key} must be one of {levels}, got "):
+    with pytest.raises(ShipmillError, match=rf"^shipmill\.toml \[autonomy\]: {key} must be one of {levels}, got "):
         autonomy(f"{key} = {value}\n")
 
 
 def test_s040_2_a_malformed_agent_stage_stops_the_cli(repo: Repo) -> None:
     # the CLI's run() turns a ReleaseError into exit 2; the release planner refuses the config too
     set_autonomy(repo, 'land = "merge"\n')
-    with pytest.raises(ReleaseError, match=r"land must be one of \['observe', 'propose', 'act'\], got 'merge'"):
-        main(["--repo", str(repo.root), "plan"], github=repo.github)
+    done = released(repo, "plan")
+    assert (done.code, done.out) == (2, "")
+    assert "land must be one of ['observe', 'propose', 'act'], got 'merge'" in done.err
 
 
 def test_s040_3_the_hold_turns_an_agent_stage_act_into_propose_only() -> None:
@@ -214,7 +216,7 @@ def test_s079_1_revert_reads_observe_without_the_key_and_takes_each_level(repo: 
 @pytest.mark.parametrize("value", ['"auto"', '"Act"', '""', "true", "1", '["act"]', '{ level = "act" }'])
 def test_s079_1_revert_outside_the_three_levels_exits_2(repo: Repo, value: str) -> None:
     levels = r"\['observe', 'propose', 'act'\]"
-    with pytest.raises(ReleaseError, match=rf"^shipmill\.toml \[autonomy\]: revert must be one of {levels}, got "):
+    with pytest.raises(ShipmillError, match=rf"^shipmill\.toml \[autonomy\]: revert must be one of {levels}, got "):
         autonomy(f"revert = {value}\n")
     # the command exits 2, naming the key and the levels
     commit(repo, POLICY + f"\n[autonomy]\nrevert = {value}\n")
@@ -335,7 +337,7 @@ def test_the_proposal_issue_is_opened_once_and_updated(repo: Repo) -> None:
     repo.merge(1, "Added", "Feature A")
     set_autonomy(repo, 'release = "propose"\n')
     decision = proposed(repo, at_day(1))
-    first = propose(repo.git, repo.policy, repo.github, decision.proposals)
+    first = propose(repo.files, repo.policy, repo.github, decision.proposals)
     assert [(d.proposal.lane, d.outcome) for d in first] == [(Lane.RC, Outcome.OPENED), (Lane.DEV, Outcome.OPENED)]
     rc = repo.github.issues[first[0].issue]
     assert rc.title == "Ready to release v1.1.0rc1 on rc"
@@ -345,12 +347,12 @@ def test_the_proposal_issue_is_opened_once_and_updated(repo: Repo) -> None:
     assert "but release autonomy is propose." in rc.body
     assert "#### Added\n\n- Feature A (#1)" in rc.body
     assert "gh workflow run release.yml -f lane=rc -f dry-run=false" in rc.body
-    again = propose(repo.git, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
+    again = propose(repo.files, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
     assert {d.outcome for d in again} == {Outcome.UNCHANGED}
     assert len(repo.github.issues) == 2 and repo.github.edits == 0
     repo.merge(2, "Fixed", "Fix B")
     set_autonomy(repo, 'release = "propose"\n')  # merge resets the checkout to main
-    later = propose(repo.git, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
+    later = propose(repo.files, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
     assert [(d.issue, d.outcome) for d in later][0] == (first[0].issue, Outcome.UPDATED)
     assert len(repo.github.issues) == 2
     assert "- Fix B (#2)" in repo.github.issues[first[0].issue].body
@@ -359,36 +361,34 @@ def test_the_proposal_issue_is_opened_once_and_updated(repo: Repo) -> None:
 def test_a_held_proposal_says_to_close_the_hold(repo: Repo) -> None:
     repo.merge(1, "Added", "Feature A")
     repo.github.holds = ["#7 Investigating"]
-    [rc, _] = propose(repo.git, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
+    [rc, _] = propose(repo.files, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
     body = repo.github.issues[rc.issue].body
     assert f"but held by {HOLD_LABEL} #7." in body
     assert f"Close the open `{HOLD_LABEL}` issues first" in body
 
 
-def test_cli_propose(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_propose(repo: Repo) -> None:
     repo.merge(1, "Added", "Feature A")
     set_autonomy(repo, 'release = "propose"\n')
     outputs = proposed(repo, at_day(1)).outputs()
-    args = ["--repo", str(repo.root), "propose", "--proposals", outputs["proposals"]]
-    assert main(args, repo.github) == 0
-    assert capsys.readouterr().out.startswith("opened #100: rc 1.1.0rc1, release autonomy is propose\n")
-    with pytest.raises(ReleaseError, match="non-empty JSON list"):
-        main(["--repo", str(repo.root), "propose", "--proposals", "[]"], repo.github)
-    with pytest.raises(ReleaseError, match="a proposal's lane is one of"):
-        bad = json.dumps([{"lane": "beta", "version": "1.0.0", "base": "abc", "cause": "x"}])
-        main(["--repo", str(repo.root), "propose", "--proposals", bad], repo.github)
+    done = released(repo, "propose", "--proposals", outputs["proposals"])
+    assert text(done).startswith("opened #100: rc 1.1.0rc1, release autonomy is propose\n")
+    bad = json.dumps([{"lane": "beta", "version": "1.0.0", "base": "abc", "cause": "x"}])
+    for given, why in (("[]", "non-empty JSON list"), (bad, "a proposal's lane is one of")):
+        done = released(repo, "propose", "--proposals", given)
+        assert (done.code, done.out) == (2, "") and why in done.err
 
 
 def test_a_proposal_is_labelled_and_found_by_its_label_past_the_scan(repo: Repo) -> None:
     repo.merge(1, "Added", "Feature A")
     set_autonomy(repo, 'release = "propose"\n')
-    rc, _ = propose(repo.git, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
-    assert repo.github.labels[rc.issue] == (PROPOSAL_LABEL,)
-    for n in range(3):  # newer issues push the proposal off the page find_issue reads
+    rc, _ = propose(repo.files, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
+    assert repo.github.labels[rc.issue] == (PROPOSAL,)
+    for n in range(3):  # newer issues push the proposal off the page newest_issues reads
         repo.github.create_issue(f"Bug {n}", "something broke")
     repo.github.scan_limit = 2
-    assert repo.github.find_issue(marker(Lane.RC)) is None
-    again = propose(repo.git, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
+    assert not any(marker(Lane.RC) in i.body for i in repo.github.newest_issues())
+    again = propose(repo.files, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
     assert [(d.issue, d.outcome) for d in again][0] == (rc.issue, Outcome.UNCHANGED)
     assert len(repo.github.issues) == 5  # two proposals and three bugs: no duplicate
 
@@ -397,13 +397,13 @@ def test_a_proposal_opened_before_the_label_is_found_once_and_labelled(repo: Rep
     repo.merge(1, "Added", "Feature A")
     set_autonomy(repo, 'release = "propose"\n')
     decision = proposed(repo, at_day(1))
-    first = propose(repo.git, repo.policy, repo.github, decision.proposals)
+    first = propose(repo.files, repo.policy, repo.github, decision.proposals)
     old = first[0].issue
     repo.github.labels[old] = ()  # as an earlier shipmill opened it
-    again = propose(repo.git, repo.policy, repo.github, decision.proposals)
+    again = propose(repo.files, repo.policy, repo.github, decision.proposals)
     assert [(d.issue, d.outcome) for d in again][0] == (old, Outcome.UPDATED)  # labelled, though unchanged
-    assert repo.github.labels[old] == (PROPOSAL_LABEL,)
-    assert {d.outcome for d in propose(repo.git, repo.policy, repo.github, decision.proposals)} == {Outcome.UNCHANGED}
+    assert repo.github.labels[old] == (PROPOSAL,)
+    assert {d.outcome for d in propose(repo.files, repo.policy, repo.github, decision.proposals)} == {Outcome.UNCHANGED}
     assert len(repo.github.issues) == 2
 
 
@@ -412,21 +412,21 @@ def test_closed_proposals_do_not_count_and_too_many_open_ones_are_refused(repo: 
     set_autonomy(repo, 'release = "propose"\n')
     decision = proposed(repo, at_day(1))
     for n in range(OPEN_LIMIT):  # released long ago: closed proposals the lookup never reads
-        number = repo.github.create_issue(f"Ready to release v0.{n}.0 on rc", marker(Lane.RC), (PROPOSAL_LABEL,))
+        number = repo.github.create_issue(f"Ready to release v0.{n}.0 on rc", marker(Lane.RC), (PROPOSAL,))
         repo.github.close_issue(number, "Released")
-    rc, _ = propose(repo.git, repo.policy, repo.github, decision.proposals)
+    rc, _ = propose(repo.files, repo.policy, repo.github, decision.proposals)
     assert rc.outcome is Outcome.OPENED
-    assert {d.outcome for d in propose(repo.git, repo.policy, repo.github, decision.proposals)} == {Outcome.UNCHANGED}
+    assert {d.outcome for d in propose(repo.files, repo.policy, repo.github, decision.proposals)} == {Outcome.UNCHANGED}
     for n in range(OPEN_LIMIT - 2):
-        repo.github.create_issue(f"Stray {n}", "", (PROPOSAL_LABEL,))
-    with pytest.raises(ReleaseError, match=f"{OPEN_LIMIT} open issues carry the {PROPOSAL_LABEL} label"):
-        propose(repo.git, repo.policy, repo.github, decision.proposals)
+        repo.github.create_issue(f"Stray {n}", "", (PROPOSAL,))
+    with pytest.raises(ShipmillError, match=f"{OPEN_LIMIT} open issues carry the {PROPOSAL} label"):
+        propose(repo.files, repo.policy, repo.github, decision.proposals)
 
 
 def test_closing_finds_the_proposal_by_its_label_past_the_scan(repo: Repo) -> None:
     repo.merge(1, "Added", "Feature A")
     set_autonomy(repo, 'release = "propose"\n')
-    rc, _ = propose(repo.git, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
+    rc, _ = propose(repo.files, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
     repo.github.create_issue("Bug", "something broke")
     repo.github.scan_limit = 1
     done = close_released(repo.policy, repo.github, Lane.RC, Version.parse("1.1.0rc1"), None)
@@ -437,7 +437,7 @@ def test_closing_finds_the_proposal_by_its_label_past_the_scan(repo: Repo) -> No
 
 
 def checks(repo: Repo, github: object) -> dict[str, tuple[str, str]]:
-    return {c.name: (c.status, c.detail) for c in doctor(repo.root, github)}  # type: ignore[arg-type]
+    return {c.name: (c.status, c.detail) for c in doctor(repo.root, github)}
 
 
 def test_doctor_reports_autonomy_and_the_hold(repo: Repo) -> None:
@@ -540,7 +540,7 @@ def test_a_held_proposal_says_to_close_the_hold_under_propose_too(repo: Repo) ->
     repo.merge(1, "Added", "Feature A")
     set_autonomy(repo, 'release = "propose"\n')
     repo.github.holds = ["#7 Investigating"]
-    [rc, _] = propose(repo.git, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
+    [rc, _] = propose(repo.files, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
     assert f"Close the open `{HOLD_LABEL}` issues first" in repo.github.issues[rc.issue].body
 
 
@@ -552,7 +552,7 @@ RUN = "https://github.com/o/demo/actions/runs/9"
 def test_a_release_closes_its_lanes_proposal_only(repo: Repo) -> None:
     repo.merge(1, "Added", "Feature A")
     set_autonomy(repo, 'release = "propose"\n')
-    rc, dev = propose(repo.git, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
+    rc, dev = propose(repo.files, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
     done = close_released(repo.policy, repo.github, Lane.RC, Version.parse("1.1.0rc1"), RUN)
     assert done == f"closed proposal #{rc.issue}: v1.1.0rc1 released"
     assert repo.github.closed == {rc.issue: f"Released v1.1.0rc1 on the rc lane in {RUN}."}
@@ -565,7 +565,7 @@ def test_a_release_closes_its_lanes_proposal_only(repo: Repo) -> None:
 def test_closing_says_when_the_lane_released_another_version(repo: Repo) -> None:
     repo.merge(1, "Added", "Feature A")
     set_autonomy(repo, 'release = "propose"\n')
-    rc, _ = propose(repo.git, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
+    rc, _ = propose(repo.files, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
     close_released(repo.policy, repo.github, Lane.RC, Version.parse("1.1.0rc2"), None)
     assert repo.github.closed[rc.issue] == (
         "Released v1.1.0rc2 on the rc lane. This issue proposed v1.1.0rc1; the lane released v1.1.0rc2,"
@@ -576,7 +576,7 @@ def test_closing_says_when_the_lane_released_another_version(repo: Repo) -> None
 def test_closing_leaves_a_proposal_for_a_later_version_open(repo: Repo) -> None:
     repo.merge(1, "Added", "Feature A")
     set_autonomy(repo, 'release = "propose"\n')
-    rc, _ = propose(repo.git, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
+    rc, _ = propose(repo.files, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
     done = close_released(repo.policy, repo.github, Lane.RC, Version.parse("1.0.1"), None)
     assert done == f"proposal #{rc.issue} names v1.1.0rc1, later than v1.0.1: left open"
     assert rc.issue in repo.github.issues and repo.github.closed == {}
@@ -585,7 +585,7 @@ def test_closing_leaves_a_proposal_for_a_later_version_open(repo: Repo) -> None:
 def test_closing_reads_no_issue_unless_release_proposes(repo: Repo) -> None:
     repo.merge(1, "Added", "Feature A")
     repo.github.holds = ["#7 Investigating"]
-    rc, _ = propose(repo.git, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
+    rc, _ = propose(repo.files, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
     assert close_released(repo.policy, repo.github, Lane.RC, Version.parse("1.1.0rc1"), RUN) == (
         "release autonomy is act: no proposal to close"
     )
@@ -598,13 +598,12 @@ def test_the_run_url_comes_from_the_actions_variables() -> None:
     assert run_url({**env, "GITHUB_RUN_ID": ""}) is None
 
 
-def test_cli_close_proposal(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_close_proposal(repo: Repo) -> None:
     repo.merge(1, "Added", "Feature A")
     set_autonomy(repo, 'release = "propose"\n')
-    rc, _ = propose(repo.git, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
-    args = ["--repo", str(repo.root), "close-proposal", "--lane", "rc", "--version", "1.1.0rc1"]
-    assert main(args, repo.github) == 0
-    assert capsys.readouterr().out == f"closed proposal #{rc.issue}: v1.1.0rc1 released\n"
+    rc, _ = propose(repo.files, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
+    done = released(repo, "close-proposal", "--lane", "rc", "--version", "1.1.0rc1")
+    assert text(done) == f"closed proposal #{rc.issue}: v1.1.0rc1 released\n"
     assert rc.issue in repo.github.closed
 
 

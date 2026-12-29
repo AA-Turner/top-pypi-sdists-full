@@ -13,12 +13,14 @@ reader; YAML/JSON get the very same runtime behavior.
 """
 
 import os
+import threading
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from ..exceptions import InvalidDefinition
 from ..statemachine import StateChart
 from .builder import DefinitionBuilder
-from .class_factory import create_machine_class_from_definition
+from .class_factory import _create_machine_class_from_definition
 from .evaluators import Evaluator
 from .invoke import Invoker
 from .model import InvokeDefinition
@@ -42,13 +44,14 @@ class Interpreter:
         self._evaluator = evaluator
         self._builder = DefinitionBuilder(evaluator=evaluator, hooks=self)
         self.scs: "dict[str, type[StateChart]]" = {}
-        self.sessions: dict[str, SessionData] = {}
+        self.sessions: WeakKeyDictionary[Any, SessionData] = WeakKeyDictionary()
+        self._sessions_lock = threading.Lock()
 
     def process_definition(
         self, definition: StateMachineDefinition, location: str, is_invoked: bool = False
-    ):
+    ) -> "type[StateChart]":
         kwargs = self._builder.build_class_kwargs(definition, is_invoked=is_invoked)
-        self._add(location, kwargs)
+        return self._add(location, kwargs, register=not is_invoked)
 
     def start(self, **kwargs):
         self.root_cls = next(iter(self.scs.values()))
@@ -97,13 +100,20 @@ class Interpreter:
         return build_system_variables(machine, session_data, event, kwargs["event_data"])
 
     def _get_session(self, machine) -> SessionData:
-        if machine.name not in self.sessions:
-            self.sessions[machine.name] = SessionData(
-                processor=IOProcessor(self, machine=machine), machine=machine
-            )
-        return self.sessions[machine.name]
+        session = self.sessions.get(machine)
+        if session is not None:
+            return session
+        with self._sessions_lock:
+            session = self.sessions.get(machine)
+            if session is None:  # pragma: no branch
+                session = SessionData(
+                    processor=IOProcessor(location=machine.name),
+                    session_id=f"{machine.name}:{id(machine)}",
+                )
+                self.sessions[machine] = session
+            return session
 
-    def _register_child(self, content, child_name: str) -> type:
+    def _register_child(self, content, child_name: str) -> "type[StateChart]":
         """Compile and register a child statechart.
 
         ``content`` is either source text (parsed via this interpreter's reader, so the
@@ -114,13 +124,19 @@ class Interpreter:
             definition = content
         else:
             definition = self.reader.read(content)
-        self.process_definition(definition, location=child_name, is_invoked=True)
-        return self.scs[child_name]
+        return self.process_definition(definition, location=child_name, is_invoked=True)
 
-    def _add(self, location: str, definition: dict[str, Any]):
+    def _add(
+        self, location: str, definition: dict[str, Any], *, register: bool = True
+    ) -> "type[StateChart]":
         try:
-            sc_class = create_machine_class_from_definition(location, **definition)
-            self.scs[location] = sc_class
+            states = definition["states"]
+            extra = {k: v for k, v in definition.items() if k != "states"}
+            sc_class = _create_machine_class_from_definition(
+                location, states, extra, register=register
+            )
+            if register:
+                self.scs[location] = sc_class
             return sc_class
         except Exception as e:  # pragma: no cover
             raise InvalidDefinition(

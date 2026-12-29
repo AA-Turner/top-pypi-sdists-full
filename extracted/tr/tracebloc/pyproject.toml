@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tracebloc"
-version = "7.1.26"
+version = "7.2.1"
 description = "Build AI with anyone. On data that can't move. SDK for the tracebloc collaborative AI workspace."
 license = "MIT"
 license-files = ["license.txt"]
@@ -219,6 +219,7 @@ tracebloc = ["contracts/*.json", "contracts/*.txt", "py.typed"]
 markers = [
     "heavy: tests that need more than ~4 GB RAM (e.g. YOLO upload validation). Skipped in CI via ``pytest -m 'not heavy'``; run locally with bare ``pytest`` (default includes them).",
     "real_producer: compares TaskCategory against data-ingestors' REAL published category enum over the network. DESELECTED unless ``-m`` names it (tests/conftest.py); the ``unit-suite (3.x)`` jobs select it with ``pytest -m real_producer`` and a minted read token, where an unreadable producer FAILS.",
+    "fresh_process: runs the SDK's new Python processes for real; every other test runs their work in its own process (tests/conftest.py).",
     "mutation: a mutation row, set by tests/conftest.py from .github/mutation-coverage.yml's rows: (tests/mutation_selection.py). DESELECTED unless ``-m`` names it; ``make mutation-nightly`` runs them weekly, never a pull request.",
 ]
 

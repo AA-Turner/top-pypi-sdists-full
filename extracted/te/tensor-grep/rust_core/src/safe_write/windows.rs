@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::os::windows::fs::OpenOptionsExt;
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Path, PathBuf};
 
 pub(super) const SHARE_READ: u32 = 0x0000_0001;
@@ -51,8 +51,24 @@ struct AclSizeInformation {
     bytes_free: u32,
 }
 
+#[repr(C)]
+struct SecurityAttributes {
+    length: u32,
+    descriptor: *mut c_void,
+    inherit_handle: i32,
+}
+
 #[link(name = "Kernel32")]
 extern "system" {
+    fn CreateFileW(
+        name: *const u16,
+        access: u32,
+        share_mode: u32,
+        security: *const SecurityAttributes,
+        disposition: u32,
+        flags: u32,
+        template: *mut c_void,
+    ) -> *mut c_void;
     fn SetFileInformationByHandle(
         file: *mut c_void,
         class: i32,
@@ -98,7 +114,6 @@ extern "system" {
     fn GetLengthSid(sid: *mut c_void) -> u32;
     #[cfg(test)]
     fn GetAce(acl: *mut c_void, index: u32, ace: *mut *mut c_void) -> i32;
-    #[cfg(test)]
     // Split the linker spelling to avoid a base64-like credential false positive.
     #[link_name = "ConvertStringSecurityDescriptorTo\x53ecurityDescriptorW"]
     fn convert_sddl_to_security_descriptor(
@@ -294,28 +309,21 @@ pub(super) fn file_security_signature_for_test(
     ))
 }
 
-#[cfg(test)]
-pub(super) fn set_file_dacl_for_test(file: &File, sddl: &str) -> anyhow::Result<()> {
+fn descriptor_from_sddl(sddl: &str) -> std::io::Result<DescriptorAllocation> {
     let sddl: Vec<u16> = sddl.encode_utf16().chain(std::iter::once(0)).collect();
-    let mut raw_descriptor = std::ptr::null_mut();
+    let mut descriptor = std::ptr::null_mut();
     if unsafe {
-        convert_sddl_to_security_descriptor(
-            sddl.as_ptr(),
-            1,
-            &mut raw_descriptor,
-            std::ptr::null_mut(),
-        )
+        convert_sddl_to_security_descriptor(sddl.as_ptr(), 1, &mut descriptor, std::ptr::null_mut())
     } == 0
     {
-        return Err(std::io::Error::last_os_error().into());
+        return Err(std::io::Error::last_os_error());
     }
-    struct Descriptor(*mut c_void);
-    impl Drop for Descriptor {
-        fn drop(&mut self) {
-            unsafe { LocalFree(self.0) };
-        }
-    }
-    let descriptor = Descriptor(raw_descriptor);
+    Ok(DescriptorAllocation(descriptor))
+}
+
+#[cfg(test)]
+pub(super) fn set_file_dacl_for_test(file: &File, sddl: &str) -> anyhow::Result<()> {
+    let descriptor = descriptor_from_sddl(sddl)?;
     let mut present = 0;
     let mut defaulted = 0;
     let mut dacl = std::ptr::null_mut();
@@ -465,17 +473,13 @@ pub(super) fn copy_existing_dacl(
     target: &AnchoredTarget,
     destination: &File,
 ) -> anyhow::Result<()> {
-    let source = match target.open_leaf_read() {
-        Ok(file) => file,
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|io_error| io_error.kind() == std::io::ErrorKind::NotFound) =>
-        {
-            return Ok(())
-        }
-        Err(error) => return Err(error),
-    };
+    // Callers replace an existing file, so a missing one is an error: the temp is still private.
+    let source = target.open_leaf_read().with_context(|| {
+        format!(
+            "failed to open {} for its security",
+            target.display_path.display()
+        )
+    })?;
     let source_metadata = source.metadata()?;
     super::require_regular_file(&source_metadata, &target.display_path)?;
     copy_file_dacl(&source, destination).with_context(|| {
@@ -503,21 +507,25 @@ where
     F: FnOnce(&Path) -> anyhow::Result<()>,
     H: FnMut(AtomicPublishStage) -> anyhow::Result<()>,
 {
-    let (temp_path, mut temp_file) = match create_temp(target, preserve_permissions) {
-        Ok(temp) => temp,
-        Err(error) => {
-            return Err(AtomicPublishError {
-                published: false,
-                error: error.context(format!(
-                    "failed to create temp file alongside {}",
-                    target.display_path.display()
-                )),
-            })
-        }
-    };
+    let (temp_path, mut temp_file) =
+        match create_temp(target, preserve_permissions, replace_existing) {
+            Ok(temp) => temp,
+            Err(error) => {
+                return Err(AtomicPublishError {
+                    published: false,
+                    error: error.context(format!(
+                        "failed to create temp file alongside {}",
+                        target.display_path.display()
+                    )),
+                })
+            }
+        };
     let mut published = false;
     let result = (|| -> anyhow::Result<()> {
         stage_hook(AtomicPublishStage::CreateTemp)?;
+        if preserve_permissions && replace_existing {
+            copy_existing_dacl(target, &temp_file)?;
+        }
         temp_file
             .write_all(bytes)
             .with_context(|| format!("failed to write temp file {}", temp_path.display()))?;
@@ -526,9 +534,6 @@ where
             .flush()
             .with_context(|| format!("failed to flush temp file {}", temp_path.display()))?;
         stage_hook(AtomicPublishStage::Flush)?;
-        if preserve_permissions {
-            copy_existing_dacl(target, &temp_file)?;
-        }
         if durable {
             temp_file.sync_all()?;
         }
@@ -536,12 +541,17 @@ where
         stage_hook(AtomicPublishStage::Replace)?;
         target.validate_leaf_matches_expected()?;
         stage_hook(AtomicPublishStage::Validated)?;
-        rename_handle(&temp_file, target, replace_existing).with_context(|| {
+        rename_handle(&temp_file, target, replace_existing, || {
+            stage_hook(AtomicPublishStage::Retry)
+        })
+        .with_context(|| {
             format!(
                 "failed to rename temp file to {}",
                 target.display_path.display()
             )
         })?;
+        // An error here stands for a server whose reply to a performed rename is lost.
+        stage_hook(AtomicPublishStage::Renamed)?;
         published = true;
         target.update_leaf_identity_from_file(&temp_file)?;
         if durable {
@@ -551,12 +561,18 @@ where
         Ok(())
     })();
     if let Err(mut error) = result {
+        // Only a file the temp name still names is deleted. A share can perform the rename and
+        // lose the reply: the handle is then the target, and may be the only new copy.
+        let named = std::fs::symlink_metadata(&temp_path);
+        published = published
+            || matches!(&named, Err(missing) if missing.kind() == std::io::ErrorKind::NotFound)
+                && matches!(
+                    (target.leaf_identity_if_present(), super::leaf_identity::from_file(&temp_file)),
+                    (Ok(Some(leaf)), Ok(temp)) if leaf == temp
+                );
         if !published {
-            if let Err(cleanup) = mark_for_delete(&temp_file) {
-                error = error.context(format!(
-                    "could not remove temp file {}, which holds the new contents ({cleanup})",
-                    temp_path.display()
-                ));
+            if let Err(cleanup) = named.and_then(|_| mark_for_delete(&temp_file)) {
+                error = error.context(leftover_temp(&temp_path, &target.display_path, &cleanup));
             }
         }
         return Err(AtomicPublishError { published, error });
@@ -564,9 +580,20 @@ where
     Ok(())
 }
 
+/// A lost connection also reads as "not found", so neither place can be ruled out.
+pub(super) fn leftover_temp(temp: &Path, target: &Path, cleanup: &std::io::Error) -> String {
+    format!(
+        "temp file {} could not be removed ({cleanup}); the new contents may be there or already \
+         at {}",
+        temp.display(),
+        target.display()
+    )
+}
+
 fn create_temp(
     target: &AnchoredTarget,
     preserve_permissions: bool,
+    replace_existing: bool,
 ) -> anyhow::Result<(PathBuf, File)> {
     for _ in 0..64 {
         let nonce = super::TEMP_FILE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -582,13 +609,18 @@ fn create_temp(
             } else {
                 0
             };
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .access_mode(access)
-            .share_mode(SHARE_READ | SHARE_WRITE)
-            .custom_flags(OPEN_REPARSE_POINT)
-            .open(&path);
+        // Read sharing only: tests read the temp mid-publication (product hooks do not); no writers.
+        let file = if preserve_permissions && replace_existing {
+            create_restricted(&path, access)
+        } else {
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .access_mode(access)
+                .share_mode(SHARE_READ)
+                .custom_flags(OPEN_REPARSE_POINT)
+                .open(&path)
+        };
         match file {
             Ok(file) => return Ok((path, file)),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -599,6 +631,58 @@ fn create_temp(
         "failed to allocate temporary file alongside {}",
         target.display_path.display()
     )
+}
+
+/// NUL-terminated name for a direct Win32 call, which gets none of the long-path handling `std`
+/// does for its own calls. `\\?\` turns off all normalisation, so the path is made absolute first
+/// (resolving `..` and `/`). Paths already in that form, or naming a device, pass through.
+fn verbatim_wide(path: &Path) -> std::io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Component, Prefix};
+    let absolute = std::path::absolute(path)?;
+    let (prefix, skip) = match absolute.components().next() {
+        Some(Component::Prefix(first)) => match first.kind() {
+            Prefix::Disk(_) => (r"\\?\", 0),
+            // `\\server\share` becomes `\\?\UNC\server\share`.
+            Prefix::UNC(..) => (r"\\?\UNC\", 2),
+            _ => ("", 0),
+        },
+        _ => ("", 0),
+    };
+    Ok(prefix
+        .encode_utf16()
+        .chain(absolute.as_os_str().encode_wide().skip(skip))
+        .chain([0])
+        .collect())
+}
+
+/// Creates the temp with an empty DACL: a later DACL change does not revoke a handle another
+/// process already holds, so none may be obtainable before the target's DACL is applied.
+fn create_restricted(path: &Path, access: u32) -> std::io::Result<File> {
+    const CREATE_NEW: u32 = 1;
+    let descriptor = descriptor_from_sddl("D:P")?;
+    let security = SecurityAttributes {
+        length: std::mem::size_of::<SecurityAttributes>() as u32,
+        descriptor: descriptor.0,
+        inherit_handle: 0,
+    };
+    let name = verbatim_wide(path)?;
+    let handle = unsafe {
+        CreateFileW(
+            name.as_ptr(),
+            access,
+            SHARE_READ,
+            &security,
+            CREATE_NEW,
+            OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        )
+    };
+    // INVALID_HANDLE_VALUE
+    if handle as isize == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(unsafe { File::from_raw_handle(handle.cast()) })
 }
 
 pub(super) fn open_target_for_delete(target: &AnchoredTarget) -> anyhow::Result<File> {
@@ -633,16 +717,15 @@ fn rename_handle(
     file: &File,
     target: &AnchoredTarget,
     replace_existing: bool,
+    mut on_retry: impl FnMut() -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    let target_path = target.parent.path.join(&target.name);
-    let mut name: Vec<u16> = target_path.as_os_str().encode_wide().collect();
-    let name_bytes = u32::try_from(name.len() * std::mem::size_of::<u16>())?;
-    name.push(0);
+    let name = verbatim_wide(&target.parent.path.join(&target.name))?;
+    // The length excludes the terminating NUL.
+    let name_bytes = u32::try_from((name.len() - 1) * std::mem::size_of::<u16>())?;
     let size = std::mem::size_of::<RenameInfo>() + name.len() * std::mem::size_of::<u16>();
     let mut storage = vec![0usize; size.div_ceil(std::mem::size_of::<usize>())];
     let info = storage.as_mut_ptr().cast::<RenameInfo>();
-    let (rename_class, rename_flags) = if replace_existing {
+    let (mut rename_class, rename_flags) = if replace_existing {
         // POSIX semantics allow replacement while readers retain the opened old object.
         (FILE_RENAME_INFO_EX, 0x3)
     } else {
@@ -656,26 +739,69 @@ fn rename_handle(
             file_name: [0],
         });
         std::ptr::copy_nonoverlapping(name.as_ptr(), (*info).file_name.as_mut_ptr(), name.len());
-        const ERROR_SHARING_VIOLATION: i32 = 32;
-        for attempt in 0..5 {
-            if SetFileInformationByHandle(
+    }
+    const ERROR_INVALID_FUNCTION: i32 = 1;
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    const ERROR_NOT_SUPPORTED: i32 = 50;
+    const ERROR_INVALID_PARAMETER: i32 = 87;
+    // Set once the fallback releases this target's own handle on the file being replaced.
+    let mut released = false;
+    let mut retries = 0;
+    let error = loop {
+        let renamed = unsafe {
+            SetFileInformationByHandle(
                 file.as_raw_handle().cast(),
                 rename_class,
                 info.cast(),
                 u32::try_from(size)?,
-            ) != 0
+            )
+        };
+        if renamed != 0 {
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        match error.raw_os_error() {
+            // SMB shares lack the POSIX rename. The plain one is still an
+            // atomic replacement by handle, but refuses while any handle on the target is open.
+            Some(ERROR_INVALID_FUNCTION | ERROR_NOT_SUPPORTED | ERROR_INVALID_PARAMETER)
+                if rename_class == FILE_RENAME_INFO_EX =>
             {
-                return Ok(());
+                target.validate_leaf_matches_expected()?;
+                drop(target.pinned_leaf()?.take());
+                released = true;
+                rename_class = FILE_RENAME_INFO;
+                unsafe { (*info).replace_if_exists = 1 };
             }
-            let err = std::io::Error::last_os_error();
-            if err.raw_os_error() == Some(ERROR_SHARING_VIOLATION) && attempt < 4 {
+            // The plain rename reports any open handle, such as a scanner's, as access denied.
+            Some(code)
+                if retries < 4
+                    && (code == ERROR_SHARING_VIOLATION
+                        || (released && code == ERROR_ACCESS_DENIED)) =>
+            {
+                retries += 1;
                 std::thread::sleep(std::time::Duration::from_millis(10));
-                continue;
+                on_retry()?;
+                if released {
+                    anyhow::ensure!(
+                        target.leaf_identity_if_present()? == target.expected_leaf_identity()?,
+                        "refusing changed target identity {}",
+                        target.display_path.display()
+                    );
+                }
             }
-            return Err(err.into());
+            _ => break error,
+        }
+    };
+    // Pin the unchanged target again. If that fails, the target stays unpinned and is refused.
+    if released {
+        if let Ok(pin) = target.open_leaf_metadata() {
+            if super::leaf_identity::from_file(&pin).ok() == target.expected_leaf_identity()? {
+                *target.pinned_leaf()? = Some(pin);
+            }
         }
     }
-    Ok(())
+    Err(error.into())
 }
 
 fn mark_for_delete(file: &File) -> std::io::Result<()> {
@@ -705,4 +831,40 @@ fn mark_for_delete(file: &File) -> std::io::Result<()> {
         return Err(std::io::Error::last_os_error());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod verbatim_tests {
+    use super::verbatim_wide;
+    use std::path::Path;
+
+    fn verbatim(path: &str) -> String {
+        let wide = verbatim_wide(Path::new(path)).unwrap();
+        assert_eq!(wide.last(), Some(&0));
+        String::from_utf16(&wide[..wide.len() - 1]).unwrap()
+    }
+
+    #[test]
+    fn prefixes_drive_and_share_paths_after_normalising_them() {
+        assert_eq!(verbatim(r"C:\a\b"), r"\\?\C:\a\b");
+        assert_eq!(verbatim("C:/a/x/../b"), r"\\?\C:\a\b");
+        assert_eq!(verbatim(r"\\server\share\a"), r"\\?\UNC\server\share\a");
+        assert_eq!(verbatim("//server/share/x/../a"), r"\\?\UNC\server\share\a");
+    }
+
+    #[test]
+    fn leaves_prefixed_and_device_paths_alone() {
+        for path in [r"\\?\C:\a\..\b", r"\\?\UNC\server\share\a", r"\\.\NUL"] {
+            assert_eq!(verbatim(path), path);
+        }
+    }
+
+    #[test]
+    fn makes_a_relative_path_absolute() {
+        let expected = std::env::current_dir().unwrap().join("b");
+        let text = verbatim(r"a\..\b");
+        assert!(text.starts_with(r"\\?\"), "{text}");
+        assert!(text.ends_with(r"\b") && !text.contains(".."), "{text}");
+        assert!(text.len() >= expected.as_os_str().len(), "{text}");
+    }
 }

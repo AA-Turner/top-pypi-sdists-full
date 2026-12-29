@@ -64,7 +64,7 @@
  *   RELOCK_MS      whether lock fell in a dropout of that length, and when
  *                  it is back after the signal returned (`-1` if not
  *                  within RELOCK_WATCH_S); the receiver stays tracking
- *                  throughout (lost_confirm_s = 0)
+ *                  throughout (fade_hold_s = 0)
  *
  * None of the dropout's times is asserted. How soon a receiver must drop
  * symbol lock when its signal is gone is a requirement nobody has set: the
@@ -131,6 +131,7 @@
  */
 #include "async_dsss_receiver_common.h" /* trial_rng, draw_bits */
 #include "doppler/async_dsss_receiver/async_dsss_receiver_core.h"
+#include "doppler/async_dsss_receiver/async_dsss_receiver_private.h"
 #include "doppler/awgn/awgn_core.h"
 #include "doppler/clib_common.h"
 #include "doppler/detection/detection_core.h"
@@ -1476,7 +1477,7 @@ code_lock_rows (const uint8_t *code, int check, int emit)
 
 /* LONG DROPOUT (visionary-architect, 2026-11-23; §10's "a genuine return
    lands on the replica"). At the point, 10 dB, both carriers: the release
-   armed at the manifest's default (lost_confirm_s 2.0 s, no reacquire), a
+   armed at the manifest's default (fade_hold_s 2.0 s, no reacquire), a
    trial settled as DROPOUT's, then its signal cut for LD_S[k] s inside the
    frame (the noise on), then back, and watched LD_WATCH_S past the return.
    Each length runs the trial afresh from the same seeds, so every length
@@ -1507,7 +1508,7 @@ code_lock_rows (const uint8_t *code, int check, int emit)
 static const double LD_S[] = { 0.1, 0.2, 0.5, 1.0, 2.0 };
 #define N_LD (sizeof LD_S / sizeof LD_S[0])
 #define LD_WATCH_S 1.0
-#define LD_LOST_S 2.0 /* the manifest's lost_confirm_s */
+#define LD_LOST_S 2.0 /* the manifest's fade_hold_s */
 #define LD_TRIALS 20u
 
 /* --longdrop's options: the cut a set time after the hand-over instead of
@@ -1579,7 +1580,7 @@ ld_rx_no_aid (const uint8_t *code, double fc)
 {
   dp_ccsds_415_rx_t a;
   if (dp_ccsds_415_rx (&a, DP_CCSDS_415_SF, fc, LD_LOST_S, true,
-                       DP_CCSDS_415_FS, NULL)
+                       DP_CCSDS_415_FS, true, NULL)
       != 0)
     return NULL;
   return dp_async_dsss_receiver_create (
@@ -1587,7 +1588,7 @@ ld_rx_no_aid (const uint8_t *code, double fc)
       a.cn0_dbhz, a.pfa, a.pd, a.doppler_uncertainty, a.segments, a.sps,
       a.differential, a.refine_max_error_db, a.refine_samples_per_symbol,
       a.refine_design_margin_db, a.refine_n_fft, a.refine_zero_pad,
-      a.refine_sequential, a.refine_max_n_blocks, 0.0, a.lost_confirm_s,
+      a.refine_sequential, a.refine_max_n_blocks, 0.0, a.fade_hold_s,
       a.reacquire, a.code_only_s, a.doppler_rate, a.refine);
 }
 
@@ -1706,7 +1707,7 @@ longdrop_rows (const uint8_t *code, const ld_opt_t *o, int emit,
             "drop_s,carrier_hz,settled,outcome,"
             "e_cut_chip,e_ret_chip,drift_chip,e_end_chip,back_ms\n");
   else
-    dp_say ("long dropout: 415.1-B-1%s, %g dB, lost_confirm_s %.1f s, the "
+    dp_say ("long dropout: 415.1-B-1%s, %g dB, fade_hold_s %.1f s, the "
             "signal cut%s, %s%.2f s, the noise on; printed, not asserted\n",
             o->no_aid ? ", not told its carrier" : "", o->esn0_db, LD_LOST_S,
             o->hold ? ", the loop's rate held" : "",
@@ -1862,8 +1863,10 @@ one_test_run (const uint8_t *code, double fc, double esn0_db, int scene,
                       - dp_s415_capture_loss_db (code, fc, DP_CCSDS_415_FS)
                       - DP_ASYNC_DSSS_RX_DEMOD_LOSS_DB)
                          / 10.0);
-    const double    bn   = rx->rx->l.bn_carrier;
-    const double    var  = bn / gamma * (1 + 0.5 / gamma);
+    /* The phase on the symbols is the pre-despread carrier loop's. */
+    const double var = dp_async_dsss_receiver_carrier_phase_var (
+        rx->cn0_dbhz, rx->chip_rate, rx->code_len, rx->segments,
+        rx->car_order);
     const ot_rule_t rule = { .len  = (int)rx->sym_blk,
                              .n_up = (int)rx->sym_up,
                              .n_dn = (int)rx->sym_down,
@@ -2124,7 +2127,7 @@ one_test_rows (const uint8_t *code, unsigned shard, unsigned shards,
  * (doppler#4040). `locked` says that the timing rate is within
  * dp_ratesync_settle_rule()'s bound, so it is read beside the rate
  * itself, and beside what a rate over the bound costs: a symbol slip. A slip
- * is counted on the truth: "rx.sym.t" gives each symbol's strobe,
+ * is counted on the truth: the receiver places each symbol's strobe,
  * dp_air_truth() the transmitted symbol it falls in, and the two counts part
  * by a symbol. A strobe is held to be in the next symbol only FD_SLIP from
  * where it was, so jitter over a symbol's edge is no slip. Printed, not
@@ -2133,7 +2136,6 @@ static const double fd_s[] = { 0.05, 0.1, 0.2, 0.25, 1.0 };
 #define N_FD (sizeof fd_s / sizeof fd_s[0])
 #define FD_AFTER_S 2.0
 #define FD_SLIP 0.75
-#define FD_RECS (1u << 14) /* telemetry records a block, far more than any */
 
 static int
 fades_run (const uint8_t *code, double fc, double esn0_db, double fade_s,
@@ -2157,19 +2159,19 @@ fades_run (const uint8_t *code, double fc, double esn0_db, double fade_s,
                           bits, n_bits));
   dp_awgn_state_t                *g   = lk_noise (seed + 300000u, cn0);
   dp_async_dsss_receiver_state_t *rx  = lk_rx (code, fc);
-  dp_tlm_t                       *tlm = dp_tlm_create (FD_RECS);
+  dp_tlm_t                       *tlm = dp_tlm_create (1024);
   DP_REQUIRE (g != NULL && rx != NULL && tlm != NULL);
   float complex *sig      = dp_xmalloc (PUSH * sizeof *sig);
   float complex *noi      = dp_xmalloc (PUSH * sizeof *noi);
-  dp_tlm_rec_t  *recs     = dp_xmalloc (FD_RECS * sizeof *recs);
   const size_t   cap      = dp_async_dsss_receiver_steps_max_out (rx, PUSH);
   float complex *syms     = dp_xmalloc (cap * sizeof *syms);
   size_t         fed      = 0;
   double         up_ms[5] = { -1, -1, -1, -1, -1 };
-  /* Before the track starts: a probe attached to a running chain has no
-     places for its strobes (NaN). What fills while it settles is discarded. */
+  /* The receiver places its strobes only while telemetry is attached. Nobody
+     reads the records: a full ring drops them, and that changes nothing. */
   DP_REQUIRE (dp_async_dsss_receiver_set_telemetry (rx, tlm, "rx", 1)
               == DP_OK);
+  dp__async_dsss_receiver_keep_strobes (rx, 1);
   printf ("%.1f,%.1f,%.0f,%u,", fc / 1e9, esn0_db, fade_s * 1e3, seed);
   if (!lk_settle (&air, g, rx, lock_b, 0, band, 0, sig, noi, syms, cap, &fed,
                   up_ms)
@@ -2177,9 +2179,6 @@ fades_run (const uint8_t *code, double fc, double esn0_db, double fade_s,
     printf ("0,0,nan,nan,0,0,nan,0,0,0\n");
   else
     {
-      while (dp_tlm_read (tlm, FD_RECS, recs, FD_RECS) > 0)
-        continue;
-      const int      id     = dp_tlm_probe_id (tlm, "rx.sym.t");
       const double   cps    = dp_ccsds_415_chip_rate (fc) / DP_CCSDS_415_SYM;
       const uint64_t t0     = air.n_out;
       const uint64_t cut    = t0 + (uint64_t)(lead * DP_CCSDS_415_FS);
@@ -2189,11 +2188,9 @@ fades_run (const uint8_t *code, double fc, double esn0_db, double fade_s,
       size_t         over = 0, over_back = 0, falls = 0, slip[2] = { 0, 0 };
       long           out  = 0;
       int            fell = 0, was = 1;
-      DP_REQUIRE (id >= 0);
       for (size_t b = 0; b < m; b++)
         {
           const uint64_t at = air.n_out;
-          dp_tlm_set_now (tlm, at); /* the strobes' time counts from it */
           DP_REQUIRE (dp_air_next (&air, sig, PUSH));
           dp_awgn_generate (g, PUSH, noi, PUSH);
           for (size_t i = 0; i < PUSH; i++)
@@ -2220,13 +2217,13 @@ fades_run (const uint8_t *code, double fc, double esn0_db, double fade_s,
               worst = x > worst ? x : worst;
             }
           falls += after && was && !s.locked && !isnan (back);
-          was            = s.locked;
-          const size_t n = dp_tlm_read (tlm, FD_RECS, recs, FD_RECS);
-          for (size_t j = 0; j < n; j++)
+          was = s.locked;
+          size_t        n_st;
+          const double *strobe
+              = dp__async_dsss_receiver_get_strobes (rx, &n_st);
+          for (size_t q = 0; q < n_st; q++)
             {
-              if ((int)recs[j].probe != id)
-                continue;
-              const double T = (double)recs[j].n + (double)recs[j].value;
+              const double T = (double)at + strobe[q];
               if (!isfinite (T) || T < 0.0)
                 continue;
               /* The strobe's place in transmitted symbols, less the count of
@@ -2253,7 +2250,6 @@ fades_run (const uint8_t *code, double fc, double esn0_db, double fade_s,
               slip[1]);
     }
   free (syms);
-  free (recs);
   free (noi);
   free (sig);
   free (bits);

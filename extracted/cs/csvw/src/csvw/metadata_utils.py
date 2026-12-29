@@ -1,16 +1,16 @@
 """
 Helpers to model CSVW metadata as dataclasses.
 """
-import re
+import collections
 import copy
+import dataclasses
+import decimal
 import html
 import json
-import decimal
+import re
 import warnings
-import collections
 from collections.abc import Generator
-import dataclasses
-from typing import Any, Optional, Union, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from language_tags import tags
 
@@ -19,10 +19,17 @@ from .utils import is_url, slug
 if TYPE_CHECKING:
     from csvw.metadata import TableGroup  # pragma: no cover
 
-__all__ = ['valid_common_property', 'valid_id_property', 'valid_context_property',
-           'DescriptionBase', 'dataclass_asdict', 'NAMESPACES', 'dialect_props']
+__all__ = [
+    'NAMESPACES',
+    'DescriptionBase',
+    'dataclass_asdict',
+    'dialect_props',
+    'valid_common_property',
+    'valid_context_property',
+    'valid_id_property',
+]
 
-NumberType = Union[int, float, decimal.Decimal]
+NumberType = int | float | decimal.Decimal
 NAMESPACES = {
     'csvw': 'http://www.w3.org/ns/csvw#',
     'rdf': 'http://www.w3.org/1999/02/22-rdf-syntax-ns#',
@@ -71,86 +78,19 @@ NAMESPACES = {
     "xhv": "http://www.w3.org/1999/xhtml/vocab#",
     "xml": "http://www.w3.org/XML/1998/namespace",
 }
-CSVW_TERMS = """Cell
-Column
-Datatype
-Dialect
-Direction
-ForeignKey
-JSON
-NumericFormat
-Row
-Schema
-Table
-TableGroup
-TableReference
-Transformation
-aboutUrl
-base
-columnReference
-columns
-commentPrefix
-datatype
-decimalChar
-default
-delimiter
-describes
-dialect
-doubleQuote
-encoding
-foreignKeys
-format
-groupChar
-header
-headerRowCount
-json
-lang
-length
-lineTerminators
-maxExclusive
-maxInclusive
-maxLength
-maximum
-minExclusive
-minInclusive
-minLength
-minimum
-name
-notes
-null
-ordered
-pattern
-primaryKey
-propertyUrl
-quoteChar
-reference
-referencedRows
-required
-resource
-row
-rowTitles
-rownum
-schemaReference
-scriptFormat
-separator
-skipBlankRows
-skipColumns
-skipInitialSpace
-skipRows
-source
-suppressOutput
-tableDirection
-tableSchema
-tables
-targetFormat
-textDirection
-titles
-transformations
-trim
-uriTemplate
-url
-valueUrl
-virtual""".split()
+CSVW_TERMS = [
+    "Cell", "Column", "Datatype", "Dialect", "Direction", "ForeignKey", "JSON", "NumericFormat",
+    "Row", "Schema", "Table", "TableGroup", "TableReference", "Transformation", "aboutUrl", "base",
+    "columnReference", "columns", "commentPrefix", "datatype", "decimalChar", "default",
+    "delimiter", "describes", "dialect", "doubleQuote", "encoding", "foreignKeys", "format",
+    "groupChar", "header", "headerRowCount", "json", "lang", "length", "lineTerminators",
+    "maxExclusive", "maxInclusive", "maxLength", "maximum", "minExclusive", "minInclusive",
+    "minLength", "minimum", "name", "notes", "null", "ordered", "pattern", "primaryKey",
+    "propertyUrl", "quoteChar", "reference", "referencedRows", "required", "resource", "row",
+    "rowTitles", "rownum", "schemaReference", "scriptFormat", "separator", "skipBlankRows",
+    "skipColumns", "skipInitialSpace", "skipRows", "source", "suppressOutput", "tableDirection",
+    "tableSchema", "tables", "targetFormat", "textDirection", "titles", "transformations", "trim",
+    "uriTemplate", "url", "valueUrl", "virtual"]
 
 
 def dataclass_asdict(obj, omit_defaults: bool = True, omit_private: bool = True) -> dict[str, Any]:
@@ -167,7 +107,7 @@ def dataclass_asdict(obj, omit_defaults: bool = True, omit_private: bool = True)
     return res
 
 
-def valid_id_property(v: str) -> Optional[str]:
+def valid_id_property(v: str) -> str | None:
     """Validator for the @id property."""
     if not isinstance(v, str):
         warnings.warn('Inconsistent link property')
@@ -177,7 +117,7 @@ def valid_id_property(v: str) -> Optional[str]:
     return v
 
 
-def valid_context_property(ctx: Union[None, str, list]) -> Union[None, str, list]:
+def valid_context_property(ctx: str | list | None) -> str | list | None:
     """
     Make sure the requirements for @context objects in CSVW are met.
     If not, warn or raise exceptions accordingly.
@@ -203,7 +143,7 @@ def valid_context_property(ctx: Union[None, str, list]) -> Union[None, str, list
     return ctx
 
 
-def valid_common_property(v):  # pylint: disable=too-many-branches
+def valid_common_property(v: Any):  # noqa: C901
     """Validator for values of common properties."""
     if not isinstance(v, (dict, list)):
         # No JSON container types. We'll just assume all is good.
@@ -216,27 +156,25 @@ def valid_common_property(v):  # pylint: disable=too-many-branches
         raise ValueError(
             "Aside from @value, @type, @language, and @id, the properties used on an object "
             "MUST NOT start with @.")
-    if '@value' in v:
-        if any((
-            len(v) > 2,
-            set(v.keys()) not in [{'@value', '@language'}, {'@value', '@type'}],
-            not isinstance(v['@value'], (str, bool, int, float, decimal.Decimal))
-        )):
-            raise ValueError(
-                "If a @value property is used on an object, that object MUST NOT have any other "
-                "properties aside from either @type or @language, and MUST NOT have both @type and "
-                "@language as properties. The value of the @value property MUST be a string, "
-                "number, or boolean value.")
+    if '@value' in v and any((
+        len(v) > 2,  # noqa: PLR2004
+        set(v.keys()) not in [{'@value', '@language'}, {'@value', '@type'}],
+        not isinstance(v['@value'], (str, bool, int, float, decimal.Decimal))
+    )):
+        raise ValueError(
+            "If a @value property is used on an object, that object MUST NOT have any other "
+            "properties aside from either @type or @language, and MUST NOT have both @type and "
+            "@language as properties. The value of the @value property MUST be a string, "
+            "number, or boolean value.")
     if '@language' in v and '@value' not in v:
         raise ValueError(
             "A @language property MUST NOT be used on an object unless it also has a @value "
             "property.")
     if '@id' in v:
         v['@id'] = valid_id_property(v['@id'])
-    if '@language' in v:
-        if not (isinstance(v['@language'], str) and tags.check(v['@language'])):
-            warnings.warn('Invalid language tag')
-            del v['@language']
+    if ('@language' in v) and not (isinstance(v['@language'], str) and tags.check(v['@language'])):
+        warnings.warn('Invalid language tag')
+        del v['@language']
     if '@type' in v:
         vv = v['@type']
         if isinstance(vv, str):
@@ -269,11 +207,7 @@ class DescriptionBase:
 
     @classmethod
     def partition_properties(
-            cls,
-            d: Union[dict, Any],
-            type_name: Optional[str] = None,
-            strict: bool = True
-    ) -> Union[dict, None]:
+            cls, d: dict | Any, type_name: str | None = None, strict: bool = True) -> dict | None:
         """
         Partitions properties in d into `common_props`, `at_props` and the remaining.
         """
@@ -291,11 +225,10 @@ class DescriptionBase:
                 a[k[1:]] = v
             elif ':' in k:
                 c[k] = valid_common_property(v)
+            elif strict and (k not in fields):
+                warnings.warn(f'Invalid property {k} for {type_name}')
             else:
-                if strict and (k not in fields):
-                    warnings.warn(f'Invalid property {k} for {type_name}')
-                else:
-                    dd[k] = v
+                dd[k] = v
         return dict(common_props=c, at_props=a, **dd)  # pylint: disable=R1735
 
     @classmethod
@@ -346,7 +279,7 @@ def dialect_props(d: dict[str, Any]) -> dict:
     return partitioned
 
 
-def qname2url(qname: str) -> Optional[str]:
+def qname2url(qname: str) -> str | None:
     """Turn a qname into an http URL by replacing the prefix with the associated URL."""
     for prefix, uri in NAMESPACES.items():
         if qname.startswith(prefix + ':'):
@@ -399,7 +332,7 @@ def _htmlify(obj, key=None):
 
 
 def _properties(props):
-    def _img(img: Union[str, dict]):
+    def _img(img: str | dict):
         if isinstance(img, str):  # pragma: no cover
             img = {'https://schema.org/contentUrl': img}
         return (f"![{img.get('https://schema.org/caption') or ''}]"

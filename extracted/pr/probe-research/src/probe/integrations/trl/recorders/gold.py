@@ -16,10 +16,11 @@ from typing import Any
 from probe.foundation.safe_warn import safe_warn as _diagnostics
 
 from probe.generated.samples import CaptureField
+from probe.sdk.run.samples import to_sampling_settings
 
 from ..live import LiveBatch
 from ..recorder import Recorder
-from ..rows import TOOL_FIELDS, read_labeled_rows
+from ..rows import TOOL_FIELDS, get_context_limit, read_labeled_rows
 from ..runs import parse_model_ref
 from ..sampler import IndexedSampler, SampledRows
 
@@ -153,9 +154,14 @@ class GoldRecorder(Recorder):
         ref = {"kind": "policy", "version": step} if writer == STUDENT else parse_model_ref(self.tracker.sft_generated_by)
         parts = self.tracker.make_labeled_parts(inputs, step, split=split, writer=ref, extras={"gold_source": writer},
                                                 call=call, data_epoch=epoch)
+        # Only the student's own rows went through its vLLM.
+        limit = get_context_limit(self.trainer.args) if writer == STUDENT else None
+        sampling = to_sampling_settings({"max_context_tokens": limit})
         for part in parts:
             if part.get("role", "generator") == "generator":
                 self._live.link(part)
+                if sampling:
+                    part["sampling"] = dict(sampling)
         self.tracker.send(parts, step + 1 if is_training else step)
 
     def _find_slice(self, inputs: Mapping[str, Any]) -> int | None:

@@ -3,6 +3,7 @@ from enum import StrEnum
 
 class EmailMarketingColdSoldBoxState(StrEnum):
     DELETED = "deleted"
+    ENDING = "ending"
     HELD = "held"
     LIVE = "live"
     PAID = "paid"

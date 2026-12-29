@@ -1,5 +1,10 @@
+import asyncio
 import json
 import re
+import secrets
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -565,6 +570,45 @@ class TestStoredFormCodec:
         assert result.carried_state == carried_state
 
 
+class _TrackingBlobStorage(InMemoryBlobStorage):
+    """Counts the clients opened and closed, and the most uploads or downloads in flight at once."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.opened = 0
+        self.closed = 0
+        self.in_flight = 0
+        self.peak_in_flight = 0
+
+    async def __aenter__(self) -> "_TrackingBlobStorage":
+        self.opened += 1
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        self.closed += 1
+
+    async def _transfer(self) -> None:
+        self.in_flight += 1
+        self.peak_in_flight = max(self.peak_in_flight, self.in_flight)
+        await asyncio.sleep(0.001)
+        self.in_flight -= 1
+
+    async def upload_blob(self, key: str, content: bytes) -> str:
+        await self._transfer()
+        return await super().upload_blob(key, content)
+
+    async def get_blob(self, key: str) -> bytes:
+        await self._transfer()
+        return await super().get_blob(key)
+
+
+@contextmanager
+def _blob_storage_clients(blob_storage: InMemoryBlobStorage) -> Iterator[None]:
+    # Only the client's factory: the codec must download through the one the encoder uploads with.
+    with patch("mistralai.extra.workflows.encoding.payload_encoder.get_blob_storage", return_value=blob_storage):
+        yield
+
+
 class TestCodecBatches:
     CONTEXT = WorkflowContext(namespace="ns", execution_id="exec-1")
 
@@ -585,10 +629,7 @@ class TestCodecBatches:
     @pytest.mark.asyncio
     async def test_a_batch_round_trips_in_order(self, offloading):
         blob_storage = InMemoryBlobStorage()
-        with patch(
-            "mistralai.extra.workflows.encoding.payload_encoder.get_blob_storage",
-            side_effect=Mock(return_value=blob_storage),
-        ):
+        with _blob_storage_clients(blob_storage):
             codec = MistralWorkflowsPayloadCodec(
                 payload_offloading_config=(
                     PayloadOffloadingConfig(min_size_bytes=300, storage_config={}) if offloading else None
@@ -610,6 +651,75 @@ class TestCodecBatches:
 
         assert await codec.encode([]) == []
         assert await codec.decode([]) == []
+
+
+class TestOffloadedPayloadTransfers:
+    CONTEXT = WorkflowContext(namespace="ns", execution_id="exec-1")
+
+    def _codec(self, encryption: PayloadEncryptionMode | None = None) -> MistralWorkflowsPayloadCodec:
+        return MistralWorkflowsPayloadCodec(
+            payload_offloading_config=PayloadOffloadingConfig(min_size_bytes=300, storage_config={}),
+            payload_encryption_config=(
+                PayloadEncryptionConfig(mode=encryption, main_key=TEST_MAIN_KEY) if encryption else None
+            ),
+            payload_compression_config=PayloadCompressionConfig(min_size_bytes=100),
+        )
+
+    def _payloads(self, count: int) -> list[Payload]:
+        converter = WithContextJSONPayloadConverter()
+        payloads = [
+            converter.to_payload(PayloadWithContext(context=self.CONTEXT, payload={"text": secrets.token_hex(500)}))
+            for _ in range(count)
+        ]
+        return [payload for payload in payloads if payload is not None]
+
+    @pytest.mark.parametrize("encryption", [None, PayloadEncryptionMode.FULL])
+    @pytest.mark.asyncio
+    async def test_downloads_share_one_storage_client(self, encryption):
+        blob_storage = _TrackingBlobStorage()
+        payloads = self._payloads(5)
+        with _blob_storage_clients(blob_storage):
+            async with self._codec(encryption) as codec:
+                encoded = await codec.encode(payloads)
+                assert all(
+                    b"offloaded" in payload.metadata[PayloadMetadataKeys.ENCODING_OPTIONS] for payload in encoded
+                )
+                blob_storage.opened = 0
+
+                # Temporal decodes an activation one payload field at a time.
+                decoded = [(await codec.decode([payload]))[0] for payload in encoded]
+
+        assert [payload.data for payload in decoded] == [payload.data for payload in payloads]
+        assert blob_storage.opened == 1
+
+    @pytest.mark.asyncio
+    async def test_closing_the_codec_closes_its_storage_client(self):
+        blob_storage = _TrackingBlobStorage()
+        with _blob_storage_clients(blob_storage):
+            codec = self._codec()
+            encoded = await codec.encode(self._payloads(2))
+            async with codec:
+                await codec.decode(encoded)
+                assert blob_storage.opened > blob_storage.closed
+            assert blob_storage.opened == blob_storage.closed
+
+            async with codec:
+                await codec.decode(encoded)
+            assert blob_storage.opened == blob_storage.closed
+
+    @pytest.mark.parametrize("transfer", ["upload", "download"])
+    @pytest.mark.asyncio
+    async def test_a_batch_transfers_a_bounded_number_of_payloads_at_once(self, transfer):
+        blob_storage = _TrackingBlobStorage()
+        payloads = self._payloads(20)
+        with _blob_storage_clients(blob_storage):
+            async with self._codec() as codec:
+                encoded = await codec.encode(payloads)
+                if transfer == "download":
+                    blob_storage.peak_in_flight = 0
+                    await codec.decode(encoded)
+
+        assert 1 < blob_storage.peak_in_flight <= 8
 
 
 class TestNonEnvelopePayloadCodec:

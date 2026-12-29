@@ -729,6 +729,10 @@ def solve_illinois(
 def lerp(p0: float, p1: float, t: float) -> float:
     """Linear interpolation."""
 
+    if t == 0.0:
+        return p0
+    if t == 1.0:
+        return p1
     return p0 + (p1 - p0) * t
 
 
@@ -4823,7 +4827,7 @@ def diag(
 
     if dims == 1:
 
-        t: type[Number] = array[0].__class__  # type: ignore[assignment]
+        t: type[Number] = array[0].__class__ if s[0] else float  # type: ignore[assignment]
         # Calculate size of matrix to accommodate the diagonal
         size = s[0] - k if k < 0 else (s[0] + k if k else s[0])
         maximum = size - 1
@@ -6353,7 +6357,6 @@ def vstack(
     dims = 0
 
     # Array tracking for verification
-    axis = 0
     last: Shape = ()
     last_dims = 0
 
@@ -6373,21 +6376,17 @@ def vstack(
 
         # Verify that we can apply the stacking
         if last:
-            end2 = min(last_dims, dims)
-            end1 = min(end2, axis)
-            start = 1
-            start2 = min(end1 + 1, end2)
+            if dims != last_dims:
+                raise ValueError('All the input arrays must have the same number of dimensions')
             # All axes must match except for the concatenation axis
-            if s[start:end1] + s[start2:end2] != last[start:end1] + last[start2:end2]:
+            if s[1:] != last[1:]:
                 raise ValueError('All the input array dimensions except for the concatenation axis must match exactly')
+        else:
+            last = s
+            last_dims = dims
 
         # Stack the arrays
         m.extend(reshape(a, (math.prod(s[:1 - dims]),) + s[1 - dims:-1] + s[-1:]))  # type: ignore[arg-type, misc]
-
-        # Update the last array tracker
-        if not last or len(last) > len(s):
-            last = s
-            last_dims = dims
 
     # Fail if we have nothing to stack
     if not m:
@@ -6418,8 +6417,6 @@ def hstack(arrays: Sequence[ArrayTLike[Number] | Number]) -> ArrayT[Number]:
     axis = 1
     last: Shape = ()
     last_dims = 0
-    largest: Shape = ()
-    largest_length = 0
 
     arrs = []
     for a in arrays:
@@ -6436,22 +6433,16 @@ def hstack(arrays: Sequence[ArrayTLike[Number] | Number]) -> ArrayT[Number]:
         # Store modified arrays to use later
         arrs.append(a)
 
-        # Get the largest
-        l = len(s)
-        if l > largest_length:
-            largest = s
-            largest_length = l
-
         # Verify that we can apply the stacking
         if last:
-            end2 = min(last_dims, dims)
-            end1 = min(end2, axis)
-            start = 0
-            start2 = min(end1 + 1, end2)
-            max_dims = max(last_dims, dims)
+            if dims != last_dims:
+                raise ValueError('All the input arrays must have the same number of dimensions')
             # All axes must match except for the concatenation axis. 1-D arrays can have different lengths.
-            if (max_dims > 1 and s[start:end1] + s[start2:end2] != last[start:end1] + last[start2:end2]):
+            if dims > 1 and s[:axis] + s[axis + 1:] != last[:axis] + last[axis + 1:]:
                 raise ValueError('All the input array dimensions except for the concatenation axis must match exactly')
+        else:
+            last = s
+            last_dims = dims
 
         # Gather up shapes and tally the size of axis 1, 1-D arrays do not need this.
         if dims > 1:
@@ -6459,17 +6450,12 @@ def hstack(arrays: Sequence[ArrayTLike[Number] | Number]) -> ArrayT[Number]:
 
         shapes.append(s)
 
-        # Update the last array tracker
-        if not last or len(last) > len(s):
-            last = s
-            last_dims = dims
-
     # Fail if we have nothing to stack
     if not shapes:
         raise ValueError("'hstack' requires at least one array")
 
     # Handle 1-D vector cases
-    if largest_length == 1:
+    if last_dims == 1:
         m1: VectorT[Number] = []
         for a, s in zip(arrays, orig_shapes):
             m1.extend(ravel(a, shape=s))
@@ -6477,12 +6463,12 @@ def hstack(arrays: Sequence[ArrayTLike[Number] | Number]) -> ArrayT[Number]:
 
     # Iterate the arrays returning the content per second axis
     m: Any = []
-    for data in it.zip_longest(*[_hstack_extract(a, s) for a, s in it.zip_longest(arrs, shapes) if s != (0,)]):
+    for data in it.zip_longest(*[_hstack_extract(a, s) for a, s in it.zip_longest(arrs, shapes)]):
         for d in data:
             m.extend(d)
 
     # Shape the data to the new shape
-    new_shape = largest[:axis] + (columns,) + largest[axis + 1:] if len(largest) > 1 else (columns,)
+    new_shape = last[:axis] + (columns,) + last[axis + 1:]
     return reshape(m, new_shape)  # type: ignore[no-any-return, arg-type]
 
 
@@ -6746,15 +6732,15 @@ def flip(
     if not s:
         return a  # type: ignore[return-value]
 
-    # Adjust axes
+    # Adjust axes and check if they are within bounds
     if axis is None:
         axes = set(range(l))
-    elif isinstance(axis, int):
-        axes = {l + axis if axis < 0 else axis}
     else:
         axes = set()
-        for ai in axis:
-            ai = l + ai if ai < 0 else ai
+        for ax in ([axis] if isinstance(axis, int) else axis):
+            if not -l <= ax < l:
+                raise ValueError(f'Axis {ax} out of bounds of dimension {l}')
+            ai = l + ax if ax < 0 else ax
             if ai in axes:
                 raise ValueError('Repeated axis')
             axes.add(ai)
@@ -6762,11 +6748,6 @@ def flip(
     m: ArrayT[Number] = ascopy(a)  # type: ignore[arg-type]
     indexes = [-1] * l
     end = l - 1
-
-    # Check if axes are within bounds
-    for ax in axes:
-        if ax > end:
-            raise ValueError(f'Axis {ax} out of bounds of dimension {l}')
 
     # Flip the axes
     for idx in ndindex(s[:-1] + (1,)):  # type: ignore[misc]
@@ -6780,8 +6761,10 @@ def flip(
             if indexes[count] != i:
                 indexes[count] = i
                 indexes[count + 1:] = [-1] * (end - count)
+            # The innermost list has already been transformed and may be empty.
+            if count < end:
+                t = t[i]
             count += 1
-            t = t[i]
     return m
 
 
@@ -6909,6 +6892,8 @@ def roll(
     new_axes: VectorT[int] = []
     for i, j in broadcast(shift, axes):
         i, j = i, j
+        if not -l <= j < l:
+            raise ValueError(f'Axis {j} out of bounds of dimension {l}')
         if j < 0:
             j = l + j
         _sign = sgn(i)
@@ -6929,6 +6914,8 @@ def roll(
             if indexes[count] != i:
                 indexes[count] = i
                 indexes[count + 1:] = [-1] * (end - count)
+            # The innermost list has already been transformed and may be empty.
+            if count < end:
+                t = t[i]
             count += 1
-            t = t[i]
     return m

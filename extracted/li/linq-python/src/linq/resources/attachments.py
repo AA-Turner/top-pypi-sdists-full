@@ -94,6 +94,12 @@ class AttachmentsResource(SyncAPIResource):
 
     Files you send are delivered as-is. The exception is voice memos: MP3 and M4A are converted to CAF so they play as voice messages.
 
+    ## Receiving Attachments
+
+    If a file can't be retrieved, the received message omits that media part and keeps the text and any other available files.
+    If no parts remain, the `message.received` webhook sends `parts: []`.
+    The parts that remain keep their original part index, so a reaction or reply can point to an index that is higher than their position in `parts`.
+
     ## Receiving Images and Audio
 
     On iMessage lines, inbound HEIC, HEIF, TIFF and CAF media is converted before it reaches you, so you don't need to transcode it yourself:
@@ -266,6 +272,7 @@ class AttachmentsResource(SyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> AttachmentCreateResponse:
         """
         **This endpoint is optional.** You can send media by simply providing a URL in
@@ -348,7 +355,7 @@ class AttachmentsResource(SyncAPIResource):
           content_type: Supported MIME types for file attachments and media URLs.
 
               **Images:** image/jpeg, image/png, image/gif, image/heic, image/heif,
-              image/tiff, image/bmp, image/svg+xml, image/webp, image/x-icon
+              image/tiff, image/bmp, image/webp, image/x-icon
 
               **Videos:** video/mp4, video/quicktime, video/mpeg, video/mpeg2,
               video/x-msvideo, video/3gpp
@@ -359,8 +366,7 @@ class AttachmentsResource(SyncAPIResource):
               **Wallet passes:** application/vnd.apple.pkpass
 
               **Documents:** application/pdf, text/plain, text/markdown, text/vcard, text/rtf,
-              text/csv, text/html, text/calendar, text/xml, application/json,
-              application/msword,
+              text/csv, text/calendar, application/json, application/msword,
               application/vnd.openxmlformats-officedocument.wordprocessingml.document,
               application/vnd.ms-excel,
               application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,
@@ -399,6 +405,8 @@ class AttachmentsResource(SyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         return self._post(
             "/v3/attachments",
@@ -411,7 +419,11 @@ class AttachmentsResource(SyncAPIResource):
                 attachment_create_params.AttachmentCreateParams,
             ),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
             ),
             cast_to=AttachmentCreateResponse,
         )
@@ -462,6 +474,7 @@ class AttachmentsResource(SyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> None:
         """
         Permanently delete an attachment owned by the authenticated partner.
@@ -478,6 +491,8 @@ class AttachmentsResource(SyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         if not attachment_id:
             raise ValueError(f"Expected a non-empty value for `attachment_id` but received {attachment_id!r}")
@@ -485,7 +500,11 @@ class AttachmentsResource(SyncAPIResource):
         return self._delete(
             path_template("/v3/attachments/{attachment_id}", attachment_id=attachment_id),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
             ),
             cast_to=NoneType,
         )
@@ -561,6 +580,12 @@ class AsyncAttachmentsResource(AsyncAPIResource):
     - **Contact & Calendar:** VCF, ICS
 
     Files you send are delivered as-is. The exception is voice memos: MP3 and M4A are converted to CAF so they play as voice messages.
+
+    ## Receiving Attachments
+
+    If a file can't be retrieved, the received message omits that media part and keeps the text and any other available files.
+    If no parts remain, the `message.received` webhook sends `parts: []`.
+    The parts that remain keep their original part index, so a reaction or reply can point to an index that is higher than their position in `parts`.
 
     ## Receiving Images and Audio
 
@@ -734,6 +759,7 @@ class AsyncAttachmentsResource(AsyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> AttachmentCreateResponse:
         """
         **This endpoint is optional.** You can send media by simply providing a URL in
@@ -816,7 +842,7 @@ class AsyncAttachmentsResource(AsyncAPIResource):
           content_type: Supported MIME types for file attachments and media URLs.
 
               **Images:** image/jpeg, image/png, image/gif, image/heic, image/heif,
-              image/tiff, image/bmp, image/svg+xml, image/webp, image/x-icon
+              image/tiff, image/bmp, image/webp, image/x-icon
 
               **Videos:** video/mp4, video/quicktime, video/mpeg, video/mpeg2,
               video/x-msvideo, video/3gpp
@@ -827,8 +853,7 @@ class AsyncAttachmentsResource(AsyncAPIResource):
               **Wallet passes:** application/vnd.apple.pkpass
 
               **Documents:** application/pdf, text/plain, text/markdown, text/vcard, text/rtf,
-              text/csv, text/html, text/calendar, text/xml, application/json,
-              application/msword,
+              text/csv, text/calendar, application/json, application/msword,
               application/vnd.openxmlformats-officedocument.wordprocessingml.document,
               application/vnd.ms-excel,
               application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,
@@ -867,6 +892,8 @@ class AsyncAttachmentsResource(AsyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         return await self._post(
             "/v3/attachments",
@@ -879,7 +906,11 @@ class AsyncAttachmentsResource(AsyncAPIResource):
                 attachment_create_params.AttachmentCreateParams,
             ),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
             ),
             cast_to=AttachmentCreateResponse,
         )
@@ -930,6 +961,7 @@ class AsyncAttachmentsResource(AsyncAPIResource):
         extra_query: Query | None = None,
         extra_body: Body | None = None,
         timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
     ) -> None:
         """
         Permanently delete an attachment owned by the authenticated partner.
@@ -946,6 +978,8 @@ class AsyncAttachmentsResource(AsyncAPIResource):
           extra_body: Add additional JSON properties to the request
 
           timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
         """
         if not attachment_id:
             raise ValueError(f"Expected a non-empty value for `attachment_id` but received {attachment_id!r}")
@@ -953,7 +987,11 @@ class AsyncAttachmentsResource(AsyncAPIResource):
         return await self._delete(
             path_template("/v3/attachments/{attachment_id}", attachment_id=attachment_id),
             options=make_request_options(
-                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
             ),
             cast_to=NoneType,
         )

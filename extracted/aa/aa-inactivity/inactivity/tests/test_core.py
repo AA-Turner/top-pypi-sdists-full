@@ -1,14 +1,13 @@
 import datetime as dt
-from typing import NamedTuple, Optional
-
-from memberaudit.tests.testdata.factories_2 import (
-    CharacterFactory,
-    CharacterOnlineStatusFactory,
-)
+from typing import NamedTuple
 
 from django.utils.timezone import now
 
 from app_utils.testing import NoSocketsTestCase
+from memberaudit.tests.testdata.factories_2 import (
+    CharacterFactory,
+    CharacterOnlineStatusFactory,
+)
 
 from inactivity import core
 from inactivity.tests.factories import UserMainRequestorFactory
@@ -20,8 +19,8 @@ class TestCheckUserActive(NoSocketsTestCase):
 
         class Case(NamedTuple):
             name: str
-            last_login: Optional[dt.datetime]
-            last_logout: Optional[dt.datetime]
+            last_login: dt.datetime | None
+            last_logout: dt.datetime | None
             want: bool
 
         _now = now()

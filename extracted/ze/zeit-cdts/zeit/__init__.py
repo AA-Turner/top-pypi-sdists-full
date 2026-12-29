@@ -22,6 +22,10 @@ from ._tsa import temporal_metrics, standardize, interpolate, linear_trend, cat,
 from ._parts import ar_trend, parts
 from ._recovery import recovery_metrics
 from ._ewmacd import ewmacd
+from ._monitor import monitor, open_monitor, Monitor
+from ._monitor_tiles import start_monitors, update_monitors
+from ._confirm import confirm_alerts
+from ._alert_events import AlertLog, alert_events
 from ._beast import beast
 from .metrics import extract_events, agreement
 from ._accuracy import sampling_design, stratified_sample, accuracy, transitions
@@ -50,6 +54,7 @@ from ._cva import cva, cva_table
 from ._omnibus import omnibus, estimate_enl
 from ._radar import to_db, from_db
 from ._speckle import speckle_filter
+from ._spatial_normalize import spatial_normalize
 from ._correlation import lagged_correlation, fdr
 from .segmentation import snic_grid, snic_to_polygons
 from ._snic_api import snic
@@ -149,7 +154,8 @@ __all__ = [
     "bfast_monitor", "bfast_lite", "bfast", "mann_kendall", "phenology",
     "temporal_metrics", "standardize", "interpolate", "linear_trend", "cat",
     "clear_observations", "polar_metrics", "polar_coordinates", "screen_noise",
-    "ar_trend", "parts", "recovery_metrics", "ewmacd", "beast",
+    "ar_trend", "parts", "recovery_metrics", "ewmacd", "monitor", "open_monitor", "Monitor",
+    "start_monitors", "update_monitors", "confirm_alerts", "AlertLog", "alert_events", "beast",
     "twdtw", "smooth", "tmask", "snic", "texture", "som", "clean_samples", "unmix", "coded",
     "extract_events", "agreement", "predict_synthetic_image",
     "sampling_design", "stratified_sample", "accuracy", "transitions",
@@ -177,7 +183,7 @@ __all__ = [
     "fuse_estarfm",
     "fusion_plan",
     "imad", "imad_table", "radcal", "radcal_table", "cva", "cva_table", "omnibus", "estimate_enl",
-    "to_db", "from_db", "speckle_filter",
+    "to_db", "from_db", "speckle_filter", "spatial_normalize",
     "mnf",
     "mnf_fit",
     "inverse_mnf",

@@ -1,0 +1,249 @@
+import warnings
+from collections.abc import Mapping
+from contextlib import ExitStack
+from inspect import signature
+
+import torch
+from torch import nn
+
+from .functional import FunctionalCounter
+from .rnn_hooks import (
+    count_gru,
+    count_gru_cell,
+    count_lstm,
+    count_lstm_cell,
+    count_rnn,
+    count_rnn_cell,
+)
+from .utils import prRed
+from .vision.basic_hooks import (
+    count_adap_avgpool,
+    count_avgpool,
+    count_convNd,
+    count_linear,
+    count_multihead_attention,
+    count_normalization,
+    count_prelu,
+    count_relu,
+    count_softmax,
+    count_upsample,
+    zero_ops,
+)
+
+register_hooks = {
+    nn.ZeroPad2d: zero_ops,  # padding does not involve any multiplication.
+    nn.Conv1d: count_convNd,
+    nn.Conv2d: count_convNd,
+    nn.Conv3d: count_convNd,
+    nn.ConvTranspose1d: count_convNd,
+    nn.ConvTranspose2d: count_convNd,
+    nn.ConvTranspose3d: count_convNd,
+    nn.SyncBatchNorm: count_normalization,
+    nn.BatchNorm1d: count_normalization,
+    nn.BatchNorm2d: count_normalization,
+    nn.BatchNorm3d: count_normalization,
+    nn.LayerNorm: count_normalization,
+    nn.InstanceNorm1d: count_normalization,
+    nn.InstanceNorm2d: count_normalization,
+    nn.InstanceNorm3d: count_normalization,
+    nn.PReLU: count_prelu,
+    nn.Softmax: count_softmax,
+    nn.ReLU: zero_ops,
+    nn.ReLU6: zero_ops,
+    nn.LeakyReLU: count_relu,
+    nn.MaxPool1d: zero_ops,
+    nn.MaxPool2d: zero_ops,
+    nn.MaxPool3d: zero_ops,
+    nn.AdaptiveMaxPool1d: zero_ops,
+    nn.AdaptiveMaxPool2d: zero_ops,
+    nn.AdaptiveMaxPool3d: zero_ops,
+    nn.AvgPool1d: count_avgpool,
+    nn.AvgPool2d: count_avgpool,
+    nn.AvgPool3d: count_avgpool,
+    nn.AdaptiveAvgPool1d: count_adap_avgpool,
+    nn.AdaptiveAvgPool2d: count_adap_avgpool,
+    nn.AdaptiveAvgPool3d: count_adap_avgpool,
+    nn.Linear: count_linear,
+    nn.MultiheadAttention: count_multihead_attention,
+    nn.Embedding: zero_ops,
+    nn.Identity: zero_ops,
+    nn.Dropout: zero_ops,
+    nn.Upsample: count_upsample,
+    nn.UpsamplingBilinear2d: count_upsample,
+    nn.UpsamplingNearest2d: count_upsample,
+    nn.RNNCell: count_rnn_cell,
+    nn.GRUCell: count_gru_cell,
+    nn.LSTMCell: count_lstm_cell,
+    nn.RNN: count_rnn,
+    nn.GRU: count_gru,
+    nn.LSTM: count_lstm,
+    nn.Sequential: zero_ops,
+    nn.PixelShuffle: zero_ops,
+}
+
+
+def profile_origin(model, inputs, custom_ops=None, verbose=True, report_missing=False):
+    """Return a MAC-based estimate and parameter count using leaf module rules."""
+    return _profile(model, inputs, custom_ops, verbose, report_missing, leaves_only=True)
+
+
+def profile(
+    model: nn.Module,
+    inputs,
+    custom_ops=None,
+    verbose=True,
+    ret_layer_info=False,
+    report_missing=False,
+    *,
+    count_functional=True,
+    kwargs=None,
+):
+    """Return a MAC-based operation estimate and unique parameter count.
+
+    Dense convolution/linear/matrix products exclude separate bias additions.
+    Other operators use the documented per-rule estimates; this is not a
+    complete scalar FLOPs count. Pass model keyword arguments via kwargs.
+    """
+    return _profile(
+        model,
+        inputs,
+        custom_ops,
+        verbose,
+        report_missing,
+        ret_layer_info=ret_layer_info,
+        count_functional=count_functional,
+        kwargs=kwargs,
+    )
+
+
+def _counter_hook(rule, counts, ignored_params=None):
+    def hook(module, inputs, kwargs, output):
+        if kwargs:
+            inputs = signature(module.forward).bind(*inputs, **kwargs).args
+        # Expose the legacy hook API only while the rule runs. Shadow existing
+        # attributes (including buffers) without touching the model's state_dict.
+        attrs = vars(module)
+        names = ("total_ops", "total_params")
+        saved = {name: attrs[name] for name in names if name in attrs}
+        # Module.__setattr__ routes += through the buffer/parameter registry.
+        for key in ("_buffers", "_parameters"):
+            if any(name in attrs[key] for name in names):
+                saved[key] = attrs[key]
+                attrs[key] = {k: v for k, v in attrs[key].items() if k not in names}
+        attrs["total_ops"] = counts[module]
+        attrs["total_params"] = torch.zeros_like(counts[module])
+        try:
+            rule(module, inputs, output)
+            counts[module] = module.total_ops
+            if ignored_params is not None:
+                value = module.total_params
+                if torch.is_tensor(value):
+                    value = value.any()
+                if value:
+                    ignored_params.add(type(module))
+        finally:
+            for name in names:
+                attrs.pop(name, None)
+            attrs.update(saved)
+
+    return hook
+
+
+def _profile(
+    model,
+    inputs,
+    custom_ops,
+    verbose,
+    report_missing,
+    *,
+    ret_layer_info=False,
+    leaves_only=False,
+    count_functional=False,
+    kwargs=None,
+):
+    custom_ops = custom_ops or {}
+    ignored_params = set()
+    counts = {}
+    reported = set()
+    states = {module: module.training for module in model.modules()}
+
+    functional = FunctionalCounter(counts) if count_functional else None
+    with ExitStack() as cleanup:
+        for module, training in states.items():
+            cleanup.callback(setattr, module, "training", training)
+        model.eval()
+
+        for module in states:
+            if leaves_only and next(module.children(), None) is not None:
+                continue
+            cls = type(module)
+            rule = custom_ops.get(cls, register_hooks.get(cls))
+            if cls not in reported:
+                if rule is not None and (verbose or report_missing):
+                    action = "Customize" if cls in custom_ops else "Register"
+                    name = getattr(rule, "__qualname__", type(rule).__name__)
+                    print(f"[INFO] {action} {name}() for {cls}.")
+                elif rule is None and report_missing:
+                    prRed(f"[WARN] Cannot find MAC rule for {cls}. No module-level estimate.")
+                reported.add(cls)
+            if rule is not None:
+                counts[module] = torch.zeros(1, dtype=torch.float64, device="cpu")
+                hook = _counter_hook(rule, counts, ignored_params if cls in custom_ops else None)
+                handle = module.register_forward_hook(hook, with_kwargs=True)
+                cleanup.callback(handle.remove)
+
+            if functional is not None:
+                cleanup.callback(
+                    module.register_forward_pre_hook(functional.enter, prepend=True).remove
+                )
+                cleanup.callback(
+                    module.register_forward_hook(functional.leave, always_call=True).remove
+                )
+
+        if functional is not None:
+            cleanup.enter_context(functional)
+        with torch.no_grad():
+            if kwargs is None:
+                kwargs = {}
+            if isinstance(inputs, Mapping):
+                model(**inputs, **kwargs)
+            else:
+                model(*inputs, **kwargs)
+
+    # Warn at the caller after restoring the model, even when warnings are errors.
+    if ignored_params:
+        names = ", ".join(sorted(cls.__name__ for cls in ignored_params))
+        warnings.warn(
+            f"custom_ops for {names} set total_params, which THOP ignores. "
+            "Update total_ops only. THOP counts unique parameters from model.parameters().",
+            stacklevel=3,
+        )
+
+    # A module shared across branches has already accumulated all its calls.
+    visited = set()
+
+    def collect(module):
+        if module in visited:
+            return 0, {}
+        visited.add(module)
+        ops = counts[module].item() if module in counts else 0
+        if functional is not None:
+            ops += functional.macs.get(module, 0)
+        layers = {}
+        if module in counts and (
+            type(module) in custom_ops or not isinstance(module, (nn.Sequential, nn.ModuleList))
+        ):
+            return ops, layers
+        for name, child in module.named_children():
+            child_ops, children = collect(child)
+            ops += child_ops
+            if ret_layer_info:
+                params = sum(p.numel() for p in child.parameters())
+                layers[name] = (child_ops, params, children)
+        return ops, layers
+
+    ops, layers = collect(model)
+    params = sum(p.numel() for p in model.parameters())
+    if ret_layer_info:
+        return ops, params, layers
+    return ops, params

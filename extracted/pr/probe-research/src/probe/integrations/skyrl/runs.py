@@ -112,6 +112,15 @@ def get_config(train_config: Any) -> dict:
     return {"skyrl": scrub_unless_kept(raw, "the SkyRL config", is_job=True)}
 
 
+def get_context_limit(train_config: Any) -> int | None:
+    """The engine's context window, when the job sets one: vLLM's `max_model_len` among SkyRL's pass-through engine
+    settings (`config/config.py:1517`). Not `trainer.algorithm.max_seq_len`, a constant the loss is divided by
+    (`:1209`), nor `generator.max_input_length`, which leaves the reply out (`:1575`)."""
+    engine = getattr(getattr(train_config, "generator", None), "inference_engine", None)
+    settings = getattr(engine, "engine_init_kwargs", None)
+    return settings.get("max_model_len") if isinstance(settings, Mapping) else None
+
+
 def record_base_model(run: Any, train_config: Any) -> None:
     """The Hub model the policy starts from (`trainer.policy.model.path`, `config/config.py:207-209, 856-857`) as
     the run's `init` use, by its uri (a run token may record it). A local folder records nothing. Off with read

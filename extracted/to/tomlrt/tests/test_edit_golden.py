@@ -634,9 +634,7 @@ def test_cross_doc_table_assign_with_nested_aot() -> None:
 def test_cross_doc_table_assign_with_explicit_header_and_nested_aot() -> None:
     """Issue #108: cross-doc whole-section assignment must preserve nested AoT.
 
-    The source has an explicit ``[a]`` header (so cross-doc copy of ``a``
-    goes through ``clone_headered_layout`` rather than the implicit
-    subtree-walk branch). The body contains an AoT (``[[a.x]]``). The
+    The source has an explicit ``[a]`` header and an AoT (``[[a.x]]``). The
     AoT must survive as ``[[a.x]]`` in the destination, not be downgraded
     to two ``[a.x]`` headers (invalid TOML).
     """
@@ -852,8 +850,7 @@ def test_install_multi_component_attached_section_preserves_comments() -> None:
 
     Same root cause as #117: the multi-component install path was routing
     attached header-bearing sections through the synthesis path
-    (``attach_section_at``) instead of the clone path
-    (``clone_headered_layout``).
+    (``attach_section_at``) instead of copying the existing layout.
     """
     src = tomlrt.loads("# c\n[x]  # eol\ny = 1\n")
     dst = Document()
@@ -5869,8 +5866,7 @@ def test_reassign_nested_orphan_section_with_array_item_inline_view() -> None:
 def test_adopt_orphan_implicit_into_aot_entry_joins_entry_body() -> None:
     """An adopted dotted KV becomes part of the entry's own body.
 
-    ``adopt_private_implicit`` moves the orphan's dotted KV into the AoT
-    entry and transfers it to that entry, so it is the entry's body tail
+    Moving the orphan's dotted KV into the AoT entry makes it the body tail
     and a later append follows it. Rendered order then matches the order
     the keys were assigned in.
     """
@@ -6770,6 +6766,45 @@ def test_install_a_popped_orphan_into_its_own_descendant() -> None:
 
     assert orphan.to_dict() == {"a": {"b": {"c": 1}, "m": {"a": {"b": {"c": 1}}}}}
     out = tomlrt.dumps(doc)
+    assert _reparses(out) == doc.to_dict()
+
+
+def test_an_emptied_root_and_its_former_child_both_stay_live() -> None:
+    doc = tomlrt.loads(
+        td("""
+        [root.a]
+        b.c = 1
+
+        [root.a.e]
+        q = 1
+
+        [dest]
+        z = 0
+        """)
+    )
+    orphan = doc.pop("root")
+
+    child = orphan.pop("a")
+    doc["m0"] = child
+    doc["m1"] = orphan
+    child["x"] = 2
+    orphan["y"] = 3
+
+    out = tomlrt.dumps(doc)
+    assert out == td("""
+        [dest]
+        z = 0
+
+        [m0]
+        b.c = 1
+        x = 2
+
+        [m0.e]
+        q = 1
+
+        [m1]
+        y = 3
+        """)
     assert _reparses(out) == doc.to_dict()
 
 

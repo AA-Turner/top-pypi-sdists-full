@@ -23,6 +23,8 @@ from typing import Any, Union
 
 from .literals import (
     ActionTypeType,
+    AfterContactWorkHandlingType,
+    AfterContactWorkModeType,
     AgentAvailabilityTimerType,
     AgentStatusStateType,
     AgentStatusTypeType,
@@ -236,6 +238,7 @@ __all__ = (
     "AgentConfigOutputTypeDef",
     "AgentConfigTypeDef",
     "AgentConfigUnionTypeDef",
+    "AgentContactHandlingConfigTypeDef",
     "AgentContactReferenceTypeDef",
     "AgentFirstOutputTypeDef",
     "AgentFirstTypeDef",
@@ -1883,11 +1886,15 @@ class EmailRecipientTypeDef(TypedDict):
     DisplayName: NotRequired[str]
 
 class AfterContactWorkConfigTypeDef(TypedDict):
+    AfterContactWorkMode: NotRequired[AfterContactWorkModeType]
     AfterContactWorkTimeLimit: NotRequired[int]
 
 class DistributionTypeDef(TypedDict):
     Region: str
     Percentage: int
+
+class AgentContactHandlingConfigTypeDef(TypedDict):
+    AfterContactWorkHandling: NotRequired[AfterContactWorkHandlingType]
 
 class QueueReferenceTypeDef(TypedDict):
     Id: NotRequired[str]
@@ -9235,6 +9242,7 @@ class UpdateContactRequestTypeDef(TypedDict):
     CustomerEndpoint: NotRequired[EndpointTypeDef]
     SystemEndpoint: NotRequired[EndpointTypeDef]
     AdditionalRecipients: NotRequired[NullableAdditionalRecipientsTypeDef]
+    AgentContactHandlingConfig: NotRequired[AgentContactHandlingConfigTypeDef]
 
 class GetTrafficDistributionResponseTypeDef(TypedDict):
     TelephonyConfig: TelephonyConfigOutputTypeDef
@@ -10821,6 +10829,7 @@ class ContactTypeDef(TypedDict):
     GlobalResiliencyMetadata: NotRequired[GlobalResiliencyMetadataTypeDef]
     ContactLens: NotRequired[ContactLensTypeDef]
     VoicemailInfo: NotRequired[VoicemailInfoTypeDef]
+    AgentContactHandlingConfig: NotRequired[AgentContactHandlingConfigTypeDef]
 
 class ContactSearchSummaryPaginatorTypeDef(TypedDict):
     Arn: NotRequired[str]

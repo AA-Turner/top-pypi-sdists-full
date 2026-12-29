@@ -17,7 +17,8 @@ from pathlib import Path
 
 import pytest
 
-from shipmill import commands, domain, errors
+from shipmill import commands, domain
+from shipmill.commands import entry
 
 SRC = Path(__file__).resolve().parent.parent / "src" / "shipmill"
 
@@ -26,315 +27,12 @@ LAYERS = ("domain", "ops", "policy", "forge", "store", "host", "reconcile", "pre
 
 ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
     (
-        "shipmill.forge.gh_call",
-        "shipmill.gh_call",
-        (),
-        "gh_call.py's rules hand a gh call with no runner of its own to gh_call.run, which passes the host's"
-        " state folder to forge.call (F-5), inside a function as before the lift; removed when the old"
-        " tree's callers of gh_call.run call forge.call with the folder, 4.1 to 4.5 (F-8)",
-    ),
-    (
-        "shipmill.policy.agents",
-        "shipmill.cli_command",
-        (),
-        "the CLI's form a [product] refusal names (#236), the package root's; removed when the hint's form"
-        " moves with setup's commands, 4.5",
-    ),
-    (
-        "shipmill.commands.script_plans",
-        "shipmill.cli_command",
-        (),
-        "the CLI's form a broken direction's refusal names (#223), the package root's; removed when the hint's"
-        " form moves with setup's commands, 4.5",
-    ),
-    (
-        "shipmill.policy.settings",
-        "shipmill.cli_command",
-        (),
-        "the CLI's form of `upgrade`, which an unknown key's refusal names; removed when the hint's form moves"
-        " with setup's commands, 4.5",
-    ),
-    (
-        "shipmill.forge.product_home",
-        "shipmill.cli_command",
-        (),
-        "the CLI's form a broken direction's refusal names (#223), the package root's; removed when the hint's"
-        " form moves with setup's commands, 4.5",
-    ),
-    (
-        "shipmill.host.git",
-        "shipmill.config",
-        ("branch_in",),
-        "the `branch` a config's text sets, read with no `requires` check (#694), which `config.policy_branch`"
-        " reads too. Removed by 4.4, when the releases' readers of one key move to `policy`",
-    ),
-    (
-        "shipmill.host.checkout",
-        "shipmill.cli_command",
-        (),
-        "the same, for the checkout's own direction. Removed by 4.5",
-    ),
-    (
-        "shipmill.host.merge_base",
-        "shipmill.cli_command",
-        (),
-        "the same, for the merge gate's stop on a broken direction. Removed by 4.5",
-    ),
-    (
-        "shipmill.commands.script_retro_proposal",
-        "shipmill.cli_command",
-        (),
-        "the CLI's form a proposal's malformed pair names, the package root's; removed when the hint's form"
-        " moves with setup's commands, 4.5",
-    ),
-    (
         "shipmill.policy.legacy",
         "shipmill.refused",
         (),
         "the old reader's wrapper (spec 166 section 6): `Settings.load` and `.parse`, `AgentsConfig.parse` and"
         " `.load`, `read_prompt` and `SOAK_REMOVED` hand to it inside functions, so `policy/` holds no catalogued"
         " key. Removed by 4.6, with the old reader",
-    ),
-    *(
-        (
-            "shipmill.forge.person_reads",
-            f"shipmill.{old}",
-            names,
-            "the read token a person's read commands mint (spec 112): the App's id, its key and API, and the"
-            " tick's settling, shared with the gate and `status`. Removed when those move, 4.4 and 4.5",
-        )
-        for old, names in (("agents", ("app_id_of",)),)
-    ),
-    *(
-        (
-            "shipmill.forge.tick_read",
-            f"shipmill.{old}",
-            names,
-            "the read token of the gate's App (spec 093): the App's id, its key, its API and the minting, shared"
-            " with a session's own token. Removed when the App's module moves, 4.4 and 4.5",
-        )
-        for old, names in (("agents", ("app_id_of",)),)
-    ),
-    (
-        "shipmill.store.gates",
-        "shipmill.launchd",
-        ("SANDBOX_FLAG", "gate_repos", "loaded", "read_job"),
-        "the host's gate jobs, read from their plists as `launchd install` writes them, and the flag that"
-        " gives a job the sandbox; it imports no gate. Removed by 4.5, with setup's `launchd`",
-    ),
-    *(
-        (
-            "shipmill.forge.milestone_reads",
-            f"shipmill.{old}",
-            names,
-            "the release planner's milestone findings at the branch releases land on, which `milestones` prints"
-            " (spec 022), some imported inside the function that needs them; moved out of `status` (spec 169,"
-            " slice 20). Removed by 4.4, the releases",
-        )
-        for old, names in (
-            ("github", ("GitHub",)),
-            ("planner", ("MilestoneFinding",)),
-            ("planner", ("MilestoneMissing", "MilestoneOvertaken", "MilestoneReleased", "MilestoneWaiting")),
-            ("planner", ("Planner",)),
-            ("agents", ("app_id_of",)),
-        )
-    ),
-    *(
-        (
-            "shipmill.commands.status",
-            f"shipmill.{old}",
-            names,
-            f"{why}. Removed by {phase}",
-        )
-        for old, names, why, phase in (
-            ("cli_command", (), "the CLI's form a fix names (#236), the package root's", "4.5"),
-            ("agent_as_person", ("NAME",), "spec 012's check of agent-marked items under a person's login", "4.5"),
-            ("agent_as_person", ("Flagged",), "spec 012's check of agent-marked items under a person's login", "4.5"),
-            ("agent_as_person", ("read",), "spec 012's check of agent-marked items under a person's login", "4.5"),
-        )
-    ),
-    *(
-        (f"shipmill.{module}", f"shipmill.{old}", names, f"{why}. Removed by {phase}")
-        for module, old, names, why, phase in (
-            ("ops.host_checks", "launchd", ("label",), "the gate job's launchd label, which a fix names", "4.5"),
-            ("store.gate_job", "launchd", ("label",), "the gate job's label, which names its plist", "4.5"),
-            (
-                "store.gate_job",
-                "launchd",
-                ("gate_cli", "read_job"),
-                "the gate's own CLI's install, read from its job (S-031-17), imported inside the function",
-                "4.5, with setup's `launchd`",
-            ),
-            ("commands.factory", "cli_command", (), "the CLI's form a fix names (#236), the package root's", "4.5"),
-            ("commands.upgrade", "cli_command", (), "the CLI's form a fix names (#236), the package root's", "4.5"),
-        )
-    ),
-    (
-        "shipmill.commands.marker_render",
-        "shipmill.cli_command",
-        (),
-        "the CLI's form a refusal names (#236), the package root's, as `policy.agents` reads it. Removed by 4.5",
-    ),
-    (
-        "shipmill.ops.item_answer",
-        "shipmill.cli_command",
-        (),
-        "the CLI's form a refusal names (#236), the package root's, as `policy.agents` reads it. Removed by 4.5",
-    ),
-    *(
-        ("shipmill.commands.gate", f"shipmill.{old}", names, f"{why}. Removed by {phase}")
-        for old, names, why, phase in (
-            ("agents", ("app_id_of", "gh_identity_of"), "whether the repo's config lets the gate write (D-14)", "4.5"),
-            ("commands.script_pr__gate", ("listing_verdicts",), "the merge gate's verdicts of a listing", "4.6"),
-            (
-                "commands.state_watch",
-                ("gate_read",),
-                "a tier's or the sweep's read, no child started (S-148-10)",
-                "4.6",
-            ),
-            ("github", ("GhCli", "WriteThrough"), "the proposals' issues, written as the App (spec 047)", "4.5"),
-            ("launchd", ("gate_cli", "read_job"), "the version the gate's job runs", "4.5"),
-            ("refused", (), "a refused key's records (spec 052)", "4.6"),
-        )
-    ),
-    (
-        "shipmill.commands.item_read",
-        "shipmill.state.triage",
-        ("LiveWork", "roles_table"),
-        "the reads that tell accepted work (spec 165) and the roles as the triage rules take them, imported inside the"
-        " function that sets the rules. Removed by 4.6, with the old tree",
-    ),
-    (
-        "shipmill.store.plugin_pin",
-        "shipmill.bundle",
-        ("skills_dir",),
-        "the shipped skills' folder, beside which the plugin's plugin.json names its release. Removed by 4.5, setup",
-    ),
-    *(
-        (
-            module,
-            "shipmill.cli_command",
-            (),
-            "the CLI's form a refusal names (#236), as `ops.item_answer`. Removed by 4.5",
-        )
-        for module in (
-            "shipmill.ops.effect",
-            "shipmill.ops.permission_issue",
-            "shipmill.ops.relay",
-            "shipmill.ops.decision_answer",
-            "shipmill.ops.decision_ask",
-            "shipmill.ops.decision_decide",
-            "shipmill.ops.decision_note",
-            "shipmill.ops.decision_veto",
-            "shipmill.ops.direction_edit",
-            "shipmill.ops.moves",
-            "shipmill.ops.opportunity_moves",
-            "shipmill.ops.project_moves",
-            "shipmill.ops.rubric_edit",
-            "shipmill.commands.review_show",
-            "shipmill.ops.label_move",
-            "shipmill.ops.text_write",
-            "shipmill.ops.progress",
-            "shipmill.ops.claim",
-            "shipmill.ops.readings",
-            "shipmill.ops.pr_open",
-            "shipmill.ops.pull_rules",
-            "shipmill.ops.spec_open",
-            "shipmill.ops.spec_adopt",
-            "shipmill.ops.link",
-            "shipmill.ops.wait",
-            "shipmill.ops.project_check",
-            "shipmill.ops.pool_record",
-            "shipmill.ops.pool_take",
-            "shipmill.ops.merge",
-            "shipmill.forge.writer",
-            "shipmill.forge.gh_merge",
-            "shipmill.forge.gh_landing",
-            "shipmill.forge.gh_product",
-            "shipmill.forge.app_installation",
-            "shipmill.forge.person_login",
-            "shipmill.host.app_key",
-            "shipmill.commands.gh",
-        )
-    ),
-    (
-        "shipmill.commands.app__token",
-        "shipmill.agents",
-        ("identity_choices",),
-        "the three choices of whom agents write as, which `--check` names as a refused write does. Removed by 4.6,"
-        " with the old tree",
-    ),
-    (
-        "shipmill.commands.gh",
-        "shipmill.UVX",
-        (),
-        "the pinned CLI a refused merge's fix names (S-154-2), the package root's. Removed by 4.5, with its form",
-    ),
-    (
-        "shipmill.commands.gh",
-        "shipmill.refused",
-        (),
-        "the config's refused keys, said once per command with those the old reader says. Removed by 4.6, with it",
-    ),
-    (
-        "shipmill.commands.gh",
-        "shipmill.github",
-        ("GhCli", "find_gh"),
-        "gh found on PATH, and the reads of the pull request a merge names and of who decided it. Removed by 4.4,"
-        " with the last caller of `GhCli`",
-    ),
-    *(
-        ("shipmill.forge.writer", f"shipmill.{old}", names, f"{why}. Removed by {phase}")
-        for old, names, why, phase in (
-            (
-                "agents",
-                ("GhIdentity", "gh_identity_of", "identity_choices"),
-                "whom the repo's config lets agents write as (specs 012 and 037), read by the old reader",
-                "4.5, with setup's commands",
-            ),
-        )
-    ),
-    (
-        "shipmill.ops.landing",
-        "shipmill.cli_command",
-        (),
-        "the command as this shipmill was started, in a row's fix. Removed by 4.5, with `doctor`",
-    ),
-    (
-        "shipmill.ops.landing",
-        "shipmill.land_job",
-        ("LOCAL_LAND", "REFRESH"),
-        "the local copy of the land job (spec 121). Removed by 4.5, with `init`, whose slice moves the module",
-    ),
-    (
-        "shipmill.ops.upgrade_apply",
-        "shipmill.land_job",
-        ("LOCAL_LAND", "calls_local_land", "text"),
-        "the local copy of the land job, which `workflows-major` writes anew. Removed by 4.5, with `init`",
-    ),
-    (
-        "shipmill.policy.upgrade_catalogue",
-        "shipmill.UVX",
-        (),
-        "the pinned command in an upgrade's text. Removed by 4.6, with the package's own names",
-    ),
-    (
-        "shipmill.policy.upgrade_issue",
-        "shipmill.UVX",
-        (),
-        "the pinned command in an upgrade issue. Removed by 4.6, with the package's own names",
-    ),
-    (
-        "shipmill.forge.item_hub",
-        "shipmill.github",
-        ("comment_edited", "commented", "created", "item_closed", "write_answer"),
-        "how GitHub's answer to a write reads, which `GhCli`'s own writes read too. Removed by 4.4, the releases",
-    ),
-    (
-        "shipmill.forge.pool_hub",
-        "shipmill.github",
-        ("item_closed",),
-        "how GitHub gives an issue's close, as `forge.item_hub` reads it. Removed by 4.4, the releases",
     ),
     (
         "shipmill.commands.entry",
@@ -343,111 +41,24 @@ ALLOWED: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
         "the entry point hands a command that hasn't moved to `cli.run`, imported inside the function so a moved"
         " command never loads it (D-224 (5)). Removed by 4.6, with the old CLI",
     ),
-    (
-        "shipmill.host.change_base",
-        "shipmill.cli_command",
-        (),
-        "the CLI's form the refusal of a broken REVIEW.md or a missing ref names. Removed when the hint's form"
-        " moves with setup's commands, 4.5",
-    ),
-    (
-        "shipmill.commands.ruleset",
-        "shipmill.cli_command",
-        (),
-        "the CLI's form of `init`, which a missing release workflow's refusal names. Removed by 4.5, setup",
-    ),
-    (
-        "shipmill.ops.area_record",
-        "shipmill.github",
-        ("AuthoredIssue", "Deployment", "DeploymentState", "DeploymentStatus"),
-        "the incident and deployment records `GhCli` returns. Removed by 4.4, with operate",
-    ),
-    (
-        "shipmill.ops.area_record",
-        "shipmill.release_marks",
-        ("incident",),
-        "the incident pair's reader, which operate writes and reads. Removed by 4.4, with operate",
-    ),
-    (
-        "shipmill.ops.spec_approval",
-        "shipmill.github",
-        ("Missing",),
-        "the 404 `GhCli` raises for an issue that is gone. Removed by 4.4, with the last caller of `GhCli`",
-    ),
-    (
-        "shipmill.commands.decide_classify",
-        "shipmill.github",
-        ("GhCli",),
-        "the pull request's and the production record's reads. Removed by 4.4, with operate's",
-    ),
-    (
-        "shipmill.commands.decide_record",
-        "shipmill.github",
-        ("GhCli",),
-        "the incidents' and deployments' reads, which operate makes too. Removed by 4.4, with operate",
-    ),
-    (
-        "shipmill.forge.product_gh",
-        "shipmill.plugin_pin",
-        ("plugin_version",),
-        "the release the plugin pins, whose `gh --product` reads the product's other repos (spec"
-        " 065). Removed by 4.5, setup and the rest",
-    ),
-    (
-        "shipmill.commands.state_watch",
-        "shipmill.bundle",
-        ("skills_dir",),
-        "the shipped skills' folder, whose scripts a row's fix names and whose names a shadowing copy has. Removed"
-        " by 4.5, setup and the rest",
-    ),
-    (
-        "shipmill.commands.state_setup",
-        "shipmill.bundle",
-        ("skills_dir",),
-        "the shipped skills' folder, whose names an [agents] prompt may call. Removed by 4.5, setup and the rest",
-    ),
-    (
-        "shipmill.commands.state_watch",
-        "shipmill.release_marks",
-        ("incident", "proposal"),
-        "the pairs an incident's and a proposal's body opens with, whose writers it holds too. Removed by 4.4, the"
-        " releases",
-    ),
-    (
-        "shipmill.commands.state_watch",
-        "shipmill.script_commands",
-        ("CHAINS_SCRIPT", "TRENDS_SCRIPT", "child_failure"),
-        "why a child command failed, and the scripts' paths a row's fix names. Removed by 4.6, with the old CLI",
-    ),
-    (
-        "shipmill.commands.state_watch",
-        "shipmill.thread_output",
-        ("Pool", "captured"),
-        "a thread's own output, for the scripts the watch still runs in this process. Removed by 4.6, with the"
-        " last of them",
-    ),
-    (
-        "shipmill.forge.fleet_reads",
-        "shipmill.plugin_pin",
-        ("shipmill_cli",),
-        "the CLI the plugin pins, which reads a clone's roles (#1409). Removed by 4.5, setup",
-    ),
-    (
-        "shipmill.forge.fleet_reads",
-        "shipmill.script_commands",
-        ("SCRIPT", "STATE", "child", "child_failure"),
-        "the command line of a shipmill command run in a child, and why one failed. Removed by 4.6, with the old CLI",
-    ),
 )
 """`(v2 module, old module, names, reason)`: an old flat module a v2 module still imports, each
 named with the phase that removes it (spec 166 section 3)"""
+
+PACKAGE_NAMES = frozenset({"shipmill.cli_command", "shipmill.UVX"})
+"""How a hint names the CLI, which stays in the package's `__init__.py` (spec 175 section 1): every layer but
+`domain` may import the two"""
 
 RE_ALLOWED: tuple[tuple[str, str], ...] = (
     ("shipmill.domain.release.branch_rules", "a ruleset's ref patterns, a fnmatch GitHub defines (spec 054)"),
     ("shipmill.domain.release.caller", "the calling workflow's text, a file of the repository (specs 050, 054)"),
     ("shipmill.domain.release.command_kind", "a workflow step's shell commands, a file's (spec 080)"),
     ("shipmill.domain.release.deploy_runner", "a deploy workflow's text, a file of the repository"),
+    ("shipmill.domain.release.land_job", "the land job's copy, a workflow file of the repository (spec 121)"),
     ("shipmill.domain.release.workflow_pin", "the major version a `uses:` line pins (S-175-12)"),
+    ("shipmill.policy.callers", "a runner's label, and the CI file's name a workflow holds"),
+    ("shipmill.policy.starting_config", "the config's lines, which `init --operate` adds to in place"),
+    ("shipmill.policy.ticks", "the crons of a workflow file (spec 015)"),
     ("shipmill.policy.upgrade", "an upgrade's id, and a bare TOML key"),
     ("shipmill.policy.upgrade_edit", "the config's lines, which an upgrade edits in place (spec 014)"),
     ("shipmill.forge.branch_rules", "gh's own words for a 404 or a 403 on a branch's rules (spec 054)"),
@@ -493,6 +104,11 @@ RE_ALLOWED: tuple[tuple[str, str], ...] = (
     ("shipmill.host.git", "git's own text: its errors, a subject's `(#N)`, the branch `git ls-remote --symref` names"),
     ("shipmill.host.pull_branch", "the branch `git ls-remote --symref` names (#1091)"),
     (
+        "shipmill.commands._doctor.texts",
+        "a workflow file's triggers, jobs and calls; the watch's versions row; gitleaks' version line; an [agents]"
+        " prompt's words (D-232)",
+    ),
+    (
         "shipmill.commands._state_setup.texts",
         "files of the repo: a workflow's keys, an [agents] prompt's skill calls, a rules file's lines (spec 175)",
     ),
@@ -508,6 +124,19 @@ RE_ALLOWED: tuple[tuple[str, str], ...] = (
     ("shipmill.ops.changelog_guard", "a branch's name that names a fragment"),
     ("shipmill.domain.release.changelog", "a CHANGELOG's headings and links, a repo file and not GitHub text"),
     ("shipmill.domain.release.version_text", "a version file's one line that holds the version"),
+    ("shipmill.domain.release.milestone_goal", "a spec file's title, status and issues, a repo file (spec 022)"),
+    ("shipmill.domain.release.plan", "the login `plan --actor` takes, GitHub's or an enterprise's (D-49)"),
+    ("shipmill.domain.release.health", "an environment's answer: what an incident's excerpt hides of it"),
+    (
+        "shipmill.domain.release.answers",
+        "a probe's answer, and a pull request's `Changes answers:` line, a person's own words (spec 084)",
+    ),
+    ("shipmill.forge.operate_gh", "gh's run URL, and GitHub's error for a branch that isn't there"),
+    ("shipmill.domain.release.workflow_run", "the workflow file's name in the runner's GITHUB_WORKFLOW_REF"),
+    ("shipmill.ops.release_land", "git's error of a push the branch's rules refused (S-054-9)"),
+    ("shipmill.ops.publish_wait", "the run's id in the URL gh prints for a workflow it started (D-50)"),
+    ("shipmill.forge.land_gh", "the run's URL in what gh prints for a workflow it started (D-50)"),
+    ("shipmill.forge.release_reads", "GitHub's GraphQL error for a milestone's item that is gone"),
     ("shipmill.host.gitleaks", "gitleaks' version line (S-081-7)"),
     ("shipmill.forge.triage_answers", "GitHub's GraphQL errors: a field its schema lacks, an alias that is gone"),
     ("shipmill.host.sandbox", "a settings file's permission rules, an allowlist's entries"),
@@ -666,10 +295,7 @@ STARTS_ALLOWED: tuple[tuple[str, str, str], ...] = (
         "a child script whose gh calls go through `forge.gh_call`. Removed by 4.6, with the last of them",
     ),
     ("shipmill.forge.gate_gh", "tool_run", "`uvx shipmill` at a pinned version. Removed by 4.6, with the old tree"),
-    ("shipmill.store.gate_job", "host_run", "launchctl and sysctl. Removed by 4.5, with setup's `launchd`"),
-    ("shipmill.store.gates", "origin_repo", "a gate checkout's origin. Removed by 4.5, with setup's `launchd`"),
     ("shipmill.store.watch_host", "answer_version", "`<program> --version`. Removed by 4.5, setup"),
-    ("shipmill.store.watch_host", "launchctl_print", "launchctl. Removed by 4.5, with setup's `launchd`"),
 )
 """`(module, function, reason)`: the v2 functions outside `host` that start a process other than gh. The
 list only shrinks: an entry whose function starts none fails (D-237)"""
@@ -694,11 +320,13 @@ AREA_MAY_IMPORT: dict[str, frozenset[str]] = {
     "items": frozenset({"marks"}),
     "gate": frozenset({"items", "release"}),
     "measures": frozenset({"marks", "items"}),
-    "release": frozenset(),
+    "release": frozenset({"marks", "items"}),
 }
 """The areas each area imports beside itself and the base (spec 170 section 2): the item's
 readers read marks; `gate_records` names a holder, a step and a version; `measured` reads
-`agent_marker`, `deciders` reads `label_registry` and `weekly` reads `plan_section`. A row grows
+`agent_marker`, `deciders` reads `label_registry` and `weekly` reads `plan_section`; a release waits on
+a veto's and a proposal's marks and on a milestone's items, their labels and references (spec 174,
+slice 4). A row grows
 only in a pull request that says why, and a row's area no import uses fails, as `ALLOWED`'s
 entries do"""
 
@@ -1002,6 +630,8 @@ def violations(
                 found.append(f"{where}: {pure} module {imp.module} imports {imp.target}")
             if not under(imp.target, ("shipmill",)):
                 continue
+            if imp.target in PACKAGE_NAMES and layer != "domain":
+                continue
             parts = imp.target.split(".")
             top = parts[1] if len(parts) > 1 else ""
             taken = helpers_taken(imp)
@@ -1166,14 +796,10 @@ def test_s166_1_the_packages_exist() -> None:
         assert (SRC / package / "__init__.py").is_file(), package
 
 
-def test_s166_7_release_error_is_the_domain_error_base() -> None:
-    """S-166-7 (A-1): `errors.ReleaseError` is `domain.ShipmillError`, so every `except
-    ReleaseError` catches it, and no v2 module imports `errors`"""
-    assert errors.ReleaseError is domain.ShipmillError
-    error = errors.ReleaseError("bad", fix="run this")
+def test_s166_7_the_domain_holds_the_error_base() -> None:
+    """S-166-7 (A-1): the one error base is `domain.ShipmillError`, with its fix"""
+    error = domain.ShipmillError("bad", fix="run this")
     assert (str(error), error.fix) == ("bad", "run this")
-    for path in v2_files(SRC):
-        assert not [imp for imp in imports(SRC, path) if under(imp.target, ("shipmill.errors",))], path
 
 
 @pytest.mark.parametrize(
@@ -1251,7 +877,7 @@ def test_s166_3_a_domain_module_importing_domain_passes(tmp_path: Path) -> None:
         ("ops/base.py", "from shipmill.forge import call\n", "ops module shipmill.ops.base imports shipmill.forge"),
         ("ops/base.py", "from shipmill.store import Kept\n", "ops module shipmill.ops.base imports shipmill.store"),
         ("ops/base.py", "from shipmill import views\n", "ops module shipmill.ops.base imports shipmill.views"),
-        ("ops/base.py", "from shipmill import operations\n", "imports the old module shipmill.operations"),
+        ("ops/base.py", "from shipmill import refused\n", "imports the old module shipmill.refused"),
         (
             "forge/reads.py",
             "from shipmill.ops import Refused\n",
@@ -1446,7 +1072,7 @@ def test_s166_6_present_is_on_neither_list() -> None:
         ("commands/a.py", "from shipmill.commands.entry import execute\n", "taking the runner"),
         ("views/a.py", "from shipmill.commands.b import read\n", "taking read"),
         ("views/a.py", "from shipmill.commands import b\n", "taking more than a result type"),
-        ("commands/entry.py", "from shipmill import launchd\n", "imports the old module shipmill.launchd"),
+        ("commands/entry.py", "from shipmill import land\n", "imports the old module shipmill.land"),
     ],
 )
 def test_s169_8_a_command_or_a_view_importing_outside_its_rule_fails(
@@ -1685,6 +1311,7 @@ AREA_TREE = {
     "domain/measures/weekly.py": "from shipmill.domain.items import item\nfrom shipmill.domain import marks\n",
     "domain/release/__init__.py": DOCSTRING,
     "domain/release/version.py": "from shipmill.domain.grammar import SEMVER\n",
+    "domain/release/plan.py": "from shipmill.domain.items import step\nfrom shipmill.domain.marks import codec\n",
 }
 """A `domain/` with the base and five areas, each row of `AREA_MAY_IMPORT` used once"""
 
@@ -1749,7 +1376,7 @@ def test_s170_1_a_flat_module_a_package_in_an_area_or_an_importing_init_fails(
         ),
         ("domain/items/step.py", "from shipmill.domain.gate import gate_records\n", "items module"),
         ("domain/items/step.py", "from shipmill.domain.release.version import V\n", "imports the area release"),
-        ("domain/release/version.py", "from shipmill.domain.items import step\n", "release module"),
+        ("domain/release/version.py", "from shipmill.domain.gate import gate_records\n", "release module"),
         ("domain/gate/claim.py", "from shipmill.domain.marks import codec\n", "gate module"),
         ("domain/measures/drift.py", "from shipmill.domain.gate.gate_records import R\n", "measures module"),
         (
@@ -1771,8 +1398,8 @@ def test_s170_2_a_base_module_or_an_area_importing_beyond_its_row_fails(
 def test_s170_2_a_row_no_import_uses_fails(tmp_path: Path) -> None:
     """S-170-2: a row's area no import of the row's area uses fails, as `ALLOWED`'s entries do"""
     root = tree(tmp_path, AREA_TREE)
-    assert area_faults(root, may_import=AREA_MAY_IMPORT | {"release": frozenset({"marks"})}) == [
-        "AREA_MAY_IMPORT row release names marks, which no import of release uses"
+    assert area_faults(root, may_import=AREA_MAY_IMPORT | {"marks": frozenset({"release"})}) == [
+        "AREA_MAY_IMPORT row marks names release, which no import of marks uses"
     ]
     (root / "domain" / "gate" / "gate_records.py").write_text("from shipmill.domain.items.step import Step\n")
     assert area_faults(root) == ["AREA_MAY_IMPORT row gate names release, which no import of gate uses"]
@@ -1819,12 +1446,80 @@ def test_s173_36_the_modules_the_phase_deletes_are_gone() -> None:
 
 # proves: S-173-37
 def test_s173_37_the_golden_files_and_the_old_ticks_cases_are_gone_and_the_page_has_the_measures() -> None:
-    """`tests/test_v2_cases.py` holds that each case of `docs/v2-cases/gate.md` names a test that exists"""
     root = Path(__file__).resolve().parent.parent
     assert [name for name in ("tick_cases.py", "golden/gate") if (root / "tests" / name).exists()] == []
     page = (root / "docs" / "v2-architecture.md").read_text(encoding="utf-8")
     size = page.split("## 5. Estimate and risks", 1)[1].split("### Risks", 1)[0]
     assert "| 4.3 gate and tick, spec 173 | 31 | 89,763 | 25,331 | 20,944 and 17,933 |" in size
+
+
+# proves: S-175-26
+def test_s175_26_every_command_moved_but_two_and_only_the_entry_and_the_old_reader_reach_the_old_tree() -> None:
+    old = {("deprecations",), ("script", "gh-call")}
+    assert set(entry.LEFT) == old and not old & set(commands.MOVED)
+    assert {path.stem for path in (SRC / "commands").glob("[a-z]*.py")} - commands.NOT_COMMANDS == set(
+        commands.MOVED.values()
+    )
+    assert [taken[:2] for taken in ALLOWED] == [
+        ("shipmill.policy.legacy", "shipmill.refused"),
+        ("shipmill.commands.entry", "shipmill.cli"),
+    ]
+
+
+def test_s175_26_every_layer_but_domain_may_name_the_cli(tmp_path: Path) -> None:
+    text = "from shipmill import UVX, cli_command\n"
+    assert violations(tree(tmp_path / "ops", {"ops/a.py": text}), (), (), ()) == []
+    assert len(violations(tree(tmp_path / "domain", {"domain/a.py": text}), (), (), ())) == 2
+
+
+OLD_READER = {"Settings": ("load", "parse"), "Policy": ("load", "parse"), "AgentsConfig": ("load", "parse")}
+"""The settings types' own readers, which `policy.legacy` hands to `refused` (spec 166 section 6)"""
+
+
+def old_reads(tree: ast.AST) -> list[str]:
+    """The calls of the old settings reader in a module: a settings type's own `load` or `parse`, and
+    `SOAK_REMOVED`, a line of its catalogue"""
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in OLD_READER.get("".join(dotted(node.value)[-1:]), ()):
+            found.append(ast.unparse(node))
+        elif isinstance(node, ast.Name | ast.Attribute) and ast.unparse(node).endswith("SOAK_REMOVED"):
+            found.append("SOAK_REMOVED")
+    return found
+
+
+# proves: S-175-27
+def test_s175_27_no_v2_module_calls_the_old_settings_reader() -> None:
+    calls = {module_name(SRC, path): old_reads(ast.parse(path.read_text(encoding="utf-8"))) for path in v2_files(SRC)}
+    assert {module: found for module, found in calls.items() if found} == {"shipmill.policy": ["SOAK_REMOVED"]}
+    assert old_reads(ast.parse("policy.Settings.parse(raw, where)\nAgentsConfig.load(root)")) == [
+        "policy.Settings.parse",
+        "AgentsConfig.load",
+    ]
+
+
+# proves: S-175-30
+def test_s175_30_the_page_measures_the_phase() -> None:
+    page = (Path(__file__).resolve().parent.parent / "docs" / "v2-architecture.md").read_text(encoding="utf-8")
+    size = page.split("## 5. Estimate and risks", 1)[1].split("### Risks", 1)[0]
+    assert "| 4.5 setup and the rest, spec 175 | 8 | 25,255 | 22,624 | 19,593 and 17,137 |" in size
+
+
+# What spec 174's section 4 lists as deleted in the phase
+RELEASE_MODULES = (
+    *("planner", "land", "propose", "stamp", "changelog", "fragments", "milestones", "veto", "release_marks"),
+    *("operate", "downstream", "ruleset", "workflows", "scripts/changelog_guard", "scripts/release_ready"),
+)
+
+
+# proves: S-174-19
+def test_s174_19_no_entry_waits_on_the_releases_their_modules_are_gone_and_the_page_measures_them() -> None:
+    assert [entry[:2] for entry in ALLOWED if re.search(r"\b4\.4\b", entry[3])] == []
+    old = Path(__file__).resolve().parent.parent / "src" / "shipmill"
+    assert [name for name in RELEASE_MODULES if (old / f"{name}.py").exists() or (old / name).is_dir()] == []
+    page = (Path(__file__).resolve().parent.parent / "docs" / "v2-architecture.md").read_text(encoding="utf-8")
+    size = page.split("## 5. Estimate and risks", 1)[1].split("### Risks", 1)[0]
+    assert "| 4.4 release workflows, spec 174 | 6 | 12,170 | 8,293 | 8,753 and 7,046 |" in size
 
 
 # -- S-173-4: `host`, D-237's rules -------------------------------------------------------------

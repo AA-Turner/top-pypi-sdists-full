@@ -114,10 +114,23 @@ GetEntitySubscriptionType = Union[
         "stripe",
         "revenuecat",
         "quartz",
+        "aws",
     ],
     UnrecognizedStr,
 ]
 r"""The billing processor that bills this plan."""
+
+
+GetEntitySubscriptionOfferStatus = Union[
+    Literal[
+        "creating",
+        "draft",
+        "sent",
+        "failed",
+    ],
+    UnrecognizedStr,
+]
+r"""The status of the marketplace private offer."""
 
 
 class GetEntitySubscriptionProcessorTypedDict(TypedDict):
@@ -125,6 +138,14 @@ class GetEntitySubscriptionProcessorTypedDict(TypedDict):
     r"""The billing processor that bills this plan."""
     store: NotRequired[Nullable[str]]
     r"""The store a RevenueCat plan was bought through, uppercased as in RevenueCat webhooks (e.g. PLAY_STORE). Returned only with expand=processor.store; null when unknown or not a RevenueCat plan."""
+    offer_id: NotRequired[Nullable[str]]
+    r"""The AWS Marketplace private offer ID stored on this plan, or null when none."""
+    agreement_id: NotRequired[Nullable[str]]
+    r"""The AWS Marketplace agreement ID stored on this plan, or null while pending."""
+    offer_status: NotRequired[Nullable[GetEntitySubscriptionOfferStatus]]
+    r"""The AWS Marketplace offer status for a pending plan, or null once the plan is active."""
+    failure_reason: NotRequired[str]
+    r"""Why the AWS Marketplace offer failed, when offer_status is failed."""
 
 
 class GetEntitySubscriptionProcessor(BaseModel):
@@ -134,10 +155,24 @@ class GetEntitySubscriptionProcessor(BaseModel):
     store: OptionalNullable[str] = UNSET
     r"""The store a RevenueCat plan was bought through, uppercased as in RevenueCat webhooks (e.g. PLAY_STORE). Returned only with expand=processor.store; null when unknown or not a RevenueCat plan."""
 
+    offer_id: OptionalNullable[str] = UNSET
+    r"""The AWS Marketplace private offer ID stored on this plan, or null when none."""
+
+    agreement_id: OptionalNullable[str] = UNSET
+    r"""The AWS Marketplace agreement ID stored on this plan, or null while pending."""
+
+    offer_status: OptionalNullable[GetEntitySubscriptionOfferStatus] = UNSET
+    r"""The AWS Marketplace offer status for a pending plan, or null once the plan is active."""
+
+    failure_reason: Optional[str] = None
+    r"""Why the AWS Marketplace offer failed, when offer_status is failed."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["store"])
-        nullable_fields = set(["store"])
+        optional_fields = set(
+            ["store", "offer_id", "agreement_id", "offer_status", "failure_reason"]
+        )
+        nullable_fields = set(["store", "offer_id", "agreement_id", "offer_status"])
         serialized = handler(self)
         m = {}
 
@@ -315,10 +350,23 @@ GetEntityPurchaseType = Union[
         "stripe",
         "revenuecat",
         "quartz",
+        "aws",
     ],
     UnrecognizedStr,
 ]
 r"""The billing processor that bills this plan."""
+
+
+GetEntityPurchaseOfferStatus = Union[
+    Literal[
+        "creating",
+        "draft",
+        "sent",
+        "failed",
+    ],
+    UnrecognizedStr,
+]
+r"""The status of the marketplace private offer."""
 
 
 class GetEntityPurchaseProcessorTypedDict(TypedDict):
@@ -326,6 +374,14 @@ class GetEntityPurchaseProcessorTypedDict(TypedDict):
     r"""The billing processor that bills this plan."""
     store: NotRequired[Nullable[str]]
     r"""The store a RevenueCat plan was bought through, uppercased as in RevenueCat webhooks (e.g. PLAY_STORE). Returned only with expand=processor.store; null when unknown or not a RevenueCat plan."""
+    offer_id: NotRequired[Nullable[str]]
+    r"""The AWS Marketplace private offer ID stored on this plan, or null when none."""
+    agreement_id: NotRequired[Nullable[str]]
+    r"""The AWS Marketplace agreement ID stored on this plan, or null while pending."""
+    offer_status: NotRequired[Nullable[GetEntityPurchaseOfferStatus]]
+    r"""The AWS Marketplace offer status for a pending plan, or null once the plan is active."""
+    failure_reason: NotRequired[str]
+    r"""Why the AWS Marketplace offer failed, when offer_status is failed."""
 
 
 class GetEntityPurchaseProcessor(BaseModel):
@@ -335,10 +391,24 @@ class GetEntityPurchaseProcessor(BaseModel):
     store: OptionalNullable[str] = UNSET
     r"""The store a RevenueCat plan was bought through, uppercased as in RevenueCat webhooks (e.g. PLAY_STORE). Returned only with expand=processor.store; null when unknown or not a RevenueCat plan."""
 
+    offer_id: OptionalNullable[str] = UNSET
+    r"""The AWS Marketplace private offer ID stored on this plan, or null when none."""
+
+    agreement_id: OptionalNullable[str] = UNSET
+    r"""The AWS Marketplace agreement ID stored on this plan, or null while pending."""
+
+    offer_status: OptionalNullable[GetEntityPurchaseOfferStatus] = UNSET
+    r"""The AWS Marketplace offer status for a pending plan, or null once the plan is active."""
+
+    failure_reason: Optional[str] = None
+    r"""Why the AWS Marketplace offer failed, when offer_status is failed."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["store"])
-        nullable_fields = set(["store"])
+        optional_fields = set(
+            ["store", "offer_id", "agreement_id", "offer_status", "failure_reason"]
+        )
+        nullable_fields = set(["store", "offer_id", "agreement_id", "offer_status"])
         serialized = handler(self)
         m = {}
 
@@ -1572,6 +1642,7 @@ GetEntityProcessorType = Union[
         "stripe",
         "revenuecat",
         "quartz",
+        "aws",
     ],
     UnrecognizedStr,
 ]

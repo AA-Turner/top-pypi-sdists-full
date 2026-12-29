@@ -52,6 +52,7 @@ from .literals import (
     GeneratedTemplateStatusType,
     GeneratedTemplateUpdateReplacePolicyType,
     HandlerErrorCodeType,
+    HookCategoryType,
     HookFailureModeType,
     HookStatusType,
     HookTargetActionType,
@@ -94,6 +95,7 @@ from .literals import (
     StackSetOperationStatusType,
     StackSetStatusType,
     StackStatusType,
+    StageStatusType,
     TemplateFormatType,
     TemplateStageType,
     ThirdPartyTypeType,
@@ -151,6 +153,7 @@ __all__ = (
     "DeleteStackInstancesInputTypeDef",
     "DeleteStackInstancesOutputTypeDef",
     "DeleteStackSetInputTypeDef",
+    "DeleteTypePolicyInputTypeDef",
     "DeploymentConfigTypeDef",
     "DeploymentTargetsOutputTypeDef",
     "DeploymentTargetsTypeDef",
@@ -234,6 +237,8 @@ __all__ = (
     "GetTemplateOutputTypeDef",
     "GetTemplateSummaryInputTypeDef",
     "GetTemplateSummaryOutputTypeDef",
+    "GetTypePolicyInputTypeDef",
+    "GetTypePolicyOutputTypeDef",
     "HookResultSummaryTypeDef",
     "HookTargetTypeDef",
     "ImportStacksToStackSetInputTypeDef",
@@ -312,11 +317,16 @@ __all__ = (
     "PropertyDifferenceTypeDef",
     "PublishTypeInputTypeDef",
     "PublishTypeOutputTypeDef",
+    "PutTypePolicyInputTypeDef",
     "RecordHandlerProgressInputTypeDef",
+    "RegionalStackInstancesDeploymentTypeDef",
+    "RegionalStagesTypeDef",
+    "RegionalStatusDetailTypeDef",
     "RegisterPublisherInputTypeDef",
     "RegisterPublisherOutputTypeDef",
     "RegisterTypeInputTypeDef",
     "RegisterTypeOutputTypeDef",
+    "RemoveAliasInputTypeDef",
     "RequiredActivatedTypeTypeDef",
     "ResourceChangeDetailTypeDef",
     "ResourceChangeTypeDef",
@@ -330,6 +340,7 @@ __all__ = (
     "ResourceTargetDefinitionTypeDef",
     "ResourceToImportTypeDef",
     "ResponseMetadataTypeDef",
+    "RoleProvisioningTypeDef",
     "RollbackConfigurationOutputTypeDef",
     "RollbackConfigurationTypeDef",
     "RollbackConfigurationUnionTypeDef",
@@ -341,6 +352,7 @@ __all__ = (
     "ScanFilterUnionTypeDef",
     "ScannedResourceIdentifierTypeDef",
     "ScannedResourceTypeDef",
+    "SetAliasInputTypeDef",
     "SetStackPolicyInputTypeDef",
     "SetTypeConfigurationInputTypeDef",
     "SetTypeConfigurationOutputTypeDef",
@@ -355,6 +367,7 @@ __all__ = (
     "StackInstanceResourceDriftsSummaryTypeDef",
     "StackInstanceSummaryTypeDef",
     "StackInstanceTypeDef",
+    "StackInstancesDeploymentTypeDef",
     "StackRefactorActionTypeDef",
     "StackRefactorSummaryTypeDef",
     "StackResourceDetailTypeDef",
@@ -376,6 +389,7 @@ __all__ = (
     "StackSetTypeDef",
     "StackSummaryTypeDef",
     "StackTypeDef",
+    "StagesTypeDef",
     "StartResourceScanInputTypeDef",
     "StartResourceScanOutputTypeDef",
     "StopStackSetOperationInputTypeDef",
@@ -583,6 +597,15 @@ class DeleteGeneratedTemplateInputTypeDef(TypedDict):
 class DeleteStackSetInputTypeDef(TypedDict):
     StackSetName: str
     CallAs: NotRequired[CallAsType]
+
+
+DeleteTypePolicyInputTypeDef = TypedDict(
+    "DeleteTypePolicyInputTypeDef",
+    {
+        "Type": RegistryTypeType,
+        "TypeName": str,
+    },
+)
 
 
 class DeploymentTargetsOutputTypeDef(TypedDict):
@@ -868,6 +891,15 @@ class WarningsTypeDef(TypedDict):
     UnrecognizedResourceTypes: NotRequired[list[str]]
 
 
+GetTypePolicyInputTypeDef = TypedDict(
+    "GetTypePolicyInputTypeDef",
+    {
+        "Type": RegistryTypeType,
+        "TypeName": str,
+    },
+)
+
+
 class HookResultSummaryTypeDef(TypedDict):
     HookResultId: NotRequired[str]
     InvocationPoint: NotRequired[Literal["PRE_PROVISION"]]
@@ -882,6 +914,7 @@ class HookResultSummaryTypeDef(TypedDict):
     TargetId: NotRequired[str]
     TypeArn: NotRequired[str]
     HookExecutionTarget: NotRequired[str]
+    HookCategory: NotRequired[HookCategoryType]
 
 
 class ListChangeSetsInputTypeDef(TypedDict):
@@ -914,6 +947,7 @@ class ListHookResultsInputTypeDef(TypedDict):
     TypeArn: NotRequired[str]
     Status: NotRequired[HookStatusType]
     NextToken: NotRequired[str]
+    HookCategory: NotRequired[HookCategoryType]
 
 
 class ListImportsInputTypeDef(TypedDict):
@@ -1148,6 +1182,14 @@ PublishTypeInputTypeDef = TypedDict(
         "PublicVersionNumber": NotRequired[str],
     },
 )
+PutTypePolicyInputTypeDef = TypedDict(
+    "PutTypePolicyInputTypeDef",
+    {
+        "Type": RegistryTypeType,
+        "TypeName": str,
+        "PolicyDocument": str,
+    },
+)
 
 
 class RecordHandlerProgressInputTypeDef(TypedDict):
@@ -1160,9 +1202,25 @@ class RecordHandlerProgressInputTypeDef(TypedDict):
     ClientRequestToken: NotRequired[str]
 
 
+class RegionalStackInstancesDeploymentTypeDef(TypedDict):
+    Status: NotRequired[StageStatusType]
+    SucceededStackInstancesCount: NotRequired[int]
+    FailedStackInstancesCount: NotRequired[int]
+    CompletedStackInstancesCount: NotRequired[int]
+    PendingStackInstancesCount: NotRequired[int]
+    CancelledStackInstancesCount: NotRequired[int]
+    SkippedStackInstancesCount: NotRequired[int]
+    TotalStackInstancesCount: NotRequired[int]
+    PercentageCompleted: NotRequired[float]
+
+
 class RegisterPublisherInputTypeDef(TypedDict):
     AcceptTermsAndConditions: NotRequired[bool]
     ConnectionArn: NotRequired[str]
+
+
+class RemoveAliasInputTypeDef(TypedDict):
+    AliasName: str
 
 
 class ResourceDriftIgnoredAttributeTypeDef(TypedDict):
@@ -1173,6 +1231,15 @@ class ResourceDriftIgnoredAttributeTypeDef(TypedDict):
 class ResourceLocationTypeDef(TypedDict):
     StackName: str
     LogicalResourceId: str
+
+
+class RoleProvisioningTypeDef(TypedDict):
+    Status: NotRequired[StageStatusType]
+    SucceededAccountsCount: NotRequired[int]
+    FailedAccountsCount: NotRequired[int]
+    CompletedAccountsCount: NotRequired[int]
+    PendingAccountsCount: NotRequired[int]
+    PercentageCompleted: NotRequired[float]
 
 
 RollbackTriggerTypeDef = TypedDict(
@@ -1186,6 +1253,11 @@ RollbackTriggerTypeDef = TypedDict(
 
 class ScanFilterTypeDef(TypedDict):
     Types: NotRequired[Sequence[str]]
+
+
+class SetAliasInputTypeDef(TypedDict):
+    StackName: str
+    AliasName: str
 
 
 class SetStackPolicyInputTypeDef(TypedDict):
@@ -1236,6 +1308,17 @@ class StackInstanceComprehensiveStatusTypeDef(TypedDict):
     DetailedStatus: NotRequired[StackInstanceDetailedStatusType]
 
 
+class StackInstancesDeploymentTypeDef(TypedDict):
+    Status: NotRequired[StageStatusType]
+    SucceededStackInstancesCount: NotRequired[int]
+    FailedStackInstancesCount: NotRequired[int]
+    CompletedStackInstancesCount: NotRequired[int]
+    PendingStackInstancesCount: NotRequired[int]
+    CancelledStackInstancesCount: NotRequired[int]
+    SkippedStackInstancesCount: NotRequired[int]
+    PercentageCompleted: NotRequired[float]
+
+
 class StackResourceDriftInformationTypeDef(TypedDict):
     StackResourceDriftStatus: StackResourceDriftStatusType
     LastCheckTimestamp: NotRequired[datetime]
@@ -1275,10 +1358,6 @@ class StackSetOperationPreferencesTypeDef(TypedDict):
     MaxConcurrentCount: NotRequired[int]
     MaxConcurrentPercentage: NotRequired[int]
     ConcurrencyMode: NotRequired[ConcurrencyModeType]
-
-
-class StackSetOperationStatusDetailsTypeDef(TypedDict):
-    FailedStackInstancesCount: NotRequired[int]
 
 
 class StopStackSetOperationInputTypeDef(TypedDict):
@@ -1487,6 +1566,14 @@ class GetStackPolicyOutputTypeDef(TypedDict):
 class GetTemplateOutputTypeDef(TypedDict):
     TemplateBody: dict[str, Any]
     StagesAvailable: list[TemplateStageType]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetTypePolicyOutputTypeDef(TypedDict):
+    PolicyDocument: str
+    OrganizationId: str
+    OwnerAccountId: str
+    UpdatedAt: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -2086,6 +2173,10 @@ class StackResourceDriftTypeDef(TypedDict):
     DriftStatusReason: NotRequired[str]
 
 
+class RegionalStagesTypeDef(TypedDict):
+    RegionalStackInstancesDeployment: NotRequired[RegionalStackInstancesDeploymentTypeDef]
+
+
 class ResourceMappingTypeDef(TypedDict):
     Source: ResourceLocationTypeDef
     Destination: ResourceLocationTypeDef
@@ -2148,6 +2239,11 @@ class StackInstanceTypeDef(TypedDict):
     LastOperationId: NotRequired[str]
 
 
+class StagesTypeDef(TypedDict):
+    RoleProvisioning: NotRequired[RoleProvisioningTypeDef]
+    StackInstancesDeployment: NotRequired[StackInstancesDeploymentTypeDef]
+
+
 class StackResourceDetailTypeDef(TypedDict):
     LogicalResourceId: str
     ResourceType: str
@@ -2206,39 +2302,12 @@ class StackSetTypeDef(TypedDict):
     OrganizationalUnitIds: NotRequired[list[str]]
     ManagedExecution: NotRequired[ManagedExecutionTypeDef]
     Regions: NotRequired[list[str]]
+    StackSetOutputBucketPath: NotRequired[str]
 
 
 StackSetOperationPreferencesUnionTypeDef = Union[
     StackSetOperationPreferencesTypeDef, StackSetOperationPreferencesOutputTypeDef
 ]
-
-
-class StackSetOperationSummaryTypeDef(TypedDict):
-    OperationId: NotRequired[str]
-    Action: NotRequired[StackSetOperationActionType]
-    Status: NotRequired[StackSetOperationStatusType]
-    CreationTimestamp: NotRequired[datetime]
-    EndTimestamp: NotRequired[datetime]
-    StatusReason: NotRequired[str]
-    StatusDetails: NotRequired[StackSetOperationStatusDetailsTypeDef]
-    OperationPreferences: NotRequired[StackSetOperationPreferencesOutputTypeDef]
-
-
-class StackSetOperationTypeDef(TypedDict):
-    OperationId: NotRequired[str]
-    StackSetId: NotRequired[str]
-    Action: NotRequired[StackSetOperationActionType]
-    Status: NotRequired[StackSetOperationStatusType]
-    OperationPreferences: NotRequired[StackSetOperationPreferencesOutputTypeDef]
-    RetainStacks: NotRequired[bool]
-    AdministrationRoleARN: NotRequired[str]
-    ExecutionRoleName: NotRequired[str]
-    CreationTimestamp: NotRequired[datetime]
-    EndTimestamp: NotRequired[datetime]
-    DeploymentTargets: NotRequired[DeploymentTargetsOutputTypeDef]
-    StackSetDriftDetectionDetails: NotRequired[StackSetDriftDetectionDetailsTypeDef]
-    StatusReason: NotRequired[str]
-    StatusDetails: NotRequired[StackSetOperationStatusDetailsTypeDef]
 
 
 class ValidateTemplateOutputTypeDef(TypedDict):
@@ -2281,6 +2350,9 @@ class CreateStackSetInputTypeDef(TypedDict):
     CallAs: NotRequired[CallAsType]
     ClientRequestToken: NotRequired[str]
     ManagedExecution: NotRequired[ManagedExecutionTypeDef]
+    ExecutionRoleTemplateBody: NotRequired[str]
+    ExecutionRoleTemplateUrl: NotRequired[str]
+    StackSetOutputBucket: NotRequired[str]
 
 
 class BatchDescribeTypeConfigurationsOutputTypeDef(TypedDict):
@@ -2343,6 +2415,10 @@ class DetectStackResourceDriftOutputTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class RegionalStatusDetailTypeDef(TypedDict):
+    Stages: NotRequired[RegionalStagesTypeDef]
+
+
 class CreateStackRefactorInputTypeDef(TypedDict):
     StackDefinitions: Sequence[StackDefinitionTypeDef]
     Description: NotRequired[str]
@@ -2391,6 +2467,7 @@ class StackTypeDef(TypedDict):
     DeletionMode: NotRequired[DeletionModeType]
     DetailedStatus: NotRequired[DetailedStatusType]
     LastOperations: NotRequired[list[OperationEntryTypeDef]]
+    AliasName: NotRequired[str]
 
 
 RollbackConfigurationUnionTypeDef = Union[
@@ -2418,6 +2495,13 @@ class ListStackInstancesOutputTypeDef(TypedDict):
 class DescribeStackInstanceOutputTypeDef(TypedDict):
     StackInstance: StackInstanceTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class StackSetOperationStatusDetailsTypeDef(TypedDict):
+    Stages: NotRequired[StagesTypeDef]
+    TotalAccountsCount: NotRequired[int]
+    TotalStackInstancesCount: NotRequired[int]
+    FailedStackInstancesCount: NotRequired[int]
 
 
 class DescribeStackResourceOutputTypeDef(TypedDict):
@@ -2511,17 +2595,10 @@ class UpdateStackSetInputTypeDef(TypedDict):
     Regions: NotRequired[Sequence[str]]
     CallAs: NotRequired[CallAsType]
     ManagedExecution: NotRequired[ManagedExecutionTypeDef]
-
-
-class ListStackSetOperationsOutputTypeDef(TypedDict):
-    Summaries: list[StackSetOperationSummaryTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    NextToken: NotRequired[str]
-
-
-class DescribeStackSetOperationOutputTypeDef(TypedDict):
-    StackSetOperation: StackSetOperationTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
+    ExecutionRoleTemplateBody: NotRequired[str]
+    ExecutionRoleTemplateUrl: NotRequired[str]
+    UseAdminExecutionRole: NotRequired[bool]
+    StackSetOutputBucket: NotRequired[str]
 
 
 class ResourceDetailTypeDef(TypedDict):
@@ -2690,6 +2767,35 @@ class UpdateStackInputTypeDef(TypedDict):
     DisableValidation: NotRequired[bool]
 
 
+class StackSetOperationSummaryTypeDef(TypedDict):
+    OperationId: NotRequired[str]
+    Action: NotRequired[StackSetOperationActionType]
+    Status: NotRequired[StackSetOperationStatusType]
+    CreationTimestamp: NotRequired[datetime]
+    EndTimestamp: NotRequired[datetime]
+    StatusReason: NotRequired[str]
+    StatusDetails: NotRequired[StackSetOperationStatusDetailsTypeDef]
+    OperationPreferences: NotRequired[StackSetOperationPreferencesOutputTypeDef]
+
+
+class StackSetOperationTypeDef(TypedDict):
+    OperationId: NotRequired[str]
+    StackSetId: NotRequired[str]
+    Action: NotRequired[StackSetOperationActionType]
+    Status: NotRequired[StackSetOperationStatusType]
+    OperationPreferences: NotRequired[StackSetOperationPreferencesOutputTypeDef]
+    RetainStacks: NotRequired[bool]
+    AdministrationRoleARN: NotRequired[str]
+    ExecutionRoleName: NotRequired[str]
+    CreationTimestamp: NotRequired[datetime]
+    EndTimestamp: NotRequired[datetime]
+    DeploymentTargets: NotRequired[DeploymentTargetsOutputTypeDef]
+    StackSetDriftDetectionDetails: NotRequired[StackSetDriftDetectionDetailsTypeDef]
+    StatusReason: NotRequired[str]
+    StatusDetails: NotRequired[StackSetOperationStatusDetailsTypeDef]
+    RegionalStatusDetails: NotRequired[dict[str, RegionalStatusDetailTypeDef]]
+
+
 class DescribeGeneratedTemplateOutputTypeDef(TypedDict):
     GeneratedTemplateId: str
     GeneratedTemplateName: str
@@ -2713,6 +2819,17 @@ ChangeTypeDef = TypedDict(
         "ResourceChange": NotRequired[ResourceChangeTypeDef],
     },
 )
+
+
+class ListStackSetOperationsOutputTypeDef(TypedDict):
+    Summaries: list[StackSetOperationSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class DescribeStackSetOperationOutputTypeDef(TypedDict):
+    StackSetOperation: StackSetOperationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class DescribeChangeSetOutputTypeDef(TypedDict):

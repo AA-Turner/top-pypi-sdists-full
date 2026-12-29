@@ -85,7 +85,9 @@ _HOMES = {
     "state_dir": "probe.sdk.capture.outputs.log",
     "sys": "probe.sdk.capture.outputs.log",
     # probe.sdk.capture.outputs.queue
-    "AUTO_MULTIPART_FEATURE": "probe.sdk.capture.outputs.queue",
+    "AFTER_CLOSE_REASON": "probe.sdk.capture.outputs.queue",
+    "AFTER_CLOSE_UPLOAD": "probe.sdk.capture.outputs.queue",
+    "AFTER_CLOSE_UPLOADS_FEATURE": "probe.sdk.capture.outputs.queue",
     "AUTO_UPLOAD_MAX_BYTES": "probe.sdk.capture.outputs.queue",
     "CAPTURE_OUTPUTS": "probe.sdk.capture.outputs.queue",
     "CredentialBlocked": "probe.sdk.capture.outputs.queue",

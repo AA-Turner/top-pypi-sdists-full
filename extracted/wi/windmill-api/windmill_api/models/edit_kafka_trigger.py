@@ -5,6 +5,7 @@ from attrs import field as _attrs_field
 
 from ..models.edit_kafka_trigger_auto_offset_reset import EditKafkaTriggerAutoOffsetReset
 from ..models.edit_kafka_trigger_filter_logic import EditKafkaTriggerFilterLogic
+from ..models.edit_kafka_trigger_mode import EditKafkaTriggerMode
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -40,6 +41,9 @@ class EditKafkaTrigger:
             has no committed offset. Default: EditKafkaTriggerAutoOffsetReset.LATEST.
         auto_commit (Union[Unset, bool]): When true (default), offsets are committed automatically after receiving each
             message. When false, you must manually commit offsets using the commit_offsets endpoint. Default: True.
+        mode (Union[Unset, EditKafkaTriggerMode]): job trigger mode
+        apply_mode (Union[Unset, bool]): Also apply `mode`, which an update of this kind of trigger otherwise ignores. A
+            fork keeps its own mode either way
         error_handler_path (Union[Unset, str]): Path to a script to run when the triggered job fails. A bare path,
             without the script/ or flow/ prefix a schedule error handler takes; it cannot be a flow.
         error_handler_args (Union[Unset, EditKafkaTriggerErrorHandlerArgs]): The arguments to pass to the script or flow
@@ -62,6 +66,8 @@ class EditKafkaTrigger:
     run_on_filter_error: Union[Unset, bool] = False
     auto_offset_reset: Union[Unset, EditKafkaTriggerAutoOffsetReset] = EditKafkaTriggerAutoOffsetReset.LATEST
     auto_commit: Union[Unset, bool] = True
+    mode: Union[Unset, EditKafkaTriggerMode] = UNSET
+    apply_mode: Union[Unset, bool] = UNSET
     error_handler_path: Union[Unset, str] = UNSET
     error_handler_args: Union[Unset, "EditKafkaTriggerErrorHandlerArgs"] = UNSET
     retry: Union[Unset, "EditKafkaTriggerRetry"] = UNSET
@@ -90,6 +96,11 @@ class EditKafkaTrigger:
             auto_offset_reset = self.auto_offset_reset.value
 
         auto_commit = self.auto_commit
+        mode: Union[Unset, str] = UNSET
+        if not isinstance(self.mode, Unset):
+            mode = self.mode.value
+
+        apply_mode = self.apply_mode
         error_handler_path = self.error_handler_path
         error_handler_args: Union[Unset, Dict[str, Any]] = UNSET
         if not isinstance(self.error_handler_args, Unset):
@@ -126,6 +137,10 @@ class EditKafkaTrigger:
             field_dict["auto_offset_reset"] = auto_offset_reset
         if auto_commit is not UNSET:
             field_dict["auto_commit"] = auto_commit
+        if mode is not UNSET:
+            field_dict["mode"] = mode
+        if apply_mode is not UNSET:
+            field_dict["apply_mode"] = apply_mode
         if error_handler_path is not UNSET:
             field_dict["error_handler_path"] = error_handler_path
         if error_handler_args is not UNSET:
@@ -179,6 +194,15 @@ class EditKafkaTrigger:
 
         auto_commit = d.pop("auto_commit", UNSET)
 
+        _mode = d.pop("mode", UNSET)
+        mode: Union[Unset, EditKafkaTriggerMode]
+        if isinstance(_mode, Unset):
+            mode = UNSET
+        else:
+            mode = EditKafkaTriggerMode(_mode)
+
+        apply_mode = d.pop("apply_mode", UNSET)
+
         error_handler_path = d.pop("error_handler_path", UNSET)
 
         _error_handler_args = d.pop("error_handler_args", UNSET)
@@ -213,6 +237,8 @@ class EditKafkaTrigger:
             run_on_filter_error=run_on_filter_error,
             auto_offset_reset=auto_offset_reset,
             auto_commit=auto_commit,
+            mode=mode,
+            apply_mode=apply_mode,
             error_handler_path=error_handler_path,
             error_handler_args=error_handler_args,
             retry=retry,

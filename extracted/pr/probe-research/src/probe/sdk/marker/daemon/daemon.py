@@ -102,17 +102,15 @@ PROBE_ON_TAIL = ", then type `/probe on`"
 #: over the footer as written: told to say the fix in their own words, agents left it out (filing gate, 3 of 12).
 DAEMON_DOWN_AGENT_AUTO = (
     "The Probe daemon is {reason}, so it can't file this chat's runs ({waiting}). Switch this chat to inline now "
-    "(`probe session state inline`) and file them yourself: set its project with `probe session project set "
-    "<project>` (the researcher's project, or one that fits from `probe project suggest`; create one only when none "
-    "fits). Then end your reply to the researcher with this line, as written: \"{footer}\""
+    "(`probe session state inline`) and file them yourself with `track-work` (`probe session project set <project>`). "
+    "Then end your reply to the researcher with this line, as written: \"{footer}\""
 )
 #: `DAEMON_DOWN_AGENT_AUTO` while no run waits yet (the refusal of a Probe write): nothing is filed yet, so the line
 #: says the switch and the fix, not "filed its runs".
 DAEMON_DOWN_AGENT_AUTO_NONE_WAITING = (
     "The Probe daemon is {reason}, so it can't record or file this chat ({waiting}). Switch this chat to inline now "
-    "(`probe session state inline`) and record it yourself; before a run starts, set its project with `probe "
-    "session project set <project>` (the researcher's project, or one that fits from `probe project suggest`; create one "
-    "only when none fits). Then end your reply to the researcher with this line, as written: \"{footer}\""
+    "(`probe session state inline`) and record it yourself with `track-work`. Set the project before the first run "
+    "(`probe session project set <project>`). Then end your reply to the researcher with this line, as written: \"{footer}\""
 )
 DAEMON_DOWN_AGENT_MANUAL = (
     "The Probe daemon is {reason}, so it can't file this chat's runs ({waiting}). Don't ask and don't switch: the "

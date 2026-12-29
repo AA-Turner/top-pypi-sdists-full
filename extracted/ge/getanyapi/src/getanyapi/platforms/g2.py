@@ -106,14 +106,31 @@ class G2ReviewsInput(TypedDict, total=False):
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     limit: NotRequired[int]
-    """Maximum number of reviews to return. The minimum is 50 because G2 review sources will not serve a smaller page. You are billed per returned result, so a lower limit costs less. Range: 50 to 100. Default: 50."""
+    """Maximum number of reviews to return. The minimum is 50 because G2 review sources will not serve a smaller page. Most sources bill per returned review, so a lower limit costs less; a backup may bill per call or per page of ten instead. When the main source is down, a backup may answer the newest reviews with at most 25; the hint then says so. Range: 50 to 100. Default: 50."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     product: Required[str]
     """G2 product slug, for example hubspot-marketing-hub. A full G2 product URL is also accepted and reduced to its slug."""
-    requireFields: NotRequired[list[Literal["productSlug"] | str]]
+    requireFields: NotRequired[
+        list[
+            Literal[
+                "authorCountry",
+                "helpfulVotes",
+                "marketSegment",
+                "productId",
+                "productSlug",
+                "ratings",
+                "responseType",
+                "reviewSource",
+                "sourceType",
+                "status",
+                "switchedFrom",
+            ]
+            | str
+        ]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `productSlug`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a review that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     sortBy: NotRequired[Literal["recent", "helpful", "highest", "lowest", "default"]]
     """Sort order for the returned reviews: newest first, most helpful first, highest or lowest rated first, or G2's own default ordering. Default: recent."""
@@ -391,7 +408,7 @@ class G2ReviewsItem(BaseModel):
     created_utc: float | None = Field(
         default=None,
         alias="createdUtc",
-        description="UTC epoch timestamp in seconds (Unix time) of when the review was published. On older reviews where G2 records no publication date, it is the date the review was submitted. Multiply by 1000 for a JS Date in milliseconds. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+        description="UTC epoch timestamp in seconds (Unix time) of when the review was published. On older reviews where G2 records no publication date, and from some sources, it is the date the review was submitted, usually a few hours earlier. Multiply by 1000 for a JS Date in milliseconds. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
     dislikes: str | None = Field(
         default=None,
@@ -412,7 +429,7 @@ class G2ReviewsItem(BaseModel):
     market_segment: str | None = Field(
         default=None,
         alias="marketSegment",
-        description="G2 market segment of the reviewer's company: Small-Business, Mid-Market, or Enterprise. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+        description="G2 market segment of the reviewer's company: Small-Business, Mid-Market, or Enterprise.",
     )
     nps: int | None = Field(
         default=None,

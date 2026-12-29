@@ -46,17 +46,18 @@ class TaskResult(Generic[T]):
 # -- routers --------------------------------------------------------------------
 
 @functools.lru_cache(maxsize=64)
-def _router_for(chain: tuple[str, ...], role: ModelRole | None) -> LLMRouter:
-    """One router per distinct chain (building one loads the catalogue and opens clients)."""
-    return LLMRouter(list(chain), role=role)
+def _router_for(chain: tuple[str, ...], role: ModelRole | None, task: str = "") -> LLMRouter:
+    """One router per distinct chain and task (building one loads the catalogue and opens clients). ``task``: send what its models need."""
+    return LLMRouter(list(chain), role=role, needs=get_task_spec(task).needs if task else None)
 
 
 def _router(task: str, models: Sequence[str] | None) -> LLMRouter:
     # Before the router (and its client, which reads the provider key) is built on first use.
     check_paused()
     spec = get_task_spec(task)
-    chain = tuple(models) if models else tuple(get_task_models(task))
-    return _router_for(chain, spec.role)
+    if models:
+        return _router_for(tuple(models), spec.role)  # the caller's own chain: sent as it is
+    return _router_for(tuple(get_task_models(task)), spec.role, task)
 
 
 def _budget(task: str, max_tokens: int | None) -> int:
@@ -328,15 +329,20 @@ async def _aocr_chain(read: Any, data: bytes, mime: str, mode: str, query: str |
 
 # -- audio ------------------------------------------------------------------------------
 
-def _openrouter_call(purpose: str | None = None) -> Callable[[str, dict], Any]:
+def _openrouter_call(purpose: str | None = None, *, timeout_s: float | None = None, client: Any = None) -> Callable[[str, dict], Any]:
     """``call(path, payload)`` over the OpenRouter client; failures carry ``.status`` for the transcribe classifier.
 
     Admitted when built, before the client (and its key) is touched, and again before each request.
+    ``timeout_s``: somebody waits for the answer: one attempt, and no longer than this. None: the client's own patience, for jobs.
+    ``client``: an OpenAI SDK client on another connection; None: the project's OpenRouter key.
     """
-    from ..client import LLMClient
-
     purpose = check_paused(purpose)
-    client = LLMClient().provider_manager.get_client("openrouter")
+    if client is None:
+        from ..client import LLMClient
+
+        client = LLMClient().provider_manager.get_client("openrouter")
+    if timeout_s is not None:
+        client = client.with_options(timeout=timeout_s, max_retries=0)
 
     def call(path: str, payload: dict) -> Any:
         admission = admit(purpose)

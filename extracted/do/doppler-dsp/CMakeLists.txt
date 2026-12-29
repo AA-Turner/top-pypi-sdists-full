@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(doppler VERSION 0.94.0 LANGUAGES C)
+project(doppler VERSION 0.95.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -996,8 +996,9 @@ target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:rs_core>)
 add_executable(test_tlm_bound_real native/tests/test_tlm_bound_real.c)
 target_link_libraries(
   test_tlm_bound_real
-  PRIVATE dp_tlm_capture_core dp_tlm_core carrier_nda_core lo_core
-          loop_filter_core boxcar_core agc_core lockdet_core detection_core
+  PRIVATE dp_tlm_capture_core dp_tlm_core wfm_cjson_core carrier_nda_core lo_core
+          loop_filter_core state_filter_core boxcar_core agc_core lockdet_core
+          detection_core
           Threads::Threads ${DP_MATH_LIBRARY})
 target_include_directories(test_tlm_bound_real
                            PRIVATE ${CMAKE_SOURCE_DIR}/native/inc)
@@ -1344,6 +1345,16 @@ target_include_directories(test_dp_s415_draw
 target_compile_options(test_dp_s415_draw PRIVATE -O2)
 add_test(NAME test_dp_s415_draw COMMAND test_dp_s415_draw)
 
+# native/tests/dp_tlm_place_test.h: where an object's telemetry says its events
+# were. The self-test hands it an object with one fault at a time.
+add_executable(test_dp_tlm_place native/tests/test_dp_tlm_place.c)
+target_link_libraries(test_dp_tlm_place PRIVATE doppler_lib_static
+                                                ${DP_MATH_LIBRARY})
+target_include_directories(test_dp_tlm_place
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+add_test(NAME test_dp_tlm_place COMMAND test_dp_tlm_place)
+
 # native/tests/dp_state_test.h is 12 lines and 31 test files call it -- the
 # highest leverage per line in the family, and the only evidence most
 # serializable objects have that their state interface works. Its macro pastes
@@ -1564,7 +1575,9 @@ add_test(NAME test_dp_rng COMMAND test_dp_rng)
 # instances on separate threads" claim every GIL-releasing binding makes.
 # Header-only and owned by no object; its self-test lives here with the rest.
 add_executable(test_dp_thread native/tests/test_dp_thread.c)
-target_link_libraries(test_dp_thread PRIVATE Threads::Threads)
+target_link_libraries(test_dp_thread PRIVATE
+    timing_core $<TARGET_OBJECTS:dp_interrupt_obj>
+    Threads::Threads ${DP_MATH_LIBRARY})
 target_include_directories(test_dp_thread
                            PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
                            ${CMAKE_SOURCE_DIR}/native/tests)

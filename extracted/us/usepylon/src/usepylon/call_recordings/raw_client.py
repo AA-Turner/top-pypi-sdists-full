@@ -49,11 +49,14 @@ class RawCallRecordingsClient:
         end_time: dt.datetime,
         start_time: dt.datetime,
         account_id: typing.Optional[str] = OMIT,
+        calendar_uid: typing.Optional[str] = OMIT,
         custom_fields: typing.Optional[typing.Sequence[CustomFieldValue]] = OMIT,
+        meeting_url: typing.Optional[str] = OMIT,
         participant_emails: typing.Optional[str] = OMIT,
         primary_user_email: typing.Optional[str] = OMIT,
         recording_id: typing.Optional[str] = OMIT,
         recording_url: typing.Optional[str] = OMIT,
+        scheduled_start_time: typing.Optional[dt.datetime] = OMIT,
         title: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[CreateCallRecordingResponseBody]:
@@ -79,8 +82,14 @@ class RawCallRecordingsClient:
         account_id : typing.Optional[str]
             The ID of the account to link this call recording to. If provided, the participant emails are not used for account matching, and an unknown ID returns 400. If omitted, Pylon matches an account from the participant emails, ignoring your organization's own domains; the recording is created without an account if none matches.
 
+        calendar_uid : typing.Optional[str]
+            The iCalendar UID of the meeting invitation. Maximum 512 characters.
+
         custom_fields : typing.Optional[typing.Sequence[CustomFieldValue]]
             Custom fields to set on the call recording. Use slugs from GET /custom-fields?object_type=meeting. Each entry needs a slug and either value or values, not both.
+
+        meeting_url : typing.Optional[str]
+            The URL participants used to join the live call. Maximum 2048 characters.
 
         participant_emails : typing.Optional[str]
             Comma-separated emails of everyone on the call (e.g. "alice@customer.com,bob@yourcompany.com"). Used to match the account when account_id is omitted. Every speaker_email in call_recording_messages must be in this list or match primary_user_email.
@@ -93,6 +102,9 @@ class RawCallRecordingsClient:
 
         recording_url : typing.Optional[str]
             A link to the recording in your call recorder. Maximum 255 characters.
+
+        scheduled_start_time : typing.Optional[dt.datetime]
+            When the call was scheduled to start, in RFC3339 format (e.g. 2025-01-01T00:00:00Z).
 
         title : typing.Optional[str]
             The title of the call recording.
@@ -114,6 +126,7 @@ class RawCallRecordingsClient:
             json={
                 "account_id": account_id,
                 "app_type": app_type,
+                "calendar_uid": calendar_uid,
                 "call_recording_messages": convert_and_respect_annotation_metadata(
                     object_=call_recording_messages,
                     annotation=typing.Sequence[CreateCallRecordingMessageRequest],
@@ -123,10 +136,12 @@ class RawCallRecordingsClient:
                     object_=custom_fields, annotation=typing.Sequence[CustomFieldValue], direction="write"
                 ),
                 "end_time": end_time,
+                "meeting_url": meeting_url,
                 "participant_emails": participant_emails,
                 "primary_user_email": primary_user_email,
                 "recording_id": recording_id,
                 "recording_url": recording_url,
+                "scheduled_start_time": scheduled_start_time,
                 "start_time": start_time,
                 "title": title,
             },
@@ -745,11 +760,14 @@ class AsyncRawCallRecordingsClient:
         end_time: dt.datetime,
         start_time: dt.datetime,
         account_id: typing.Optional[str] = OMIT,
+        calendar_uid: typing.Optional[str] = OMIT,
         custom_fields: typing.Optional[typing.Sequence[CustomFieldValue]] = OMIT,
+        meeting_url: typing.Optional[str] = OMIT,
         participant_emails: typing.Optional[str] = OMIT,
         primary_user_email: typing.Optional[str] = OMIT,
         recording_id: typing.Optional[str] = OMIT,
         recording_url: typing.Optional[str] = OMIT,
+        scheduled_start_time: typing.Optional[dt.datetime] = OMIT,
         title: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[CreateCallRecordingResponseBody]:
@@ -775,8 +793,14 @@ class AsyncRawCallRecordingsClient:
         account_id : typing.Optional[str]
             The ID of the account to link this call recording to. If provided, the participant emails are not used for account matching, and an unknown ID returns 400. If omitted, Pylon matches an account from the participant emails, ignoring your organization's own domains; the recording is created without an account if none matches.
 
+        calendar_uid : typing.Optional[str]
+            The iCalendar UID of the meeting invitation. Maximum 512 characters.
+
         custom_fields : typing.Optional[typing.Sequence[CustomFieldValue]]
             Custom fields to set on the call recording. Use slugs from GET /custom-fields?object_type=meeting. Each entry needs a slug and either value or values, not both.
+
+        meeting_url : typing.Optional[str]
+            The URL participants used to join the live call. Maximum 2048 characters.
 
         participant_emails : typing.Optional[str]
             Comma-separated emails of everyone on the call (e.g. "alice@customer.com,bob@yourcompany.com"). Used to match the account when account_id is omitted. Every speaker_email in call_recording_messages must be in this list or match primary_user_email.
@@ -789,6 +813,9 @@ class AsyncRawCallRecordingsClient:
 
         recording_url : typing.Optional[str]
             A link to the recording in your call recorder. Maximum 255 characters.
+
+        scheduled_start_time : typing.Optional[dt.datetime]
+            When the call was scheduled to start, in RFC3339 format (e.g. 2025-01-01T00:00:00Z).
 
         title : typing.Optional[str]
             The title of the call recording.
@@ -810,6 +837,7 @@ class AsyncRawCallRecordingsClient:
             json={
                 "account_id": account_id,
                 "app_type": app_type,
+                "calendar_uid": calendar_uid,
                 "call_recording_messages": convert_and_respect_annotation_metadata(
                     object_=call_recording_messages,
                     annotation=typing.Sequence[CreateCallRecordingMessageRequest],
@@ -819,10 +847,12 @@ class AsyncRawCallRecordingsClient:
                     object_=custom_fields, annotation=typing.Sequence[CustomFieldValue], direction="write"
                 ),
                 "end_time": end_time,
+                "meeting_url": meeting_url,
                 "participant_emails": participant_emails,
                 "primary_user_email": primary_user_email,
                 "recording_id": recording_id,
                 "recording_url": recording_url,
+                "scheduled_start_time": scheduled_start_time,
                 "start_time": start_time,
                 "title": title,
             },

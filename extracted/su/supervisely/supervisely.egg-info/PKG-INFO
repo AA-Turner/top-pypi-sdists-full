@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: supervisely
-Version: 6.74.71
+Version: 6.74.72
 Summary: Supervisely Python SDK.
 Home-page: https://github.com/supervisely/supervisely
 Author: Supervisely
@@ -26,7 +26,7 @@ Requires-Dist: cachetools<=5.5.0,>=4.2.3
 Requires-Dist: numpy<=2.5.4,>=1.19
 Requires-Dist: opencv-python<5.0.0.0,>=4.6.0.66
 Requires-Dist: prettytable<4.0.0,>=3.8.0
-Requires-Dist: pillow<=13.0.0,>=13.0.0; python_version >= "3.11"
+Requires-Dist: pillow<14.0.0,>=13.0.0; python_version >= "3.11"
 Requires-Dist: pillow<=12.3.0,>=12.3.0; python_version == "3.10"
 Requires-Dist: pillow<12.0.0,>=5.4.1; python_version < "3.10"
 Requires-Dist: python-json-logger<=3.0.1,>=0.1.11
@@ -83,7 +83,7 @@ Requires-Dist: zstd
 Requires-Dist: aiofiles
 Requires-Dist: httpx[http2]==0.27.2
 Requires-Dist: debugpy
-Requires-Dist: setuptools<84.0.0,>=83.0.0; python_version >= "3.10"
+Requires-Dist: setuptools>=84.1.0; python_version >= "3.10"
 Requires-Dist: setuptools<76; python_version < "3.10"
 Provides-Extra: extras
 Requires-Dist: docker<6.0.0,>=5.0.3; extra == "extras"

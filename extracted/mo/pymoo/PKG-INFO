@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pymoo
-Version: 0.6.2
+Version: 0.6.2.1
 Summary: Multi-Objective Optimization in Python
 Author-email: Julian Blank <blankjul@outlook.com>
 License-Expression: Apache-2.0
@@ -11,25 +11,25 @@ Classifier: Intended Audience :: Science/Research
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Scientific/Engineering
 Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
 Classifier: Topic :: Scientific/Engineering :: Mathematics
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/x-rst
 License-File: LICENSE
 Requires-Dist: numpy>=1.19.3
 Requires-Dist: scipy>=1.1
-Requires-Dist: moocore>=0.1.7
+Requires-Dist: moocore>=0.3.1
 Requires-Dist: autograd>=1.4
 Requires-Dist: cma>=3.4.0
 Requires-Dist: matplotlib>=3
-Requires-Dist: alive_progress
-Requires-Dist: Deprecated
+Requires-Dist: tqdm>=4.66
+Requires-Dist: Deprecated>=1.2
 Provides-Extra: dev
 Requires-Dist: numba; extra == "dev"
 Requires-Dist: pytest; extra == "dev"
@@ -49,35 +49,39 @@ Requires-Dist: dask[distributed]; extra == "parallelization"
 Requires-Dist: ray[default]; extra == "parallelization"
 Provides-Extra: others
 Requires-Dist: optuna; extra == "others"
+Requires-Dist: comocma; extra == "others"
+Provides-Extra: visualization
+Requires-Dist: pyrecorder; extra == "visualization"
 Provides-Extra: full
 Requires-Dist: numba; extra == "full"
 Requires-Dist: scikit-learn; extra == "full"
 Requires-Dist: pandas; extra == "full"
 Requires-Dist: pymoo[parallelization]; extra == "full"
 Requires-Dist: pymoo[others]; extra == "full"
+Requires-Dist: pymoo[visualization]; extra == "full"
 Dynamic: license-file
 
 
 
-.. |python| image:: https://img.shields.io/badge/python-3.10-blue.svg
-   :alt: python 3.10
+.. |python| image:: https://img.shields.io/badge/python-3.11-blue.svg
+   :alt: python 3.11
 
 .. |license| image:: https://img.shields.io/badge/license-apache-orange.svg
    :alt: license apache
    :target: https://www.apache.org/licenses/LICENSE-2.0
 
 
-.. |logo| image:: https://github.com/anyoptimization/pymoo-data/blob/main/logo.png?raw=true
+.. |logo| image:: https://github.com/the-dual-space/pymoo-data/blob/main/logo.png?raw=true
   :target: https://pymoo.org
   :alt: pymoo
 
 
-.. |animation| image:: https://github.com/anyoptimization/pymoo-data/blob/main/animation.gif?raw=true
+.. |animation| image:: https://github.com/the-dual-space/pymoo-data/blob/main/animation.gif?raw=true
   :target: https://pymoo.org
   :alt: pymoo
 
 
-.. _Github: https://github.com/anyoptimization/pymoo
+.. _Github: https://github.com/the-dual-space/pymoo
 .. _Documentation: https://www.pymoo.org/
 .. _Paper: https://ieeexplore.ieee.org/document/9078759
 
@@ -120,7 +124,7 @@ For the current developer version:
 
 .. code:: bash
 
-    git clone https://github.com/anyoptimization/pymoo
+    git clone https://github.com/the-dual-space/pymoo
     cd pymoo
     pip install .
 
@@ -203,7 +207,7 @@ Contact
 
 Feel free to contact me if you have any questions:
 
-| `Julian Blank <http://julianblank.com>`_  (blankjul [at] outlook.com)
+| `Julian Blank <https://thedualspace.com/>`_  (blankjul [at] outlook.com)
 | Michigan State University
 | Computational Optimization and Innovation Laboratory (COIN)
 | East Lansing, MI 48824, USA

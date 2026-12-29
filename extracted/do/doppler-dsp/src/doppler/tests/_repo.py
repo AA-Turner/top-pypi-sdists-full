@@ -21,11 +21,29 @@ machine is a real possibility.
 
 from __future__ import annotations
 
+import importlib.machinery
 import os
 import sys
 from pathlib import Path
 
-__all__ = ["build_dir", "exe", "header_root", "nested_make_env", "repo_root"]
+__all__ = [
+    "HANG_S",
+    "build_dir",
+    "exe",
+    "extensions",
+    "header_root",
+    "nested_make_env",
+    "repo_root",
+]
+
+# How long a test waits for a program it started before it calls it hung, s.
+# Not a speed limit: the coverage build runs an example of 19 s for over 300,
+# and a runner may be slower again. The rule for a CI job that uses it: this
+# plus the latest start of the tests stays under the job's timeout-minutes, so
+# that a hang is named by its test, and not lost with a killed job. They start
+# up to 26 minutes in, in the coverage job about 49, and those jobs have 90.
+# The Makefile's C_EXAMPLE_TIMEOUT is the same number.
+HANG_S = 1800
 
 
 def repo_root(start: Path | str | None = None) -> Path:
@@ -140,6 +158,33 @@ def exe(path: Path | str) -> Path:
     """
     p = Path(path)
     return p.with_name(p.name + ".exe") if sys.platform == "win32" else p
+
+
+def extensions() -> list[Path]:
+    """Every built doppler extension, discovered rather than listed.
+
+    By the interpreter's own extension suffixes, not a spelled ``.so``: on
+    Windows an extension is a ``.pyd``, and a ``*.so`` glob finds nothing
+    there.
+
+    Returns
+    -------
+    list of Path
+        The extensions of the package these tests are in, sorted. Empty when
+        none is built, which a caller must not take for a pass.
+
+    Examples
+    --------
+    >>> from doppler.tests._repo import extensions
+    >>> "stream" in {p.name.split(".")[0] for p in extensions()}
+    True
+    """
+    suffixes = tuple(importlib.machinery.EXTENSION_SUFFIXES)
+    return sorted(
+        p
+        for p in Path(__file__).resolve().parents[1].glob("*/*")
+        if p.is_file() and p.name.endswith(suffixes)
+    )
 
 
 def header_root(start: Path | str | None = None) -> Path:

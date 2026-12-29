@@ -1,10 +1,6 @@
 name: Build
 
-on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+on: [push, pull_request, workflow_dispatch]
 
 jobs:
   build:
@@ -21,6 +17,9 @@ jobs:
         python:
           # Python versions (CPython):
           # https://raw.githubusercontent.com/actions/python-versions/main/versions-manifest.json
+          #
+          # Python 3.7 is tested on Ubuntu 22.04 (below).
+          # Python 3.6 is tested on Windows (below).
           - "3.8"
           - "3.9"
           - "3.10"
@@ -28,27 +27,26 @@ jobs:
           - "3.12"
           - "3.13"
           - "3.13t"
-          # CPython 3.14 final is scheduled for October 2025:
-          # https://peps.python.org/pep-0719/
           - "3.14"
           - "3.14t"
+          - "3.15"
+          - "3.15t"
 
           # PyPy versions:
           # - https://github.com/actions/setup-python/blob/main/docs/advanced-usage.md
           # - https://downloads.python.org/pypy/
           # - Only versions listed in this JSON are supported:
           #   https://downloads.python.org/pypy/versions.json
-          - "pypy2.7"
           - "pypy3.6"
           - "pypy3.7"
           - "pypy3.8"
           - "pypy3.9"
           - "pypy3.10"
           - "pypy3.11"
+          - "pypy3.12"
 
           # Old PyPy versions
-          # See https://foss.heptapod.net/pypy/pypy/-/issues/3991
-          - "pypy2.7-v7.3.2"
+          # See https://github.com/pypy/pypy/issues/3990
           - "pypy3.6-v7.3.2"
           - "pypy3.7-v7.3.2"
 
@@ -72,6 +70,14 @@ jobs:
             python: "3.13"
           - os: windows-latest
             python: "3.13t"
+          - os: windows-latest
+            python: "3.14"
+          - os: windows-latest
+            python: "3.14t"
+          - os: windows-latest
+            python: "3.15"
+          - os: windows-latest
+            python: "3.15t"
 
           # macOS
           # Python 3.9 is the oldest version available on macOS/arm64.
@@ -87,18 +93,27 @@ jobs:
             python: "3.13"
           - os: macos-latest
             python: "3.13t"
+          - os: macos-latest
+            python: "3.14"
+          - os: macos-latest
+            python: "3.14t"
+          - os: macos-latest
+            python: "3.15"
+          - os: macos-latest
+            python: "3.15t"
 
           # Ubuntu: test deadsnakes Python versions which are not supported by
           # GHA python-versions.
+          # https://launchpad.net/~deadsnakes/+archive/ubuntu/ppa
           - os: ubuntu-22.04
             python: "3.7"
 
     steps:
         # https://github.com/actions/checkout
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Setup Python
         # https://github.com/actions/setup-python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
           allow-prereleases: true
@@ -108,21 +123,3 @@ jobs:
         run: python -VV
       - name: Run tests
         run: python runtests.py --current --verbose
-
-  test_python27:
-    # Get Python 2.7 from Ubuntu 22.04.
-    #
-    # Python 2.7 was removed from GHA setup-python in June 2023:
-    # https://github.com/actions/setup-python/issues/672
-    name: 'Test Python 2.7'
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Python 2.7
-        run: |
-          sudo apt-get update
-          sudo apt-get -yq install python2.7 python2.7-dev
-      - name: Display the Python version
-        run: python2.7 -VV
-      - name: Run tests
-        run: python2.7 runtests.py --current --verbose

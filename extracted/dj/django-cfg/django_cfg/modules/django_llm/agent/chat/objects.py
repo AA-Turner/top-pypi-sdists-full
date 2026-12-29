@@ -5,7 +5,8 @@ Three ``ui_payload`` kinds the widget draws itself (``@djangocfg/widget-chat`` 0
 * ``object``: one :class:`ObjectCard`;
 * ``objects``: a list, at most five rows shown and a "Show all" link;
 * ``compare``: two to four objects side by side, rows of values, the best value of a row marked (:func:`compare_payload`);
-* ``breakdown``: a calculation (an order total, a quote, a mortgage) as lines and a total (:func:`breakdown_payload`, 0.1.82+).
+* ``breakdown``: a calculation (an order total, a quote, a mortgage) as lines and a total (:func:`breakdown_payload`, 0.1.82+);
+* ``actions``: one to three buttons under the finished answer that lead to pages (:func:`actions_payload`, 0.1.106+).
 
 Send ``ids`` rather than ``items`` when the site has an API: a payload is stored with the thread, and inline items keep
 the price and photo of the moment. The widget asks the host's ``objects.resolve(ids)`` at draw time and drops an id it
@@ -26,13 +27,13 @@ The text of the answer comments on the cards; it never repeats their fields as a
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from django_cfg.modules.django_llm.agent.runtime.ui_payloads import UiPayload
 
-OBJECT_KINDS: frozenset[str] = frozenset({"object", "objects", "compare", "breakdown"})
+OBJECT_KINDS: frozenset[str] = frozenset({"object", "objects", "compare", "breakdown", "actions"})
 
 
 class _Strict(BaseModel):
@@ -231,3 +232,43 @@ def breakdown_payload(
     for line, model in zip(data["lines"], block.lines):
         line["amount"] = _number(model.amount)
     return UiPayload("breakdown", data)
+
+
+Href = Annotated[str, StringConstraints(min_length=1, max_length=2048)]
+Label = Annotated[str, StringConstraints(min_length=1, max_length=60)]
+Note = Annotated[str, StringConstraints(min_length=1, max_length=160)]
+
+
+class ActionLink(_Strict):
+    """A button. The words are the tool's, never the model's: they promise what the page does."""
+
+    href: Href | dict[str, Href]
+    label: Label | dict[str, Label]
+
+
+class ActionsBlock(_Strict):
+    links: list[ActionLink] = Field(min_length=1, max_length=3)
+    note: Note | dict[str, Note] | None = None
+
+
+def _by_language(name: str, value: str | dict[str, str]) -> dict:
+    """`label` for every reader and `labels` where the tool gave languages: the widget takes the page's, else the first."""
+    if isinstance(value, str):
+        return {name: value}
+    if not value:
+        raise ValueError(f"{name} has no language")
+    return {name: next(iter(value.values())), f"{name}s": value}
+
+
+def actions_payload(*links: ActionLink, note: str | dict[str, str] | None = None) -> UiPayload:
+    """Where the reader can go after the answer, kind ``actions``: up to three buttons, the first one stands out, ``note`` is a line above them.
+
+    The widget draws them under the finished answer, wherever in it the tool ran, and keeps the last set of an answer. For a choice that the
+    assistant should answer to, send ``ask`` instead.
+
+    ``href``, ``label`` and ``note`` take one text or one per language, ``{"en": "Prices", "de": "Preise"}``: the reader may have switched the page since."""
+    block = ActionsBlock(links=list(links), note=note)
+    return UiPayload("actions", {
+        "links": [{**_by_language("href", link.href), **_by_language("label", link.label)} for link in block.links],
+        **(_by_language("note", block.note) if block.note is not None else {}),
+    })

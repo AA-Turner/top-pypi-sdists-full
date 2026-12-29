@@ -130,6 +130,9 @@ def sync_detailed(
     * and the site actually answers HTTP without a server error, probed from the box
       against the origin so a CDN cache cannot report health the site no longer has.
       A site that fails this is `409` (`SITE_NOT_REACHABLE`).
+    * WordPress is still on the site: when the box proves it is gone (the customer removed it
+      or put another application there) the answer is `409` (`WORDPRESS_MISSING`) and nothing
+      is installed; a WordPress that is there but cannot start is never reported this way.
     * the site's domain actually serves THIS site: while a partner move into it is not
       yet `live` (the domain still opens the original copy) the answer is `409` with
       `details[].code` `move_in_progress`, and while an import into it is unfinished,
@@ -200,6 +203,9 @@ def sync(
     * and the site actually answers HTTP without a server error, probed from the box
       against the origin so a CDN cache cannot report health the site no longer has.
       A site that fails this is `409` (`SITE_NOT_REACHABLE`).
+    * WordPress is still on the site: when the box proves it is gone (the customer removed it
+      or put another application there) the answer is `409` (`WORDPRESS_MISSING`) and nothing
+      is installed; a WordPress that is there but cannot start is never reported this way.
     * the site's domain actually serves THIS site: while a partner move into it is not
       yet `live` (the domain still opens the original copy) the answer is `409` with
       `details[].code` `move_in_progress`, and while an import into it is unfinished,
@@ -265,6 +271,9 @@ async def asyncio_detailed(
     * and the site actually answers HTTP without a server error, probed from the box
       against the origin so a CDN cache cannot report health the site no longer has.
       A site that fails this is `409` (`SITE_NOT_REACHABLE`).
+    * WordPress is still on the site: when the box proves it is gone (the customer removed it
+      or put another application there) the answer is `409` (`WORDPRESS_MISSING`) and nothing
+      is installed; a WordPress that is there but cannot start is never reported this way.
     * the site's domain actually serves THIS site: while a partner move into it is not
       yet `live` (the domain still opens the original copy) the answer is `409` with
       `details[].code` `move_in_progress`, and while an import into it is unfinished,
@@ -333,6 +342,9 @@ async def asyncio(
     * and the site actually answers HTTP without a server error, probed from the box
       against the origin so a CDN cache cannot report health the site no longer has.
       A site that fails this is `409` (`SITE_NOT_REACHABLE`).
+    * WordPress is still on the site: when the box proves it is gone (the customer removed it
+      or put another application there) the answer is `409` (`WORDPRESS_MISSING`) and nothing
+      is installed; a WordPress that is there but cannot start is never reported this way.
     * the site's domain actually serves THIS site: while a partner move into it is not
       yet `live` (the domain still opens the original copy) the answer is `409` with
       `details[].code` `move_in_progress`, and while an import into it is unfinished,

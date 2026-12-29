@@ -96,7 +96,7 @@ _RETIRED_OPTIMIZERS: frozenset[str] = frozenset({"bootstrap_fewshot", "random_se
 
 
 class OptimizeError(RuntimeError):
-    """A client-actionable optimize failure: a 4xx from Rails/deploy.
+    """A client-actionable optimize failure: a 4xx from serve.
 
     Raised when initiating a run returns an error status — e.g. 409 (metric-family
     mismatch), 422 (bad bundle), or 404 — carrying the

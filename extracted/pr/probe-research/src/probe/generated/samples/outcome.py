@@ -84,6 +84,8 @@ class DropReason(StrEnum):
     ERROR = "error"
 
 
+#: Drops that are a fault: the attempt broke. Any other ran normally and was only not trained on.
+FAULT_DROPS = (DropReason.ABORTED, DropReason.INVALID_REWARD, DropReason.ERROR)
 FILTER_PREFIX = f"{DropReason.FILTER}:"
 _FILTER_NAME = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 

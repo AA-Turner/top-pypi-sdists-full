@@ -311,7 +311,7 @@ SAMPLES_DESCRIPTION = """A run's saved samples, one row each (an RL rollout's, a
 - `failures` (`run`, `step`): why its rollouts failed: each reason (the trainer's label) counted `by_grade` (graded: a 0 is a score; ungraded: a placeholder) and stop reason; tasks still or newly failing, or fixed.
 - `stats` (`run`, `by`, `measure`): grouped measures; red samples beside the means, never in them.
 - `capture` (`run`): did every sample arrive, and why not.
-- `tasks` (`run`), then one `task`: `task`, `task_samples`, `curve` (reward by step), `compare` (`at` steps or checkpoints); run-wide: `task_list`, `task_history` (`task`).
+- `tasks` (`run`), then one `task`: `task`, `task_samples`, `curve` (reward by step), `compare` (`at` steps or checkpoints); run-wide: `task_list`, `task_history` (`task`), `dataset_scores` (each dataset's scores by step).
 - `best_checkpoint` (`metric`, `mode`).
 - `points`, `points_capture` (`run`): metrics logged per sample; see `view`.
 
@@ -332,13 +332,15 @@ _SM_STEP_DOC = """failures: the step; list: the consuming step."""
 
 _SM_FILTER_DOC = """list: only samples with this result (passed, failed, error) or reward."""
 
-_SM_TASK_FILTER_DOC = """task_list: only tasks with an episode of `outcomes.<outcome>` (passed, failed, no_verdict, no_score)."""
+_SM_TASK_FILTER_DOC = """task_list: only tasks with an episode of `outcomes.<outcome>` (passed, failed, no_verdict, no_score, never_passed), or one that broke: `broke.<code>`, a key of the rows' `breaks`."""
 
-_SM_SEARCH_DOC = """task_list: words in the task's name or key."""
+_SM_DATASET_DOC = """task_list, task_history: only this dataset's (a row's `dataset_name`)."""
 
-_SM_SNAPSHOT_DOC = """task_list, task_history: the evidence snapshot the page read (`selection.page_view.query.snapshot`); other views (verdict too) read now and refuse it. "Samples changed" means the run moved on: read again without it and `cursor`, and say the values may be newer than the page."""
+_SM_SEARCH_DOC = """task_list: words in the task's name or key, or its whole stable ID."""
 
-_SM_SORT_DOC = """task_list: worst (default: train least learning signal, eval last validation failed), name, episodes, rate, scoredSteps."""
+_SM_SNAPSHOT_DOC = """task_list, task_history, dataset_scores: the evidence snapshot the page read (`selection.page_view.query.snapshot`); other views (verdict too) read now and refuse it. "Samples changed" means the run moved on: read again without it and `cursor`, and say the values may be newer than the page."""
+
+_SM_SORT_DOC = """task_list: worst (default: train least learning signal, eval last validation failed), name, episodes, rate, scoredSteps, newly_passing (improved by more than luck, then first passes)."""
 
 _SM_DIRECTION_DOC = """task_list: descending flips its order."""
 
@@ -348,7 +350,7 @@ _SM_WHERE_DOC = """Filters like `scenario.set=P2` or `result=error` (all must ho
 
 _SM_INCLUDE_DOC = """Reads count what the model trained on by default; add what that leaves out: `dropped` (dropped groups), `rewound`. Not failures."""
 
-_SM_SPLIT_DOC = """`train` (default), `eval` (the eval passes) or `sft`; failures: train or eval; task_list, task_history: the part, train or eval."""
+_SM_SPLIT_DOC = """`train` (default), `eval` (the eval passes) or `sft`; failures: train or eval; task_list, task_history: the part, train or eval; dataset_scores: eval (default) or train."""
 
 _SM_GREP_DOC = """list: text in the response, turns or log tail (any case)."""
 

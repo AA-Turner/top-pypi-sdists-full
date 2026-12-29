@@ -89,7 +89,7 @@ def transformers_keys(path: Path) -> bool:
     return any(marker in s for s in strings for marker in TRANSFORMERS_KEY_MARKERS)
 
 
-def _is_torchscript(path: Path) -> bool:
+def is_torchscript(path: Path) -> bool:
     if not zipfile.is_zipfile(path):
         return False
     with zipfile.ZipFile(path) as archive:
@@ -126,6 +126,12 @@ def _pickled_globals(path: Path) -> list[str]:
     return _pickle_scan(path)[1]
 
 
+def unsafe_classes(path: Path) -> list[str]:
+    """The classes a pickle names that hold neither weights nor plain values."""
+    known = ("torch.", "collections.", "builtins.", "numpy.")
+    return [name for name in _pickled_globals(path) if not name.startswith(known)]
+
+
 def _pickle_strings(path: Path) -> list[str]:
     return _pickle_scan(path)[0]
 
@@ -138,6 +144,18 @@ def _tensors(mapping: Any) -> dict[str, Any] | None:
     items = cast("Mapping[str, Any]", mapping).items()
     tensors = {k: v for k, v in items if isinstance(v, torch.Tensor)}
     return tensors or None
+
+
+def weights_in(loaded: Any) -> dict[str, Any] | None:
+    """The tensors of a loaded checkpoint: those a training nested under one of
+    :data:`STATE_KEYS`, else its own."""
+    if isinstance(loaded, Mapping):
+        saved = cast("Mapping[Any, Any]", loaded)
+        for key in STATE_KEYS:
+            nested = _tensors(saved.get(key))
+            if nested:
+                return nested
+    return _tensors(loaded)
 
 
 def _plain(value: Any) -> Any:
@@ -180,17 +198,13 @@ def load(path: Path, relative: str) -> Checkpoint:
             raise unreadable(relative, "SafeTensors", error) from error
     import torch
 
-    if _is_torchscript(path):
+    if is_torchscript(path):
         raise refuse_no_source(relative, "is a TorchScript program")
     try:
         with torch.serialization.safe_globals(safe_globals()):
             loaded = torch.load(path, map_location="cpu", weights_only=True)
     except pickle.UnpicklingError:
-        classes = [
-            name
-            for name in _pickled_globals(path)
-            if not name.startswith(("torch.", "collections.", "builtins.", "numpy."))
-        ]
+        classes = unsafe_classes(path)
         named = f" ({classes[0]})" if classes else ""
         raise ConversionRefusedError(
             RefusalCause.NO_SOURCE,
@@ -199,9 +213,9 @@ def load(path: Path, relative: str) -> Checkpoint:
             "state_dict() with torch.save (and its hyper-parameters as "
             "hparams.yaml) and upload those with the code",
         ) from None
-    except (RuntimeError, EOFError, OSError, ValueError, zipfile.BadZipFile) as error:
+    except Exception as error:  # noqa: BLE001 - torch reads a file that is no checkpoint with any error
         raise unreadable(relative, "a checkpoint", error) from error
-    weights = _tensors(loaded)
+    weights = weights_in(loaded)
     hyper: Mapping[str, Any] = {}
     if isinstance(loaded, Mapping):
         saved = cast("Mapping[Any, Any]", loaded)
@@ -209,11 +223,6 @@ def load(path: Path, relative: str) -> Checkpoint:
             found = _plain(saved.get(key))
             if isinstance(found, Mapping):
                 hyper = dict(cast("Mapping[str, Any]", found))
-                break
-        for key in STATE_KEYS:
-            nested = _tensors(saved.get(key))
-            if nested:
-                weights = nested
                 break
     if not weights:
         raise refuse_no_source(relative, "holds no weights")

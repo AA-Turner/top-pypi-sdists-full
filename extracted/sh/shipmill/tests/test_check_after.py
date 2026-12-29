@@ -11,9 +11,9 @@ from typing import Any
 
 import pytest
 
-from shipmill import thread_marks
-from shipmill.agent_marker import marked
 from shipmill.domain.items import triage_patch, triage_rows
+from shipmill.domain.marks import thread_marks
+from shipmill.domain.marks.agent_marker import marked
 
 from . import threads, triage_rules, verdicts
 from .test_parent_check import (
@@ -33,7 +33,6 @@ from .test_parent_check import (
     parent,
     part,
     parted,
-    ts,
     waiting,
 )
 from .test_parent_check_docs import TRIAGE, doc, flat, section
@@ -43,8 +42,6 @@ from .test_triage_state import first_page
 from .test_triage_state_projects import part_of, started_pair
 
 pytestmark = pytest.mark.usefixtures("tmp_checkout")  # the command reads its checkout's settings (#3489)
-
-__all__ = ["ts"]  # the module fixture
 
 UTC = dt.UTC
 POSTED = "2026-09-06T12:00:00Z"  # after both children's closes (2026-09-03, 2026-09-04)

@@ -14,6 +14,7 @@ from ....compat import StrEnum
 from ..evidence import CompactEvidence, EvidenceNode, GradeStatus, SampleEvidence
 from ..outcome import SampleOutcome, TolerantSplit
 from ..provenance import Scorer
+from ..result import BreakCode
 from ..samples import BranchCause, EnvironmentLink, FinishReason, Timing, TrialFile
 from ..task import BlobRef
 from ..turns import ToolDefinition, Turn, TurnsSource
@@ -40,6 +41,14 @@ class VerdictSource(StrEnum):
     SCORE = "score"
     MIXED = "mixed"
     NONE = "none"
+
+
+class EpisodeFailure(BaseModel):
+    """Why an episode or rollout that did not pass broke. Never the checker's own sentence: that is a wrong answer."""
+
+    code: BreakCode
+    #: "Ran out of context"; a drop names its reason: "Dropped: <reason>".
+    words: str
 
 
 class EpisodeReward(BaseModel):
@@ -96,6 +105,8 @@ class EpisodeTaskRow(EpisodeOutcomeCounts):
     reward_count: int = 0
     #: Its episodes disagreed (some passed and some failed, or rewards differed): something to learn from.
     has_signal: bool = False
+    #: Episodes that broke, by `BreakCode`; None: not counted yet.
+    breaks: dict[str, int] | None = None
 
 
 class EpisodeTaskHistory(BaseModel):
@@ -146,11 +157,13 @@ class EpisodeLabels(MatchedWords, BaseModel):
     #: The trainer's 0-based pass over its data the episode's task was drawn in (its rollouts' earliest). Omitted when
     #: none was sent.
     data_epoch: int | None = None
+    #: The dataset its task was drawn from; omitted when none was sent.
+    dataset_name: str | None = None
 
     @model_serializer(mode="wrap")
     def _omit_no_words(self, handler: SerializerFunctionWrapHandler):
         """`MatchedWords`' omission (this replaces its serializer), `epoch_of` with one writing, and
-        `is_before_resume` when false, `data_epoch` and a row's `timestamp` when none was sent."""
+        `is_before_resume` when false, `data_epoch`, `dataset_name`, a row's `timestamp` and its `failure` when None."""
         body = handler(self)
         if not self.matched_words:
             body.pop("matched_words", None)
@@ -160,8 +173,11 @@ class EpisodeLabels(MatchedWords, BaseModel):
             body.pop("is_before_resume", None)
         if self.data_epoch is None:
             body.pop("data_epoch", None)
-        if getattr(self, "timestamp", None) is None:  # a row's own field
-            body.pop("timestamp", None)
+        if self.dataset_name is None:
+            body.pop("dataset_name", None)
+        for name in ("timestamp", "failure"):  # a row's own fields
+            if getattr(self, name, None) is None:
+                body.pop(name, None)
         return body
 
 
@@ -177,6 +193,8 @@ class EpisodeRow(EpisodeLabels):
     status: EpisodeStatus
     #: The exact reason behind the state (an error reason, finish reason, drop or live phase).
     reason: str | None = None
+    #: Why it broke, in words: its earliest broken rollout's; omitted when it passed or nothing broke.
+    failure: EpisodeFailure | None = None
     reward: EpisodeReward
     created_at: datetime | None = None
     #: The producer's own time of its newest rollout (`Sample.timestamp`); omitted when none was sent.
@@ -200,6 +218,8 @@ class RolloutRow(EpisodeLabels):
     state: EpisodeState
     status: EpisodeStatus
     reason: str | None = None
+    #: Why it broke, in words; omitted when it passed or nothing broke.
+    failure: EpisodeFailure | None = None
     reward: float | None = None
     created_at: datetime | None = None
     #: The producer's own time for it (`Sample.timestamp`); omitted when none was sent.
@@ -242,7 +262,7 @@ class EpisodeList(BaseModel):
 
 class TurnState(StrEnum):
     """A turn's colour on the timeline: proven fine (green), not recorded (grey), failed but the rollout went on
-    (yellow), or the rollout ended badly here (red). One rule decides it: `detail.get_turn_state`."""
+    (yellow), or the rollout ended badly here (red). One rule decides it: `turn_state.get_turn_state`."""
 
     OK = "ok"
     UNKNOWN = "unknown"
@@ -252,6 +272,14 @@ class TurnState(StrEnum):
     #: The branch's last reply was cut at the length limit.
     CUT_OFF = "cut_off"
     ENDED_WITH_ERROR = "ended_with_error"
+
+
+def _remove_unset(model: BaseModel, body: dict[str, Any], *names: str) -> dict[str, Any]:
+    """`body` without the fields nothing set, so a read of an older sample keeps its bytes."""
+    for name in names:
+        if getattr(model, name) is None:
+            body.pop(name, None)
+    return body
 
 
 class EpisodeTurn(BaseModel):
@@ -274,15 +302,19 @@ class EpisodeTurn(BaseModel):
     is_cut: bool = False
     #: Why the turn is not green ("Reply rejected: FormatError", "No result recorded"); omitted when None.
     state_reason: str | None = None
+    #: Tokens in the context once the turn was over, and those its commands printed. Omitted when unknown, or when the
+    #: branch's context limit is.
+    context_used: int | None = None
+    printed_tokens: int | None = None
+    #: What the agent told the model about this refused reply, one sentence. Omitted when None.
+    reply_error: str | None = None
 
     @model_serializer(mode="wrap")
     def _omit_uncut(self, handler: SerializerFunctionWrapHandler):
         body = handler(self)
         if not self.is_cut:
             body.pop("is_cut", None)
-        if self.state_reason is None:
-            body.pop("state_reason", None)
-        return body
+        return _remove_unset(self, body, "state_reason", "context_used", "printed_tokens", "reply_error")
 
 
 class EpisodeBranch(BaseModel):
@@ -308,6 +340,15 @@ class EpisodeBranch(BaseModel):
     tools: list[ToolDefinition] = Field(default_factory=list)
     started_at: datetime | None = None
     ended_at: datetime | None = None
+    #: Its turns that went wrong; None while its conversation is a blob (`/turns?only_failed=true` counts it).
+    failed_count: int | None = None
+    #: The turn where the context ran out (`ended_with_error`, in place of its last), only when the branch ended on it:
+    #: the last when no token count says which. Omitted otherwise.
+    crossed_at: int | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_no_crossing(self, handler: SerializerFunctionWrapHandler):
+        return _remove_unset(self, handler(self), "crossed_at")
 
 
 class RolloutActivity(BaseModel):
@@ -357,6 +398,8 @@ class EpisodeRollout(BaseModel):
     state: EpisodeState
     status: EpisodeStatus
     reason: str | None = None
+    #: Why it broke, in words; omitted when it passed or nothing broke.
+    failure: EpisodeFailure | None = None
     outcome: SampleOutcome
     reward: float | None = None
     normalized_reward: float | None = None
@@ -365,6 +408,9 @@ class EpisodeRollout(BaseModel):
     activity: RolloutActivity
     usage: RolloutUsage
     duration_s: float | None = None
+    #: The most tokens its context could hold: what the trainer sent, else what its own error says. Omitted when
+    #: neither does, or when a turn that went fine used more.
+    context_limit: int | None = None
     #: The trainer's data pass its task was drawn in, and the producer's own time for it (`Sample.timestamp`).
     data_epoch: int | None = None
     timestamp: datetime | None = None
@@ -376,6 +422,10 @@ class EpisodeRollout(BaseModel):
     result: RolloutResult
     branches: list[EpisodeBranch] = Field(default_factory=list)
 
+    @model_serializer(mode="wrap")
+    def _omit_unset(self, handler: SerializerFunctionWrapHandler):
+        return _remove_unset(self, handler(self), "failure", "context_limit")
+
 
 class EpisodeDetail(EpisodeLabels):
     """`GET /v1/runs/{id}/episodes/{key}`: one episode whole, its rollouts in creation order."""
@@ -384,6 +434,8 @@ class EpisodeDetail(EpisodeLabels):
     state: EpisodeState
     status: EpisodeStatus
     reason: str | None = None
+    #: As its list row has it; omitted when it passed or nothing broke.
+    failure: EpisodeFailure | None = None
     reward: EpisodeReward
     created_at: datetime | None = None
     #: The producer's own time of its newest rollout (`Sample.timestamp`), as its list row has it; omitted when none
@@ -412,7 +464,8 @@ class EpisodeLink(BaseModel):
 class BranchTurns(BaseModel):
     """`GET /v1/samples/{id}/turns`: a window of one branch's turns, whole (inline or from its blob), `start` to `end`
     (exclusive) of `total`; `next_start` opens the next window (None: the last). A branch recorded as an evidence graph
-    answers its graph's nodes, parents first, in `nodes` instead (the window counts nodes)."""
+    answers its graph's nodes, parents first, in `nodes` instead (the window counts nodes). `only_failed=true`: only the
+    turns that went wrong, under their own `index`; `next_start` is the next one's."""
 
     sample_id: UUID
     start: int
@@ -421,3 +474,11 @@ class BranchTurns(BaseModel):
     turns: list[EpisodeTurn] = Field(default_factory=list)
     nodes: list[EvidenceNode] = Field(default_factory=list)
     next_start: int | None = None
+    #: With `only_failed=true` alone, over the whole branch: `EpisodeBranch`'s two and `EpisodeRollout`'s limit.
+    failed_count: int | None = None
+    crossed_at: int | None = None
+    context_limit: int | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_uncounted(self, handler: SerializerFunctionWrapHandler):
+        return _remove_unset(self, handler(self), "failed_count", "crossed_at", "context_limit")

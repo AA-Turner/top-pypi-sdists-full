@@ -363,6 +363,316 @@ def run_bandpass_cli(args: argparse.Namespace) -> None:
     _run_cube_cli(args, "bandpass-adjust", lambda cube: bandpass_adjust(cube, sensor=sensor, etm=args.etm, scale=scale))
 
 
+def _monitor_cube(path: str, chunk_size: int):
+    """The input of ``zeit monitor``, lazy: the dates are in the band names."""
+    from ._load import load_raster
+
+    return load_raster(path, chunks={"time": -1, "band": -1, "y": chunk_size, "x": chunk_size})
+
+
+def _monitor_band(band: Optional[str]):
+    return int(band) if band is not None and band.lstrip("-").isdigit() else band
+
+
+def _monitor_report(mon, args: argparse.Namespace) -> None:
+    """The alerts of a monitor, computed once, written with --alerts and summed up."""
+    import numpy as np
+    from rasterio.crs import CRS
+
+    from ._save import save_raster
+
+    alerts = mon.alerts.compute()
+    if args.alerts is not None:
+        save_raster(alerts, args.alerts)
+    area = None  # hectares of one pixel, known when the CRS is projected in metres
+    grid = mon._grid
+    if grid.crs is not None and grid.transform is not None:
+        crs = CRS.from_user_input(grid.crs)
+        if crs.is_projected and crs.linear_units_factor[1] == 1.0:
+            t = grid.transform
+            area = abs(t.a * t.e - t.b * t.d) / 10_000
+    print(f"Last date: {mon.last_date.date()}")
+    alert = alerts.alert.values
+    counted = [("New alerts", alerts.new.values), ("Provisional", alert == 1), ("Confirmed", alert == 2),
+               ("Recovered", alert == 3)]
+    if "mode" in alerts:  # S-CCD: the pixels of the mask not watched now
+        counted.append(("Waiting", alerts["mode"].values == 0))
+    for label, pixels in counted:
+        count = int(np.count_nonzero(pixels))
+        hectares = "" if area is None else f" ({count * area:,.2f} ha)"
+        print(f"  {label + ':':13}{count} pixels{hectares}")
+    if args.alerts is not None:
+        print(f"Saved the alerts to {args.alerts}")
+
+
+#: The options of ``zeit monitor start`` of one method alone, as their names in the arguments.
+_MONITOR_OF = {
+    "ewmacd": ("train_start", "order", "lmbda", "sigmas", "persistence", "xbar_train", "xbar_monitor",
+               "xbar_sustained", "low", "band"),
+    "sccd": ("qa", "bands", "scale", "conse", "prob_threshold", "outlier_prob", "max_angle", "detection_bands",
+             "tmask_bands", "valid_range", "max_queue"),
+}
+
+
+def _monitor_options(args: argparse.Namespace) -> dict:
+    """The options of ``zeit monitor start`` as those of ``zeit.monitor``: the ones given, so that
+    its defaults hold for the rest and one of the other method is refused."""
+    other = "sccd" if args.method == "ewmacd" else "ewmacd"
+    wrong = ["--" + name.replace("_", "-") for name in _MONITOR_OF[other] if getattr(args, name) is not None]
+    if wrong:
+        raise ValueError(f"{', '.join(wrong)}: only with --method {other}, not with --method {args.method}")
+    options = dict(method=args.method, train_end=args.train_end, direction=args.direction, keep=args.keep,
+                   compression=None if args.compression == "none" else args.compression, overwrite=args.overwrite,
+                   precision=args.precision)
+    for name in _MONITOR_OF[args.method]:
+        value = getattr(args, name)
+        if value is not None:
+            options[name] = value
+    if "band" in options:
+        options["band"] = _monitor_band(options["band"])
+    for name in ("bands", "detection_bands", "tmask_bands"):
+        if name in options:
+            options[name] = [_monitor_band(b) for b in options[name]]
+    if "valid_range" in options:
+        options["valid_range"] = tuple(options["valid_range"])
+    return options
+
+
+def _monitor_sccd_input(args: argparse.Namespace) -> dict:
+    """``--qa``, ``--bands`` and ``--scale`` of ``zeit monitor update``."""
+    bands = None if args.bands is None else [_monitor_band(b) for b in args.bands]
+    return dict(qa=args.qa, bands=bands, scale=args.scale)
+
+
+def _monitor_scale(text: str):
+    """``--scale``: a number, or auto."""
+    return text if text == "auto" else float(text)
+
+
+def _monitor_tiles_start_cli(args: argparse.Namespace) -> None:
+    from ._monitor_tiles import _start
+
+    result = _start(args.input, args.folder, mask=args.mask, alerts=args.alerts, shard=args.shard, n_jobs=args.jobs,
+                    verbose=True, chunk=args.chunk_size, options=_monitor_options(args))
+    if not result.ok:
+        sys.exit(1)
+
+
+def _monitor_start_cli(args: argparse.Namespace) -> None:
+    from ._load import load_raster
+    from ._monitor import monitor
+
+    if args.tiles or args.shard is not None:
+        _monitor_tiles_start_cli(args)
+        return
+    mask = None
+    if args.mask is not None:  # NoData in the mask: not monitored
+        mask = load_raster(args.mask, masked=True).fillna(0)
+    mon = monitor(_monitor_cube(args.input, args.chunk_size), path=args.folder, mask=mask, n_jobs=args.jobs,
+                  **_monitor_options(args))
+    print(f"Created the monitor in {mon.path} with {len(mon.dates)} dates")
+    _monitor_report(mon, args)
+
+
+def _monitor_update_cli(args: argparse.Namespace) -> None:
+    import warnings
+
+    from ._monitor import open_monitor
+
+    if args.tiles or args.shard is not None:
+        if args.at is not None:
+            raise ValueError("--at opens one monitor; it is not taken with --tiles")
+        from ._monitor_tiles import _update
+
+        result = _update(args.folder, args.input, alerts=args.alerts, late=args.late, band=_monitor_band(args.band),
+                         shard=args.shard, n_jobs=args.jobs, verbose=True, chunk=args.chunk_size,
+                         **_monitor_sccd_input(args))
+        if not result.ok:
+            sys.exit(1)
+        return
+    mon = open_monitor(args.folder, at=args.at, n_jobs=args.jobs)
+    before = len(mon.dates)
+    cube = _monitor_cube(args.input, args.chunk_size)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", UserWarning)
+        mon.update(cube, late=args.late, band=_monitor_band(args.band), **_monitor_sccd_input(args))
+    for warning in caught:
+        if issubclass(warning.category, UserWarning):
+            print(f"Warning: {warning.message}")
+    print(f"Updated the monitor in {mon.path}: {len(mon.dates) - before} new dates used, of "
+          f"{cube.sizes.get('time', 1)} given")
+    _monitor_report(mon, args)
+
+
+def _monitor_status_cli(args: argparse.Namespace) -> None:
+    import os
+
+    from rasterio.crs import CRS
+
+    from ._monitor import open_monitor
+
+    if not os.path.exists(os.path.join(args.folder, "current.json")):
+        from ._monitor_tiles import describe, monitors_status
+
+        if os.path.isdir(args.folder):
+            table = monitors_status(args.folder)
+            if len(table):
+                print(describe(args.folder, table))
+                sys.exit(3 if table["error"].notna().any() else 0)
+    mon = open_monitor(args.folder)
+    p, grid = mon.params, mon._grid
+    print(f"Monitor in {mon.path}")
+    print(f"  Method:     {mon.method}, direction {p['direction']}, {p['precision']}")
+    if mon.method == "sccd":
+        year = "" if p["train_end"] is None else f", alerts from {p['train_end']}"
+        # 12 figures: a probability such as 0.999999 must not come out as 1
+        print(f"  Parameters: conse {p['conse']}, prob_threshold {p['prob_threshold']:.12g}, outlier_prob "
+              f"{p['outlier_prob']:.12g}, max_angle {p['max_angle']:g}, max_queue {p['max_queue']}{year}")
+        names = mon._names[0]
+        listed = f"{p['n_bands']} without names" if names is None else ", ".join(names)
+        print(f"  Bands:      {listed}{', masked by qa' if p['masked_by_qa'] else ''}")
+    else:
+        low = "" if p["low"] is None else f", low {p['low']:g}"
+        print(f"  Parameters: training {p['train_start']}-{p['train_end'] - 1}, order {p['order']}, lmbda {p['lmbda']:g}, sigmas {p['sigmas']:g}, "
+              f"persistence {p['persistence']}{low}")
+        screen = "enter the chart if they last" if p["xbar_sustained"] else "are left out"
+        print(f"  Screens:    xbar_train {p['xbar_train']:g}, xbar_monitor {p['xbar_monitor']:g}; "
+              f"anomalies beyond it {screen}")
+    crs = "no CRS" if grid.crs is None else CRS.from_user_input(grid.crs).to_string()
+    cell = "" if grid.transform is None else f", cells of {abs(grid.transform.a):g} x {abs(grid.transform.e):g}"
+    print(f"  Grid:       {grid.shape[0]} x {grid.shape[1]} pixels, {crs}{cell}")
+    print(f"  Monitored:  {sum(b['modelled'] for b in mon._blocks.values())} pixels with a model, of "
+          f"{int(mon._mask.sum())} in the mask")
+    if mon.method == "sccd":
+        waiting = _monitor_waiting(mon)
+        if waiting is not None:
+            print(f"  Waiting:    {waiting} pixels for the observations to start a model (not watched now)")
+    print(f"  Last date:  {mon.last_date.date()} ({len(mon.dates)} dates)")
+    print("  Generations kept:")
+    for generation, last, count in mon._generations():
+        current = " (current)" if generation == mon._current else ""
+        print(f"    {generation}: to {last.date()}, {count} dates{current}")
+
+
+def _monitor_waiting(mon, seconds: float = 1.0) -> Optional[int]:
+    """The pixels of an S-CCD monitor with mode 0, from the states of its blocks; None when
+    reading them takes longer than ``seconds``."""
+    import time
+
+    began, waiting = time.perf_counter(), 0
+    for entry in mon._blocks.values():
+        waiting += int((mon._store.load(entry["state"])["mode"] == 0).sum())
+        if time.perf_counter() - began > seconds:
+            return None
+    return waiting
+
+
+def run_monitor_cli(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    import dask
+
+    from ._threads import resolve
+
+    command = {"start": _monitor_start_cli, "update": _monitor_update_cli,
+               "status": _monitor_status_cli}.get(args.monitor_command)
+    if command is None:
+        parser.zeit_commands["monitor"].print_help()
+        return
+    try:
+        # dask's own default is every processor: the alerts and the inputs stay within --jobs
+        with dask.config.set(scheduler="threads", num_workers=resolve(getattr(args, "jobs", 1))):
+            command(args)
+    except Exception as e:
+        print(f"Error running monitor {args.monitor_command}: {e}")
+        sys.exit(1)
+
+
+def _add_monitor_sccd_input(group) -> None:
+    """How ``zeit monitor start`` and ``update`` read the input of S-CCD."""
+    group.add_argument("--qa", default=None, help="The name of the Fmask band of the input, such as fmask (without "
+                       "it every date is clear; an update needs it when the start had it)")
+    group.add_argument("--bands", nargs="+", default=None, metavar="BAND", help="The spectral bands to use, by name "
+                       "or 0-based position, in the same order at every update (default: all but --qa)")
+    group.add_argument("--scale", type=_monitor_scale, default=None, help="Units of the values: a number (10000 or 1) "
+                       "or auto (default: already reflectance x 10000)")
+
+
+def _add_monitor_args(subparsers) -> None:
+    mo_parser = subparsers.add_parser("monitor", help="Continuous monitoring from a saved state (experimental): "
+                                                      "train once, then give each new image")
+    mo_sub = mo_parser.add_subparsers(dest="monitor_command")
+    dates = "(dates in the band names, as save_raster writes them)"
+    start = mo_sub.add_parser("start", help="Train on the history and write the state into a folder")
+    start.add_argument("input", help=f"The history: one index (ewmacd) or the bands (sccd) {dates}")
+    start.add_argument("folder", help="The folder of the state: new or empty")
+    start.add_argument("--method", choices=["ewmacd", "sccd"], default="ewmacd", help="The monitoring method "
+                       "(default: ewmacd)")
+    start.add_argument("--train-end", type=int, default=None, help="ewmacd (required): first year after the training "
+                       "period. sccd (optional): only breaks from this year on are alerts")
+    start.add_argument("--direction", choices=["loss", "gain"], default="loss",
+                       help="The changes watched: a loss of vegetation or a gain (default: loss)")
+    start.add_argument("--mask", default=None, help="Raster of 0/1 on the input's grid: the pixels to monitor "
+                       "(NoData counts as 0)")
+    start.add_argument("--keep", type=int, default=2, help="Generations of the state kept (default: 2)")
+    start.add_argument("--compression", choices=["lz4", "zstd", "none"], default="lz4",
+                       help="Compression of the state (default: lz4)")
+    start.add_argument("--overwrite", action="store_true", help="Replace the monitor already in the folder")
+    start.add_argument("--precision", choices=["float32", "float64"], default="float32",
+                       help="Numbers of the state (default: float32)")
+    ew = start.add_argument_group("options of --method ewmacd")
+    ew.add_argument("--train-start", type=int, default=None, help="First year of the training (default: the first)")
+    ew.add_argument("--order", type=int, default=None, help="Sine and cosine pairs of the model (default: 2)")
+    ew.add_argument("--lmbda", type=float, default=None, help="Weight of each new residual in the EWMA (default: 0.3)")
+    ew.add_argument("--sigmas", type=float, default=None, help="Control limits, in standard deviations (default: 3, or "
+                    "11 if the input comes from zeit.spatial_normalize)")
+    ew.add_argument("--persistence", type=int, default=None, help="Dates a signal must last (default: 3)")
+    ew.add_argument("--xbar-train", type=float, default=None, help="X-bar screen of the training (default: 1.5)")
+    ew.add_argument("--xbar-monitor", type=float, default=None, help="X-bar screen of later dates (default: 20)")
+    ew.add_argument("--xbar-sustained", action=argparse.BooleanOptionalAction, default=None,
+                    help="An anomaly beyond --xbar-monitor that lasts --persistence observations is taken, "
+                         "as a clearcut; an isolated one is still left out (default: on)")
+    ew.add_argument("--low", type=float, default=None, help="Values not above it are missing")
+    ew.add_argument("--band", default=None, help="The index in an input with several bands per date")
+    sc = start.add_argument_group("options of --method sccd")
+    _add_monitor_sccd_input(sc)
+    sc.add_argument("--conse", type=int, default=None, help="Consecutive anomalous observations to flag a change "
+                    "(default: 6)")
+    sc.add_argument("--prob-threshold", type=float, default=None, help="Chi-square probability of an anomalous "
+                    "observation (default: 0.999999)")
+    sc.add_argument("--outlier-prob", type=float, default=None, help="Probability above which one observation is an "
+                    "outlier (default: 1 - (1 - prob threshold) / 10, at least 0.99999)")
+    sc.add_argument("--max-angle", type=float, default=None, help="Largest angle between the anomalies of a change, "
+                    "in degrees (default: 30)")
+    sc.add_argument("--detection-bands", nargs="+", default=None, metavar="BAND", help="The bands that find changes, "
+                    "by name or 0-based position (default: as zeit.sccd)")
+    sc.add_argument("--tmask-bands", nargs="+", default=None, metavar="BAND", help="The bands of the cloud screen, "
+                    "by name or 0-based position (default: as zeit.sccd)")
+    sc.add_argument("--valid-range", type=float, nargs=2, default=None, metavar=("MIN", "MAX"), help="Values outside "
+                    "it are missing, in reflectance x 10000 (default: 0 10000)")
+    sc.add_argument("--max-queue", type=int, default=None, help="Most observations a pixel keeps while it waits for "
+                    "a model (default: 300; 0: no limit)")
+    update = mo_sub.add_parser("update", help="Take new images and report the alerts")
+    update.add_argument("folder", help="The folder of the state")
+    update.add_argument("input", help=f"The new images {dates}")
+    update.add_argument("--late", choices=["error", "skip"], default="error",
+                        help="Images older than the last date used: stop (default) or leave them out")
+    update.add_argument("--at", default=None, help="Go on from the latest generation kept that ends on this date "
+                        "or before, to take a late image (give it with every date since)")
+    update.add_argument("--band", default=None, help="ewmacd: the index in an input with several bands per date")
+    _add_monitor_sccd_input(update.add_argument_group("options of a monitor of method sccd"))
+    status = mo_sub.add_parser("status", help="What a monitor folder holds: parameters, grid, dates, generations; "
+                                              "or a table of a folder of monitors")
+    status.add_argument("folder", help="The folder of the state, or of many (see --tiles)")
+    for p in (start, update):
+        p.add_argument("--tiles", action="store_true", help="Many tiles: the input is a folder of <tile>.tif files or "
+                       "<tile>/ folders, the state folder holds one monitor per tile (--mask and --alerts are folders)")
+        p.add_argument("--shard", default=None, metavar="I/N", help="Only part I (from 0) of N of the tiles (implies "
+                       "--tiles; automatic in a Slurm job array)")
+        p.add_argument("--alerts", default=None, help="Write the maps of alerts here: a folder of GeoTIFFs, one per "
+                       "variable, or a .tif of all")
+        p.add_argument("--chunk-size", type=int, default=512, help="Size of the image chunks read (default: 512)")
+        p.add_argument("--jobs", type=int, default=-1, help="Threads to use (default: -1, every processor of a Slurm, PBS or LSF job and all but one elsewhere; see `zeit doctor`)")
+
+
 def run_embeddings_cli(args: argparse.Namespace) -> None:
     import os
 
@@ -997,6 +1307,8 @@ def build_parser() -> argparse.ArgumentParser:
     ft_run.add_argument("--overwrite", action="store_true", help="Replace the files of the tiles that have them")
     ft_run.add_argument("--dry-run", action="store_true", help="Print the plan (the calls and the files) and write nothing")
 
+    _add_monitor_args(subparsers)
+
     dr_parser = subparsers.add_parser("doctor", help="What zeit finds here: threads and where their number comes "
                                                      "from, the job, the caches, the network, the versions")
     dr_parser.add_argument("--no-network", action="store_true", help="Do not check the services zeit downloads from")
@@ -1023,8 +1335,8 @@ def main(argv: Optional[List[str]] = None) -> None:
             run_tiles_status_cli(args)
         else:
             parser.zeit_commands["tiles"].print_help()
-    elif (getattr(args, "tiles", False) is True or getattr(args, "helpers", False) is True
-            or getattr(args, "no_local", False) or getattr(args, "shard", None)):
+    elif args.command != "monitor" and (getattr(args, "tiles", False) is True or getattr(args, "helpers", False) is True
+            or getattr(args, "no_local", False) or getattr(args, "shard", None)):  # monitor has its own --tiles
         run_tiles_cli(args, parser)
     elif args.command == "worker":
         run_worker_cli(args)
@@ -1070,6 +1382,8 @@ def main(argv: Optional[List[str]] = None) -> None:
         run_level2_cli(args)
     elif args.command == "force-tsa":
         run_force_tsa_cli(args)
+    elif args.command == "monitor":
+        run_monitor_cli(args, parser)
     elif args.command == "fetch":
         run_fetch_cli(args, parser)
     elif args.command == "doctor":

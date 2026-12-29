@@ -46,21 +46,20 @@ static int
 Ccsds415PoolObj_init (Ccsds415PoolObject *self, PyObject *args, PyObject *kwds)
 {
   static char *kwlist[]
-      = { "code",    "n_receivers", "carrier_freq_hz", "lost_confirm_s",
+      = { "code",    "n_receivers", "carrier_freq_hz", "fade_hold_s",
           "threads", "refine",      "sample_rate",     NULL };
   PyObject          *code_obj        = NULL;
   PyObject          *n_receivers_obj = NULL;
   unsigned long long n_receivers_raw = 3;
   double             carrier_freq_hz = DP_CCSDS_415_FC_LO;
-  double             lost_confirm_s  = 2.0;
+  double             fade_hold_s     = DP_CCSDS_415_FADE_HOLD_S;
   int                threads         = 0;
   int                refine_raw      = true;
   double             sample_rate     = DP_CCSDS_415_FS;
 
-  if (!PyArg_ParseTupleAndKeywords (args, kwds, "O|Oddipd", kwlist, &code_obj,
-                                    &n_receivers_obj, &carrier_freq_hz,
-                                    &lost_confirm_s, &threads, &refine_raw,
-                                    &sample_rate))
+  if (!PyArg_ParseTupleAndKeywords (
+          args, kwds, "O|Oddipd", kwlist, &code_obj, &n_receivers_obj,
+          &carrier_freq_hz, &fade_hold_s, &threads, &refine_raw, &sample_rate))
     return -1;
   if (n_receivers_obj != NULL)
     {
@@ -93,7 +92,7 @@ Ccsds415PoolObj_init (Ccsds415PoolObject *self, PyObject *args, PyObject *kwds)
   size_t code_len = (size_t)PyArray_SIZE (code_arr);
   self->handle    = dp_async_dsss_pool_create_ccsds415 (
       (const uint8_t *)PyArray_DATA (code_arr), code_len, n_receivers,
-      carrier_freq_hz, lost_confirm_s, threads, refine, sample_rate, &_why);
+      carrier_freq_hz, fade_hold_s, threads, refine, sample_rate, &_why);
   Py_DECREF (code_arr);
   if (!self->handle)
     {
@@ -150,11 +149,10 @@ Ccsds415PoolObj_push (Ccsds415PoolObject *self, PyObject *args, PyObject *kwds)
 
 static PyStructSequence_Field Ccsds415PoolObj_status_fields[] = {
   { "state", "DP_ASYNC_DSSS_RX_SEARCHING .. _LOST -- where it is." },
-  { "doppler_hz", "Where the emitter is NOW: the whole carrier estimate, Hz "
-                  "-- loop 1's plus what loop 2 has taken up beyond it (the "
-                  "seed while refining, 0 while searching, frozen where it "
-                  "was when lost). Only as good as `locked`: with the carrier "
-                  "unlocked, loop 1 free-runs and this wanders." },
+  { "doppler_hz", "Where the emitter is NOW: the carrier loop's estimate, Hz "
+                  "(the seed while refining, 0 while searching, frozen where "
+                  "it was when lost). Only as good as `locked`: with the "
+                  "carrier unlocked, the loop free-runs and this wanders." },
   { "chip_phase",
     "Code phase, chips, at the sample after the last one fed: the live Dll's, "
     "carried over the partial period the chain holds; while refining, the "
@@ -175,11 +173,12 @@ static PyStructSequence_Field Ccsds415PoolObj_status_fields[] = {
   { "symbol_locked", "The symbol detector alone, on `lock_metric`: what the "
                      "release and the coast act on, with `code_locked`." },
   { "carrier_locked",
-    "The pre-despread carrier loop's lock detector (loop 1, the NDA tracker), "
+    "The pre-despread carrier loop's lock detector (the NDA tracker), "
     "dp_carrier_nda_get_locked(). 0 in a coast, where it gets no new look." },
   { "demod_carrier_locked",
-    "The demodulator's (loop 2's) carrier lock detector, "
-    "dp_mpsk_receiver_get_locked(); 0 with no demodulator built." },
+    "The demodulator's carrier lock detector: the symbol lock by another "
+    "name, its own carrier loop being off, dp_mpsk_receiver_get_locked(); 0 "
+    "with no demodulator built." },
   { "sync_locked",
     "The demodulator's timing (sync) lock detector, "
     "dp_mpsk_receiver_get_sync_locked(), once the loop's rate has settled too "
@@ -214,15 +213,20 @@ static PyStructSequence_Field Ccsds415PoolObj_status_fields[] = {
   { "carrier_lock_n_noncoh",
     "The carrier lock's non-coherent count, the updates one decision sums "
     "(dp_async_dsss_receiver_get_carrier_lock_n_noncoh()): fixed at create." },
+  { "polarity_known", "The symbols' sign is known, so they are not inverted: "
+                      "dp_async_dsss_receiver_get_polarity_known(). `locked` "
+                      "does not wait for it. Always 0 with the reference off "
+                      "(dp_async_dsss_receiver_configure_reference())." },
   { NULL, NULL },
 };
-static PyStructSequence_Desc Ccsds415PoolObj_status_desc
-    = { "doppler.dsss.PoolReceiverStatus",
-        "One AsyncDsssPool receiver's status record, read after the "
-        "controller's step: state (1 refining, 2 tracking, 3 idle, 4 lost; a "
-        "pooled receiver never searches), the live estimates, the five lock "
-        "flags, and the two clocks in input samples.",
-        Ccsds415PoolObj_status_fields, 19 };
+static PyStructSequence_Desc Ccsds415PoolObj_status_desc = {
+  "doppler.dsss.PoolReceiverStatus",
+  "One AsyncDsssPool receiver's status record, read after the controller's "
+  "step: state (1 refining, 2 tracking, 3 idle, 4 lost; a pooled receiver "
+  "never searches), the live estimates, the five lock flags, the two clocks "
+  "in input samples, and whether the symbols' sign is known.",
+  Ccsds415PoolObj_status_fields, 20
+};
 static PyTypeObject *Ccsds415PoolObj_status_type = NULL;
 
 static PyObject *
@@ -307,6 +311,8 @@ Ccsds415PoolObj_status (Ccsds415PoolObject *self, PyObject *args,
       _o, 18,
       PyLong_FromUnsignedLongLong (
           (unsigned long long)_r.carrier_lock_n_noncoh));
+  PyStructSequence_SET_ITEM (_o, 19,
+                             PyLong_FromLong ((long)_r.polarity_known));
   return _o;
 }
 
@@ -779,7 +785,7 @@ static PyGetSetDef Ccsds415Pool_getset[] = {
     "Input samples pushed since create or reset: the pool's shared clock.\n",
     NULL },
   { "released_lost", (getter)Ccsds415Pool_getprop_released_lost, NULL,
-    "Lost receivers the controller reset.\n", NULL },
+    "Tracks that ended by the release rule.\n", NULL },
   { "released_duplicate", (getter)Ccsds415Pool_getprop_released_duplicate,
     NULL, "Duplicate holders it reset.\n", NULL },
   { "released_ghost", (getter)Ccsds415Pool_getprop_released_ghost, NULL,
@@ -904,7 +910,7 @@ static PyMethodDef Ccsds415PoolObj_methods[] = {
     "chip_phase, code_rate, cn0_dbhz_est, code_locked, locked, symbol_locked, "
     "carrier_locked, demod_carrier_locked, sync_locked, lock_metric, "
     "lock_threshold, car_last_error, mpsk_last_error, state_samples, "
-    "both_down_samples, refused_hits, carrier_lock_n_noncoh)\n"
+    "both_down_samples, refused_hits, carrier_lock_n_noncoh, polarity_known)\n"
     "\n"
     "Receiver receiver's status, now.\n"
     "\n"
@@ -1052,6 +1058,12 @@ static PyMethodDef Ccsds415PoolObj_methods[] = {
     "is attached set_threads() refuses more. Parallel telemetry, one context\n"
     "per receiver, is doppler#2547.\n"
     "\n"
+    "A record is on the pushed sample its event closed on, however the input\n"
+    "is cut into pushes; dp_tlm_set_now() before a push names its first\n"
+    "sample. What a push leaves over, less than a group of code periods,\n"
+    "runs with the next push and keeps its samples: where a caller's numbers\n"
+    "jump between the two, it counts as lying directly before the new push.\n"
+    "\n"
     "Whole or nothing: every receiver's names must fit before any registers\n"
     "on tlm (they are first attached to a scratch context), and a refusal\n"
     "leaves the pool on its previous context, or detached. The attachment is\n"
@@ -1192,7 +1204,15 @@ static PyTypeObject Ccsds415PoolObjType = {
     "\n"
     "dp_async_dsss_pool_create() with the arguments dp_ccsds_415_rx() fills, "
     "as\n"
-    "dp_async_dsss_receiver_create_ccsds415() reads them for one receiver.\n"
+    "dp_async_dsss_receiver_create_ccsds415() reads them for one receiver, "
+    "and\n"
+    "like that receiver each of these finds its bits' sign in the frame's\n"
+    "code-only window (dp_async_dsss_receiver_configure_reference()).\n"
+    "status().polarity_known says when; until then its symbols may be "
+    "inverted.\n"
+    "A released receiver forgets the sign, so the next signal it takes "
+    "starts\n"
+    "without one.\n"
     "\n"
     "Parameters\n"
     "----------\n"
@@ -1202,8 +1222,12 @@ static PyTypeObject Ccsds415PoolObjType = {
     "    Receivers in the pool.\n"
     "carrier_freq_hz : float, default DP_CCSDS_415_FC_LO\n"
     "    The carrier, F_fwd, Hz: 2.2e9 to 2.8e9 at the point.\n"
-    "lost_confirm_s : float, default 2.0\n"
-    "    A receiver whose flags are down longer than this is released.\n"
+    "fade_hold_s : float, default DP_CCSDS_415_FADE_HOLD_S\n"
+    "    How long a receiver holds on when its signal disappears, in "
+    "seconds:\n"
+    "    0.3 by default. After that it lets go and is free for another "
+    "signal. 0\n"
+    "    never lets go.\n"
     "threads : int, default 0\n"
     "    Worker threads; 0 is the pool's own choice.\n"
     "refine : bool, default True\n"

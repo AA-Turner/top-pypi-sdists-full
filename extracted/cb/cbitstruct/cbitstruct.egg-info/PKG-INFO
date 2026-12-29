@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: cbitstruct
-Version: 1.2.1
+Version: 1.2.2
 Summary: Faster C implementation of bitstruct
 Home-page: https://github.com/qchateau/cbitstruct
 Author: Quentin CHATEAU

@@ -29,7 +29,8 @@ class CreateAzureTriggerJsonBody:
         script_path (str):
         is_flow (bool):
         topic_name (Union[Unset, None, str]):
-        base_endpoint (Union[Unset, str]): Base URL for push delivery endpoints (push modes only).
+        base_endpoint (Union[Unset, str]): Base URL for push delivery endpoints (push modes only). Omitted, a new
+            trigger uses the instance's API base URL and an existing one keeps the URL its subscription has.
         event_type_filters (Union[Unset, List[str]]):
         mode (Union[Unset, CreateAzureTriggerJsonBodyMode]): job trigger mode
         error_handler_path (Union[Unset, str]):

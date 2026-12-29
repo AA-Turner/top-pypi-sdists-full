@@ -10,13 +10,14 @@ from pathlib import Path
 
 import pytest
 
-from shipmill.agents import AgentsConfig, RolesConfig, app_id_of
 from shipmill.commands import roles as roles_command
-from shipmill.doctor import doctor
-from shipmill.errors import ReleaseError
-from shipmill.roles import GATE_MAINTAINER
+from shipmill.domain.errors import ShipmillError
+from shipmill.host.checkout import gh_identity
+from shipmill.policy.agents import AgentsConfig, RolesConfig
+from shipmill.policy.roles import GATE_MAINTAINER
 
 from .conftest import POLICY, Repo, at_origin_head
+from .doctoring import doctor
 from .moved_commands import Ran, answer, command, refused_by, text
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,7 +39,7 @@ HOST = host("hostuser")
 
 
 def unreadable() -> str:
-    raise ReleaseError("gh api user -q failed: HTTP 401: Bad credentials")
+    raise ShipmillError("gh api user -q failed: HTTP 401: Bad credentials")
 
 
 def ran(repo: Repo, *flags: str, login: Callable[[], str] = HOST, environ: dict[str, str] | None = None) -> Ran:
@@ -167,7 +168,7 @@ def test_s036_2_doctor_and_roles_exit_2_naming_agents_roles_and_the_key(repo: Re
     repo.write(repo.policy_file, POLICY + AGENTS + table + "\n")
     done = cli(repo, "doctor")
     assert done.returncode == 2, (done.stdout, done.stderr)
-    assert done.stderr.startswith(f"shipmill: {message}"), done.stderr
+    assert json.loads(done.stdout)["refusals"][0]["message"].startswith(message), done.stdout
     assert refused_by(ran(repo)).startswith(message)
 
 
@@ -177,12 +178,12 @@ def test_s036_2_every_reader_of_agents_refuses_it(repo: Repo, case: str) -> None
     repo.write(repo.policy_file, POLICY + AGENTS + table + "\n")
     readers = (
         lambda: AgentsConfig.load(repo.root),
-        lambda: app_id_of(repo.root),
+        lambda: gh_identity(repo.root),
         lambda: doctor(repo.root),
         lambda: repo.policy,
     )
     for read in readers:
-        with pytest.raises(ReleaseError) as caught:
+        with pytest.raises(ShipmillError) as caught:
             read()
         assert str(caught.value).startswith(message)
 

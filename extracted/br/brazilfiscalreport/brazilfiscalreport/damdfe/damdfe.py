@@ -219,6 +219,34 @@ class Damdfe(xFPDF):
                 self.condutores_str.append({"nome": nome_condutor, "cpf": cpf_condutor})
         return self.condutores_str
 
+    def _build_veiculos(self):
+        """Veículo de tração e reboques, na ordem em que saem no quadro."""
+        veiculos = []
+        for tag in ("veicTracao", "veicReboque"):
+            for veic in self.inf_modal.findall(f"{URL}rodo/{URL}{tag}"):
+                # Só os filhos diretos: o grupo prop também tem UF (do dono)
+                uf = veic.findtext(f"{URL[3:]}UF", "")
+                # O RNTRC do veículo de tração é o do emitente (infANTT)
+                rntrc = (
+                    self.rntrc
+                    if tag == "veicTracao"
+                    else extract_text(veic.find(f"{URL}prop"), "RNTRC")
+                )
+                veiculos.append(
+                    {
+                        "placa": extract_text(veic, "placa"),
+                        "uf": uf,
+                        "rntrc": rntrc,
+                        "renavam": extract_text(veic, "RENAVAM"),
+                    }
+                )
+        return veiculos
+
+    def _draw_vehicle_column(self, x, y, values):
+        for i, value in enumerate(values):
+            self.set_xy(x=x, y=y + 3 * i)
+            self.multi_cell(w=100, h=3, text=value, border=0, align="L")
+
     def _build_percurso_str(self):
         self.percurso_str = ""
         for per in self.ide:
@@ -405,7 +433,9 @@ class Damdfe(xFPDF):
         last_line = truncated[-1].rstrip()
         suffix = overflow_suffix or ""
         while (
-            last_line and suffix and self.get_string_width(last_line + suffix) > width
+            last_line
+            and suffix
+            and self.get_string_width(last_line + suffix) > width - 2 * self.c_margin
         ):
             last_line = last_line[:-1].rstrip()
         if suffix:
@@ -520,6 +550,7 @@ class Damdfe(xFPDF):
             10: 23,
         }
         position = position_dict.get(self.config.margins.left)
+        veiculos = self._build_veiculos()
         self.set_xy(x=x_margin, y=y_middle)
         self.multi_cell(
             w=100,
@@ -529,13 +560,8 @@ class Damdfe(xFPDF):
             align="L",
         )
         self.set_font(self.default_font, "", 7)
-        self.set_xy(x=x_margin, y=y_middle + 4)
-        self.multi_cell(
-            w=100,
-            h=3,
-            text=self.placa,
-            border=0,
-            align="L",
+        self._draw_vehicle_column(
+            x_margin, y_middle + 4, [v["placa"] for v in veiculos]
         )
 
         self.set_font(self.default_font, "B", 7)
@@ -549,13 +575,8 @@ class Damdfe(xFPDF):
         )
 
         self.set_font(self.default_font, "", 7)
-        self.set_xy(x=x_margin + position, y=y_middle + 4)
-        self.multi_cell(
-            w=100,
-            h=3,
-            text=self.modal_uf,
-            border=0,
-            align="L",
+        self._draw_vehicle_column(
+            x_margin + position, y_middle + 4, [v["uf"] for v in veiculos]
         )
 
         self.set_font(self.default_font, "B", 7)
@@ -572,16 +593,9 @@ class Damdfe(xFPDF):
         )
 
         self.set_font(self.default_font, "", 7)
-        if self.config.margins.left in [10, 9, 8]:
-            self.set_xy(x=x_margin + 24 + position, y=y_middle + 4)
-        else:
-            self.set_xy(x=x_margin + 25 + position, y=y_middle + 4)
-        self.multi_cell(
-            w=100,
-            h=3,
-            text=self.rntrc,
-            border=0,
-            align="L",
+        offset = 24 if self.config.margins.left in [10, 9, 8] else 25
+        self._draw_vehicle_column(
+            x_margin + offset + position, y_middle + 4, [v["rntrc"] for v in veiculos]
         )
 
         self.set_font(self.default_font, "B", 7)
@@ -598,16 +612,9 @@ class Damdfe(xFPDF):
         )
 
         self.set_font(self.default_font, "", 7)
-        if self.config.margins.left in [10, 9, 8]:
-            self.set_xy(x=x_margin + 48 + position, y=y_middle + 4)
-        else:
-            self.set_xy(x=x_margin + 50 + position, y=y_middle + 4)
-        self.multi_cell(
-            w=100,
-            h=3,
-            text=self.renavam,
-            border=0,
-            align="L",
+        offset = 48 if self.config.margins.left in [10, 9, 8] else 50
+        self._draw_vehicle_column(
+            x_margin + offset + position, y_middle + 4, [v["renavam"] for v in veiculos]
         )
 
         self.set_xy(x=(page_width / 2) + 6, y=y_middle - 2)
@@ -1257,10 +1264,7 @@ class Damdfe(xFPDF):
         self.qtd_cte = extract_text(self.tot, "qCTe")
         self.qtd_carga = extract_text(self.tot, "qCarga")
         self.valor_carga = format_number(extract_text(self.tot, "vCarga"), precision=2)
-        self.placa = extract_text(self.inf_modal, "placa")
-        self.modal_uf = extract_text(self.inf_modal, "UF")
         self.rntrc = extract_text(self.inf_modal, "RNTRC")
-        self.renavam = extract_text(self.inf_modal, "RENAVAM")
         self.cpf_condutor = format_cpf_cnpj(extract_text(self.condutor, "CPF"))
         self.nome_condutor = extract_text(self.condutor, "xNome")
         # Informações para ANTT
@@ -1977,10 +1981,11 @@ class Damdfe(xFPDF):
         )
         self.set_font(self.default_font, "", 6)
         self.set_xy(x=x_margin, y=y_middle)
+        # O quadro tem 45 mm: o que não couber é cortado, para não invadir o do Fisco
         self.multi_cell(
             w=200,
             h=3,
-            text=self.obs,
+            text=self._truncate_text_to_height(self.obs, 200, 3, 41),
             border=0,
             align="L",
         )

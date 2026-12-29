@@ -1920,7 +1920,7 @@ def train_create(
         "standard deployable weights on supported bases).",
     ),
     tier: str | None = typer.Option(
-        None, "--tier", hidden=True,
+        None, "--tier",
         help="Compute tier: standard (lower cost; may briefly pause and resume automatically) or "
         "express (dedicated capacity, uninterrupted).",
     ),
@@ -2559,7 +2559,7 @@ def train_extend(
         None, "--mode", help="Training mode override: full or fast (default: inherit parent).",
     ),
     tier: str | None = typer.Option(
-        None, "--tier", hidden=True,
+        None, "--tier",
         help="Compute tier override: standard or express (default: inherit).",
     ),
     name: str | None = typer.Option(None, "--name", help="Optional name for the extension run."),

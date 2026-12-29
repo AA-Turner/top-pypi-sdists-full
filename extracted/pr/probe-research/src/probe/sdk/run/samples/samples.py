@@ -138,15 +138,15 @@ class RunSamples:
             return view
 
     # -- samples ---------------------------------------------------------------------------------
-    def log(
-        self, samples: Iterable[Any], *, role: str = PartRole.GENERATOR, step: int | None = None
-    ) -> int:
+    def log(self, samples: Iterable[Any], *, role: str = PartRole.GENERATOR, step: int | None = None) -> int:
         """Journal parts (dicts or `SamplePartIn`-shaped models), ``role`` unless a part names its own. ``step``: the
         step they count toward in its seal (default: each part's consumed, else scheduled step). Returns how many were
         taken; never raises. A graded part may carry `passed` (the grader's check, deciding pass/fail over the reward)
         and `failure_reason` (a short category: its first line, ≤200 chars), a generator part `sampling` (engine params
-        or a `SamplingSettings`: temperature, top_p, top_k, token cap), a keyed dict part `files` (``{"audio":
-        probe.Audio(...)}``). An eval row (``split="eval"``) with `metrics`, `files` or `extras` is finished as sent."""
+        or a `SamplingSettings`), a dict part `files` (``{"audio": probe.Audio(...)}``) and `content`, what the model
+        read and what it made (``{"inputs": [{"kind": "file", "role": "audio"}], "outputs": [{"kind": "text", "text":
+        ...}]}``, and `references`; without it a file shows as an output). `name` titles the row, beside a `label` or
+        `prompt`. An eval row (``split="eval"``) with `metrics`, `files` or `extras` is finished as sent."""
         return self._guard("log", self._log_parts, samples, role, step) or 0
 
     def log_acknowledged(self, samples: Iterable[Any], *, role: str, step: int | None = None) -> bool:

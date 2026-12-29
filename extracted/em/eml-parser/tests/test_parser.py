@@ -592,3 +592,56 @@ def test_policy_and_part_data_are_importable_from_the_parser_module() -> None:
     # Assert
     assert isinstance(policy, eml_parser.policy.CustomPolicy)
     assert eml_parser.parser.PartData.__dataclass_fields__.keys() >= {'kind', 'data', 'sha256'}
+
+
+@pytest.mark.parametrize(
+    'date', ['99999999999 Jun 2025 12:00:00', '01 Jun 2025 99999999999:00:00', '01 Jun 2025 12:99999999999:00', '01 Jun 2025 12:00:99999999999']
+)
+@pytest.mark.parametrize('location', ['message', 'received', 'text part'])
+def test_date_part_beyond_c_int_does_not_abort_the_parse(date: str, location: str) -> None:
+    """Datetime raises OverflowError instead of ValueError for such a part."""
+    # Arrange
+    header = f'Received: from a.example.org by b.example.org; {date} +0000' if location == 'received' else f'Date: {date} +0000'
+    text_part = 'Content-Type: text/plain\r\n\r\nhttp://www.example.com/\r\n'
+    raw = {
+        'message': f'{header}\r\n{text_part}',
+        'received': f'{header}\r\n{text_part}',
+        'text part': f'Content-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\n{header}\r\n{text_part}--x--\r\n',
+    }[location]
+
+    # Act
+    parsed = eml_parser.parser.EmlParser(include_raw_body=True).decode_email_bytes(raw.encode())
+
+    # Assert
+    assert parsed['header']['date'] == eml_parser.decode.DEFAULT_DATE
+    assert [received.get('date') for received in parsed['header']['received']] == ([None] if location == 'received' else [])
+    assert parsed['body'][0]['uri'] == ['http://www.example.com/']
+
+
+# Header fields which made the stdlib or a codec raise an exception that aborted the parse (found by mutating real mails).
+HOSTILE_HEADER_FIELDS_CASES = [
+    *(name + b': , .@' for name in (b'From', b'To', b'Cc', b'Delivered-To')),  # TypeError on Python 3.11
+    b'Delivered-To: =?utf-7?q?+2AA-?=',  # a lone surrogate, KeyError
+    b'Cc: =?utf-7?q?+2AA-?= =?idna?q?b?=',  # a codec without error handlers, UnicodeError
+    b'Subject: =?\0?B?Dh?=',  # NUL in the charset, ValueError
+    *(
+        name + b': ' + b'(' * 1_000  # RecursionError
+        for name in (b'Content-Type', b'Content-Disposition', b'Content-Transfer-Encoding', b'MIME-Version', b'Message-ID')
+    ),
+    b'Content-Type: text/plain; name*' + b'9' * 5_000 + b'=x',  # int() refuses more than 4 300 digits, ValueError
+    *(name + b': ' + b'(' * 5_000 + b')' * 5_000 for name in (b'From', b'To', b'Cc', b'Delivered-To')),  # RecursionError
+]
+
+
+def test_hostile_header_field_does_not_abort_the_parse() -> None:
+    """In the header of the message and of a MIME part, the rest of the message is still analysed."""
+
+    def check(field: bytes) -> None:
+        text = b'\nX-Last: kept\n\nhttp://www.example.com/\n'
+        for raw in (field + text, b'Content-Type: multipart/mixed; boundary=x\nX-Last: kept\n\n--x\n' + field + text + b'--x--\n'):
+            parsed = eml_parser.parser.EmlParser(include_raw_body=True).decode_email_bytes(raw)
+
+            assert parsed['header']['header']['x-last'] == ['kept']
+            assert json.loads(eml_parser.decode.export_to_json(parsed))['body'][0]['uri'] == ['http://www.example.com/']
+
+    tests.table.assert_all_cases(check, HOSTILE_HEADER_FIELDS_CASES)

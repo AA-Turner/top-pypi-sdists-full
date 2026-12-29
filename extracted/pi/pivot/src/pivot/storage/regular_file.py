@@ -179,8 +179,25 @@ def copy_regular_file(src: str | os.PathLike[str], dst: str | os.PathLike[str]) 
     through userspace by ``shutil.copyfileobj``, as ``shutil.copyfile`` then copies them. Off
     Linux (where ``shutil.copyfile`` copies with ``fcopyfile`` on macOS) this copy always goes
     through userspace, which gives the same bytes. Then the metadata is copied as
-    ``shutil.copy2`` copies it (``shutil.copystat``)."""
-    with open(open_regular_file(src), "rb", buffering=0) as source, open(dst, "wb") as target:
+    ``shutil.copy2`` copies it (``shutil.copystat``).
+    """
+    with open(open_regular_file(src), "rb", buffering=0) as source:
+        copy_open_file(source, src, dst)
+
+
+def copy_open_file(
+    source: io.FileIO, src: str | os.PathLike[str], dst: str | os.PathLike[str]
+) -> None:
+    """``copy_regular_file(src, dst)`` where ``source`` is ``src``, opened by
+    ``open_regular_file`` and not read yet, for a caller that asks something of the file its bytes
+    were read from. ``src`` may name another file by then."""
+    with open(dst, "wb") as target:
         if not _send_file(source.fileno(), target.fileno(), src, dst):
             shutil.copyfileobj(source, target)
+        if sys.platform == "linux":
+            target.flush()  # A write after the times are copied would move them
+            # By descriptor, which spares four walks to a path. Typeshed gives copystat paths alone,
+            # and off Linux that is so: chflags takes no descriptor
+            shutil.copystat(source.fileno(), target.fileno())  # pyright: ignore[reportArgumentType] - see above
+            return
     shutil.copystat(src, dst)

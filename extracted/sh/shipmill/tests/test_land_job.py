@@ -15,13 +15,16 @@ from pathlib import Path
 
 import pytest
 
-from shipmill import cli_command, land_job
-from shipmill.cli import main
-from shipmill.doctor import CALLER, Check, doctor
-from shipmill.errors import ReleaseError
-from shipmill.land_job import LOCAL_LAND
+from shipmill import cli_command
+from shipmill.commands._doctor.row import Row
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.release.caller import CALLER
+from shipmill.domain.release.land_job import LOCAL_LAND, generated
+from shipmill.host import land_job
 
 from .conftest import POLICY, Repo
+from .connecting import main
+from .doctoring import a_row, doctor
 from .moved_commands import ran
 from .test_doctor_landing import APP, OPTED_IN, WITH_APP, FakeRules, rule, ruleset
 from .test_doctor_stable import GRANTS, NO_GRANTS, OBSERVE_UPGRADES
@@ -103,7 +106,7 @@ def test_s121_3_no_app_id_exits_2_naming_it_and_writes_nothing(repo: Repo) -> No
     assert main(["--repo", str(repo.root), "init", "--force"]) == 0
     before = (repo.root / CALLER).read_bytes()
     _origin(repo, OTHER)
-    with pytest.raises(ReleaseError, match=r"sets no \[agents\] app_id.*Nothing was written"):
+    with pytest.raises(ShipmillError, match=r"sets no \[agents\] app_id.*Nothing was written"):
         _caller(repo, "--force", "--land-as-app")
     assert (repo.root / CALLER).read_bytes() == before
     assert not (repo.root / LOCAL_LAND).exists()
@@ -112,7 +115,7 @@ def test_s121_3_no_app_id_exits_2_naming_it_and_writes_nothing(repo: Repo) -> No
     (repo.root / ".github" / "shipmill.toml").unlink()
     argv = [sys.executable, "-m", "shipmill", "--repo", str(repo.root), "init", "--land-as-app"]
     out = subprocess.run(argv, capture_output=True, text=True, check=False)
-    assert out.returncode == 2 and "[agents] app_id" in out.stderr
+    assert out.returncode == 2 and "[agents] app_id" in out.stdout
     assert not (repo.root / CALLER).exists() and not (repo.root / ".github" / "shipmill.toml").exists()
     assert not (repo.root / LOCAL_LAND).exists()
 
@@ -121,12 +124,12 @@ def test_s121_3_a_file_already_there_without_force_exits_2_naming_it_and_writes_
     _with_app(repo)
     _origin(repo, OTHER)
     before = (repo.root / CALLER).read_bytes()
-    with pytest.raises(ReleaseError, match=r"release\.yml exists; pass --force"):
+    with pytest.raises(ShipmillError, match=r"release\.yml exists; pass --force"):
         _caller(repo, "--land-as-app")
     assert (repo.root / CALLER).read_bytes() == before and not (repo.root / LOCAL_LAND).exists()
     (repo.root / CALLER).unlink()
     repo.write(str(LOCAL_LAND), "hand-written\n")
-    with pytest.raises(ReleaseError, match=r"shipmill-land\.yml exists; pass --force"):
+    with pytest.raises(ShipmillError, match=r"shipmill-land\.yml exists; pass --force"):
         _caller(repo, "--land-as-app")
     assert not (repo.root / CALLER).exists() and repo.read(str(LOCAL_LAND)) == "hand-written\n"
     # with --force both are overwritten
@@ -174,7 +177,7 @@ def test_s121_5_the_wheel_ships_land_yml_and_the_generator_reads_it_from_there(
         archive.extractall(tmp_path / "site")
     site = tmp_path / "site"
     code = (
-        "import json, sys; sys.path.insert(0, sys.argv[1]); from shipmill import land_job;"
+        "import json, sys; sys.path.insert(0, sys.argv[1]); from shipmill.host import land_job;"
         " print(json.dumps([str(land_job.packaged()), land_job.text()]))"
     )
     done = subprocess.run([sys.executable, "-I", "-c", code, str(site)], capture_output=True, text=True, check=False)
@@ -206,7 +209,7 @@ def test_s121_6_without_the_flag_the_copy_is_left_and_named_as_no_longer_called(
 # S-121-7, S-121-8: doctor's landing row on the copy
 
 
-def _landing(repo: Repo, copy: str | None, caller: str = CALLING, slug: str = OTHER) -> list[Check]:
+def _landing(repo: Repo, copy: str | None, caller: str = CALLING, slug: str = OTHER) -> list[Row]:
     reader = FakeRules(rules={"main": [rule("pull_request", 7)]}, sets={7: ruleset("protect main", (APP, "always"))})
     repo.write(str(CALLER), caller)
     repo.write(repo.policy_file, WITH_APP)
@@ -217,7 +220,7 @@ def _landing(repo: Repo, copy: str | None, caller: str = CALLING, slug: str = OT
 
 def _marked(version: str, digest: str | None = None) -> str:
     """The copy as a shipmill of version wrote it, with digest in its marker"""
-    text = land_job.generated(LAND.read_bytes(), version)
+    text = generated(LAND.read_bytes(), version)
     return text if digest is None else re.sub(r"sha256:\w+", f"sha256:{digest}", text, count=1)
 
 
@@ -230,8 +233,8 @@ def test_s121_7_a_current_copy_passes_whatever_version_its_marker_names_then_the
     repo: Repo, version: str
 ) -> None:
     rows = _landing(repo, _marked(version))
-    assert rows[0] == Check("PASS", "landing", f"{LOCAL_LAND} is current with land.yml sha256:{OURS}")
-    assert rows[1] == Check(
+    assert rows[0] == a_row("PASS", "landing", f"{LOCAL_LAND} is current with land.yml sha256:{OURS}")
+    assert rows[1] == a_row(
         "PASS",
         "landing",
         f"main: the App {APP} bypasses every rule that refuses landing's push, in ruleset 'protect main' (7)",
@@ -310,7 +313,7 @@ def test_s121_10_workflow_passes_and_ci_gives_no_row_for_the_local_land_job(repo
     assert _caller(repo, "--force", "--land-as-app") == 0
     checks = doctor(repo.root, repo.github)
     [workflow] = [c for c in checks if c.name == "workflow"]
-    assert workflow == Check(
+    assert workflow == a_row(
         "PASS", "workflow", f"{CALLER} calls prepare.yml and shipmill-land.yml, the local land job"
     )
     assert not [c for c in checks if c.name == "ci" and "shipmill-land.yml" in c.detail]

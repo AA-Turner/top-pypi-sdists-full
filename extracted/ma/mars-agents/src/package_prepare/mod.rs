@@ -5,7 +5,7 @@
 //! result onto binary diagnostics and materialization.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -33,6 +33,8 @@ pub(crate) struct DiskTreeSource {
     /// resolving it reads every component of its path. Only for asking what is there: contents
     /// come from [`PackageRoot::read`], which resolves again and cannot leave the package.
     found: RefCell<HashMap<PathBuf, Found>>,
+    /// Each link met whose target does not exist, by package path: it is read as no file.
+    broken_links: RefCell<BTreeSet<String>>,
     error: RefCell<Option<MarsError>>,
 }
 
@@ -89,6 +91,7 @@ impl DiskTreeSource {
             preserve_local_src,
             root_is_local_src,
             found: RefCell::default(),
+            broken_links: RefCell::default(),
             error: RefCell::new(None),
         })
     }
@@ -143,6 +146,14 @@ impl DiskTreeSource {
             }
             cursor = cursor.parent()?;
         }
+    }
+
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub(crate) fn broken_links(&self) -> BTreeSet<String> {
+        self.broken_links.borrow().clone()
     }
 
     pub(crate) fn take_error(&self) -> Option<MarsError> {
@@ -295,8 +306,12 @@ impl TreeSource for DiskTreeSource {
                         }
                         _ => self.find(&logical_child),
                     };
-                    if found.is_some() {
-                        children.push(child);
+                    match found {
+                        Some(_) => children.push(child),
+                        // Anything but a target that isn't there is latched, and fails the read.
+                        None => {
+                            self.broken_links.borrow_mut().insert(child);
+                        }
                     }
                 }
                 Err(source) => self.latch(MarsError::Io {
@@ -311,7 +326,7 @@ impl TreeSource for DiskTreeSource {
     }
 }
 
-fn is_absent(error: &std::io::Error) -> bool {
+pub(crate) fn is_absent(error: &std::io::Error) -> bool {
     matches!(
         error.kind(),
         std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
@@ -360,13 +375,13 @@ pub(crate) fn report_dependency(
         Owner::Dependency(_) => Subject::Dependency(package_name, owner, version, upgrading),
         _ => Subject::Package(package_name, owner),
     };
-    report_diagnostics(
-        prepared,
-        &|relative| format!("{package_name}: {relative}"),
-        &subject,
-        false,
-        diag,
-    );
+    let label = |relative: &str| format!("{package_name}: {relative}");
+    // Everything the package ships still installs, so its author's error is advice here.
+    if let Some(mut finding) = mars_schema::check::primary_agent(prepared) {
+        finding.severity = mars_schema::diagnostic::Severity::Warning;
+        diag.schema(&finding, &label("mars.toml"), owner);
+    }
+    report_diagnostics(prepared, &label, &subject, false, diag);
 }
 
 /// How diagnostics name a dependency: by its manifest, else by its source name; never by where
@@ -392,7 +407,40 @@ pub(crate) fn prepare_authored(
 ) -> Result<Prepared, MarsError> {
     let source = DiskTreeSource::new_for_context(root, context)?;
     let prepared = mars_schema::prepare::prepare(&source, context, dialect);
-    reported(root, source, prepared, false, FileFindings::Print, diag)
+    let broken_links = source.broken_links();
+    let prepared = reported(root, source, prepared, false, FileFindings::Print, diag)?;
+    report_broken_links(root, &prepared, &broken_links, diag);
+    Ok(prepared)
+}
+
+/// Warn for each broken link that costs the user's own items a file: any in `.mars-src`, and in a
+/// package, whose folder holds more than items, one inside a skill (`mars check` judges the rest).
+fn report_broken_links(
+    root: &Path,
+    prepared: &Prepared,
+    broken_links: &BTreeSet<String>,
+    diag: &mut DiagnosticCollector,
+) {
+    let skills: Vec<&str> = prepared
+        .definitions
+        .iter()
+        .filter_map(|definition| definition.source_path.strip_suffix("SKILL.md"))
+        .collect();
+    let label = source_label(root);
+    for link in broken_links {
+        if prepared.manifest.is_none() || skills.iter().any(|folder| link.starts_with(folder)) {
+            diag.hold_until_written(
+                Owner::Own { dir: root },
+                crate::diagnostic::Diagnostic::warning(
+                    "link-left-out",
+                    format!(
+                        "{} is left out: its link points at something that does not exist; fix the link or delete it",
+                        label(link)
+                    ),
+                ),
+            );
+        }
+    }
 }
 
 fn reported(
@@ -425,6 +473,9 @@ fn reported(
             report_diagnostics(&prepared, &label, &subject, own_files, diag);
             for (path, diagnostic) in &variants {
                 diag.schema(diagnostic, &label(path), Owner::Own { dir: root });
+            }
+            if let Some(finding) = mars_schema::check::primary_agent(&prepared) {
+                diag.schema(&finding, &label("mars.toml"), Owner::Own { dir: root });
             }
         }
         FileFindings::Leave => report_translation(&prepared, &subject, diag),

@@ -13,14 +13,14 @@ from pathlib import Path
 import pytest
 
 from shipmill import ops, policy, refused
-from shipmill.agents import AgentsConfig, Credit, MergeMethod
-from shipmill.autonomy import Autonomy
-from shipmill.config import CONFIG_PATH, Table
 from shipmill.domain import ShipmillError
-from shipmill.lanes import Lane
+from shipmill.domain.release.lane import Lane
 from shipmill.policy import KeyCode, Policy, RefusedKey, Settings
+from shipmill.policy.agents import AgentsConfig, Credit, MergeMethod
+from shipmill.policy.autonomy import Autonomy
 from shipmill.policy.release import NoticesConfig
 from shipmill.policy.roadmap import RoadmapConfig
+from shipmill.policy.table import CONFIG_PATH, Table
 
 from .moved_commands import moved
 
@@ -102,7 +102,7 @@ def test_s166_1_policy_is_a_package_exporting_every_name_the_old_tree_imports() 
     src = ROOT / "src" / "shipmill"
     assert (src / "policy" / "__init__.py").is_file() and not (src / "policy.py").exists()
     names = imported_names([src, ROOT / "tests", ROOT / "skills"])
-    before = {"Policy", "Style", "Lane", "BumpFrom", "Mode", "VersionFiles", "PRIORITY", "HooksConfig"}
+    before = {"Policy", "Style", "Lane", "BumpFrom", "Mode", "VersionFiles", "HooksConfig"}
     assert before | {"NoticesConfig", "SOAK_REMOVED"} <= names
     for name in names - {module.name for module in pkgutil.iter_modules(policy.__path__)}:
         assert hasattr(policy, name), name

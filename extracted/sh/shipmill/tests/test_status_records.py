@@ -9,12 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from shipmill.domain.gate.item_status import accepts
+from shipmill.commands.status import Issue
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.gate.item_status import accepts, parse_issues
 from shipmill.domain.gate.triage_line import waits_on
+from shipmill.domain.items.holder import Condition, Holder, Who, own_holder
 from shipmill.domain.items.item_rules import held_by
-from shipmill.errors import ReleaseError
-from shipmill.model import Condition, Holder, ItemRef, Who, own_holder
-from shipmill.status import Issue, parse_issues
+from shipmill.domain.reference import ItemRef
 from tests import items as bodies
 from tests import verdicts
 from tests.in_process import gh_answering, triage_run
@@ -27,18 +28,22 @@ OTHER = "other/lib"
 
 
 def test_s094_3_waits_on_names_the_open_targets() -> None:
+    # S-094-3, dropped in #3760: a BLOCKED note's targets no longer
+    # count; S-094-18's line relations, marks, sub-issues and an IN_PROGRESS note's open pull requests do
     note = f"waits on {REPO}#11:open, {REPO}#12:closed, {OTHER}#2:open, {OTHER}#3:merged"
+    blocked = Issue(3, "BLOCKED", note=note, blocked_by=(ItemRef(REPO, 11),), depends=(ItemRef(OTHER, 2),))
     found = facts(
         issues=[
-            Issue(3, "BLOCKED", note=note),
+            blocked,
             Issue(11, "NEEDS_PR"),
-            Issue(2, "IN_PROGRESS", note="#9:open #10:merged"),
+            Issue(2, "IN_PROGRESS", note="#9:open #10:merged", sub_issues=(ItemRef(REPO, 11),)),
+            Issue(4, "BLOCKED", note=note),
         ]
     )
     got = {i.number: waits_on(REPO, i) for i in found.issues}
     assert got[3] == (ItemRef(REPO, 11), ItemRef(OTHER, 2))
-    assert got[2] == (ItemRef(REPO, 9),)
-    assert got[11] == ()
+    assert got[2] == (ItemRef(REPO, 11), ItemRef(REPO, 9))  # its sub-issue, then its note's open pull request
+    assert got[11] == got[4] == ()
 
 
 @pytest.mark.parametrize(
@@ -90,7 +95,7 @@ def test_s094_14_triage_states_parent_is_strict() -> None:
     assert parse_issues(json.dumps(line))[0].parent == ItemRef("acme/web", 7)
     assert parse_issues(json.dumps({k: v for k, v in line.items() if k != "parent"}))[0].parent is None
     for bad in ("#7", "acme/web", 7, "acme/web#0"):
-        with pytest.raises(ReleaseError, match="parent"):
+        with pytest.raises(ShipmillError, match="parent"):
             parse_issues(json.dumps(line | {"parent": bad}))
 
 
@@ -140,7 +145,7 @@ def test_s094_6_a_proposal_or_grouped_triage_state_doesnt_write_is_refused() -> 
         {"proposal": True, "grouped": [7]},
     )
     for bad in malformed:
-        with pytest.raises(ReleaseError, match="proposal|grouped"):
+        with pytest.raises(ShipmillError, match="proposal|grouped"):
             parse_issues(json.dumps(line | bad))
 
 

@@ -111,10 +111,11 @@ def sync_detailed(
     `transactionId`: a repeat answers `already_credited` and credits nothing. Packs are priced in USD
     and credited in the organization's billing currency at the same house rate a web wallet top-up uses
     (integer minor units); a currency with no stored rate answers 503 `fx_unavailable` and credits
-    nothing. The app finishes the store transaction only after this answers. Sandbox (TestFlight)
-    purchases move no money and credit only internal test organizations. `app_instance_id` (optional,
-    the Firebase Analytics id) forwards a real purchase to GA4. Credit is non-refundable and never
-    expires. Requires `billing.payment.manage`.
+    nothing. The app finishes the store transaction only after this answers. A purchase on a closed or
+    stopped account is held for staff: 409 with reason `held`, no credit, and a repeat changes nothing.
+    Sandbox (TestFlight) purchases move no money and credit only internal test organizations.
+    `app_instance_id` (optional, the Firebase Analytics id) forwards a real purchase to GA4. Credit is
+    non-refundable and never expires. Requires `billing.payment.manage`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -155,10 +156,11 @@ def sync(
     `transactionId`: a repeat answers `already_credited` and credits nothing. Packs are priced in USD
     and credited in the organization's billing currency at the same house rate a web wallet top-up uses
     (integer minor units); a currency with no stored rate answers 503 `fx_unavailable` and credits
-    nothing. The app finishes the store transaction only after this answers. Sandbox (TestFlight)
-    purchases move no money and credit only internal test organizations. `app_instance_id` (optional,
-    the Firebase Analytics id) forwards a real purchase to GA4. Credit is non-refundable and never
-    expires. Requires `billing.payment.manage`.
+    nothing. The app finishes the store transaction only after this answers. A purchase on a closed or
+    stopped account is held for staff: 409 with reason `held`, no credit, and a repeat changes nothing.
+    Sandbox (TestFlight) purchases move no money and credit only internal test organizations.
+    `app_instance_id` (optional, the Firebase Analytics id) forwards a real purchase to GA4. Credit is
+    non-refundable and never expires. Requires `billing.payment.manage`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -194,10 +196,11 @@ async def asyncio_detailed(
     `transactionId`: a repeat answers `already_credited` and credits nothing. Packs are priced in USD
     and credited in the organization's billing currency at the same house rate a web wallet top-up uses
     (integer minor units); a currency with no stored rate answers 503 `fx_unavailable` and credits
-    nothing. The app finishes the store transaction only after this answers. Sandbox (TestFlight)
-    purchases move no money and credit only internal test organizations. `app_instance_id` (optional,
-    the Firebase Analytics id) forwards a real purchase to GA4. Credit is non-refundable and never
-    expires. Requires `billing.payment.manage`.
+    nothing. The app finishes the store transaction only after this answers. A purchase on a closed or
+    stopped account is held for staff: 409 with reason `held`, no credit, and a repeat changes nothing.
+    Sandbox (TestFlight) purchases move no money and credit only internal test organizations.
+    `app_instance_id` (optional, the Firebase Analytics id) forwards a real purchase to GA4. Credit is
+    non-refundable and never expires. Requires `billing.payment.manage`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -236,10 +239,11 @@ async def asyncio(
     `transactionId`: a repeat answers `already_credited` and credits nothing. Packs are priced in USD
     and credited in the organization's billing currency at the same house rate a web wallet top-up uses
     (integer minor units); a currency with no stored rate answers 503 `fx_unavailable` and credits
-    nothing. The app finishes the store transaction only after this answers. Sandbox (TestFlight)
-    purchases move no money and credit only internal test organizations. `app_instance_id` (optional,
-    the Firebase Analytics id) forwards a real purchase to GA4. Credit is non-refundable and never
-    expires. Requires `billing.payment.manage`.
+    nothing. The app finishes the store transaction only after this answers. A purchase on a closed or
+    stopped account is held for staff: 409 with reason `held`, no credit, and a repeat changes nothing.
+    Sandbox (TestFlight) purchases move no money and credit only internal test organizations.
+    `app_instance_id` (optional, the Firebase Analytics id) forwards a real purchase to GA4. Credit is
+    non-refundable and never expires. Requires `billing.payment.manage`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

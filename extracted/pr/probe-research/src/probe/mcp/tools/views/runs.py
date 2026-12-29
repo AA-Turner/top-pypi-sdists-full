@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from typing import Any
+from ....generated.code_state import make_agent_record
 from ....generated.pins import PinMetricKind
 from ....generated.trainer_metrics import find_matched_trainers, is_other_reward
 from ....sdk import errors
@@ -115,6 +116,7 @@ class RunViewsMixin:
 
     def _view_record(self, entity: dict, request: _Req) -> _ViewData:
         """Explicit full-record/field access, paged at the common delivery boundary."""
+        entity = make_agent_record(entity)
         if "field" not in request.filters:
             return _ViewData(payload={"record": entity})
         path, value = _record_field(entity, request.filters["field"])
@@ -306,7 +308,7 @@ class RunViewsMixin:
         payload's ``completeness`` block: they are judgment calls (no notes, no
         inputs decision) and legacy gaps (a pre-capture-core run has no launch
         context), never a degraded response."""
-        record = self.source.reproduce(str(entity["id"]))
+        record = make_agent_record(self.source.reproduce(str(entity["id"])))
         completeness = record.get("completeness") or {}
         return _ViewData(payload=record, missing=list(completeness.get("missing") or []))
 

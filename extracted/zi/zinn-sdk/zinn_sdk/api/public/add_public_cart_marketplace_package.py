@@ -85,7 +85,10 @@ def sync_detailed(
     **live** listing; the basket must be in the package's currency (the marketplace is USD-native), and
     one package may appear once. A package that is off sale, a test listing, or a currency mismatch is a
     `422` the visitor can act on. At checkout the line is re-validated with the buyer's new org, which
-    is also where a seller buying their own listing is refused.
+    is also where a seller buying their own listing is refused. A NEW marketplace package that is not
+    reserved for you is refused: New business here has moved to Zinn Hub®: `422` with detail code
+    `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`, with no address, for
+    a branded reseller's client).
 
     Args:
         token (str):
@@ -126,7 +129,10 @@ def sync(
     **live** listing; the basket must be in the package's currency (the marketplace is USD-native), and
     one package may appear once. A package that is off sale, a test listing, or a currency mismatch is a
     `422` the visitor can act on. At checkout the line is re-validated with the buyer's new org, which
-    is also where a seller buying their own listing is refused.
+    is also where a seller buying their own listing is refused. A NEW marketplace package that is not
+    reserved for you is refused: New business here has moved to Zinn Hub®: `422` with detail code
+    `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`, with no address, for
+    a branded reseller's client).
 
     Args:
         token (str):
@@ -162,7 +168,10 @@ async def asyncio_detailed(
     **live** listing; the basket must be in the package's currency (the marketplace is USD-native), and
     one package may appear once. A package that is off sale, a test listing, or a currency mismatch is a
     `422` the visitor can act on. At checkout the line is re-validated with the buyer's new org, which
-    is also where a seller buying their own listing is refused.
+    is also where a seller buying their own listing is refused. A NEW marketplace package that is not
+    reserved for you is refused: New business here has moved to Zinn Hub®: `422` with detail code
+    `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`, with no address, for
+    a branded reseller's client).
 
     Args:
         token (str):
@@ -201,7 +210,10 @@ async def asyncio(
     **live** listing; the basket must be in the package's currency (the marketplace is USD-native), and
     one package may appear once. A package that is off sale, a test listing, or a currency mismatch is a
     `422` the visitor can act on. At checkout the line is re-validated with the buyer's new org, which
-    is also where a seller buying their own listing is refused.
+    is also where a seller buying their own listing is refused. A NEW marketplace package that is not
+    reserved for you is refused: New business here has moved to Zinn Hub®: `422` with detail code
+    `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`, with no address, for
+    a branded reseller's client).
 
     Args:
         token (str):

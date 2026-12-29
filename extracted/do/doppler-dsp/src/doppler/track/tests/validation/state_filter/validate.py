@@ -27,10 +27,17 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from doppler.tests._validation_common import Report, cli
+from doppler.tests._repo import build_dir, exe, repo_root
+from doppler.tests._validation_common import Report, cli, harness_blocks
 from doppler.track import LoopFilter, StateFilter
 
 HERE = Path(__file__).resolve().parent
+DESIGN = exe(
+    build_dir(__file__) / "native/validation/validate_state_filter_design"
+)
+SWITCHING = exe(
+    build_dir(__file__) / "native/validation/validate_state_filter_switching"
+)
 DATA = HERE / "data"
 
 R = Report()
@@ -130,6 +137,45 @@ def close_ramp(loop, r: float, n: int = 40000) -> float:
     return e
 
 
+def coast_rms_closed(sf: StateFilter, s: float, n: int, d: int, s_d: float):
+    """The design page's closed form for the rms error of a coast (section
+    16.4), typed from the page: a continuous loop, the shape a = b = 2. With
+    ``d`` updates on noise before the mark, ``n`` must be 0."""
+    th = float(np.cbrt(sf.kr))
+    if d:
+        var = s * s * (1.5 * th**3 + 4 / 3 * d * th**4 + d * d * th**5 / 3)
+        var += s_d * s_d * th**4 * d * (4 + 2 * th * d + (th * d) ** 2 / 3)
+    elif sf.t_avg == 0:
+        var = s * s * (1.5 * th**3 + 4 / 3 * n * th**4 + n * n * th**5 / 3)
+    else:
+        g = -float(np.expm1(-sf.t / sf.t_avg))
+        x = g / ((1 - g) * th)
+        big = 6 * (x + 1) * (x * x + x + 1)
+        var = 1.5 * th**3 + 2 * n * th**4 * x * (2 * x + 1) ** 2 / big
+        var = s * s * (var + n * n * th**5 * x * x * (2 * x + 1) / big)
+    return float(np.sqrt(var))
+
+
+def coast_on_acceleration(t_avg: float, n: int, j: float = 1e-9):
+    """Settle a loop on a frequency whose rate grows by j every update, mark,
+    and coast over n updates: the frequency owed less the frequency held, and
+    the filter."""
+    sf = StateFilter(bn=0.02)
+    sf.set_rate_average(t_avg)
+    f = rate = phase = 0.0
+    for _ in range(12000):
+        rate += j
+        f += rate
+        phase += f
+        phase -= sf.step(phase)
+    sf.mark()
+    for _ in range(n):
+        rate += j
+        f += rate
+        sf.coast()
+    return f + rate + j - sf.integ, sf
+
+
 def step_response(loop, n: int) -> tuple[float, int]:
     """Peak phase error to a frequency step, and the updates until the error
     stays within 5% of that peak."""
@@ -198,8 +244,31 @@ def section_object() -> None:
                 "C §7; §2.3",
             ],
             ["one exact function, both orders", "C §6; §2.2"],
+            [
+                "the margins: both gain edges, phase and delay",
+                "C, the margins' own section; §2.9",
+            ],
+            [
+                "an averaging detector is a delay of half an update; a "
+                "longer moving average reads safe",
+                "`state_filter_design.c` §1, §2; §2.9",
+            ],
+            [
+                "the settling time, with a detector delay",
+                "C, the settling time's own section; §2.9",
+            ],
             ["steady errors by order", "C §8; §2.4"],
             ["the state blob and its flavor key", "C §9; §2.6"],
+            [
+                "mark, coast and seed; a second coast is the first one's "
+                "continuation; what a broken count of updates costs",
+                "C §13; §2.8",
+            ],
+            [
+                "the error a coast ends with, from noise and from a changing "
+                "rate",
+                "C §14; `state_filter_loop.c` §5 (simulated coasts); §2.8",
+            ],
             [
                 "the restore check: the gains must be the ones `bn` and `t` "
                 "give, to 1e-9, and the pad word must be 0",
@@ -505,7 +574,7 @@ def characterise() -> SimpleNamespace:
     moved.integ = moved.integ + 1e-3
     d.split_control = not np.array_equal(moved.steps(x[120:]), want[120:])
     bad = bytearray(a.get_state())
-    bad[len(bad) - (8 + 7 * 8)] = 1  # the flavor word
+    bad[len(bad) - (8 + 14 * 8)] = 1  # the flavor word
     try:
         b.set_state(bytes(bad))
         d.flavor_rejected = False
@@ -594,7 +663,419 @@ def characterise() -> SimpleNamespace:
     d.tap3_det = max(abs(r[3] / (2 * r[0]) - 1.0) for r in rows7)
     d.tap_ratios = [r[2] for r in rows7] + [r[4] for r in rows7]
 
+    # 2.8 a coast ------------------------------------------------------
+    R.md("### 2.8 The error a coast ends with (C §13, §14)")
+    R.md()
+    R.md(
+        "`coast_noise()` solves the settled discrete loop exactly. The design "
+        "page's closed form (section 16.4) is the continuous loop's answer, "
+        "typed here from the page: the two share no code. The largest "
+        "difference at each bandwidth, over coasts of 0, half, 5 and 50 times "
+        "`1/bn` updates; no average, one of `1/bn` and one of `10/bn` "
+        "updates; and, for the noise taken in before the mark, a tenth to "
+        "two times `1/bn` updates at 1.5 times the noise:"
+    )
+    R.md()
+    rows8, d.coast_diff = [], {}
+    for bnt in (0.001, 0.0075, 0.01, 0.02, 0.04, 0.12):
+        u = 1 / bnt
+        after = before = 0.0
+        for t_avg in (0.0, u, 10 * u):
+            sf = StateFilter(bn=bnt)
+            sf.set_rate_average(t_avg)
+            for k in (0.0, 0.5, 5.0, 50.0):
+                n = int(k * u)
+                rel = sf.coast_noise(0.1, n) / coast_rms_closed(
+                    sf, 0.1, n, 0, 0.0
+                )
+                after = max(after, abs(rel - 1))
+        sf = StateFilter(bn=bnt)
+        for k in (0.1, 0.5, 2.0):
+            m = int(k * u)
+            rel = sf.coast_noise(0.1, 0, 0.15, m) / coast_rms_closed(
+                sf, 0.1, 0, m, 0.15
+            )
+            before = max(before, abs(rel - 1))
+        d.coast_diff[bnt] = (after, before)
+        rows8.append([bnt, after, before])
+    R.table(
+        ["`bn*t`", "noise and its coast", "noise before the mark"],
+        [[f"{b:g}", f"{x:.2%}", f"{y:.2%}"] for b, x, y in rows8],
+    )
+    _csv(DATA / "coast.csv", "bnt,diff_after,diff_before", rows8)
+    # control: the closed form without the average, held to a loop with one
+    sf = StateFilter(bn=0.01)
+    raw = coast_rms_closed(sf, 0.1, 900, 0, 0.0)
+    sf.set_rate_average(900.0)
+    d.coast_gain = raw / sf.coast_noise(0.1, 900)
+    d.coast_late = sf.coast_noise(0.1, 900, 0.15, 140) / sf.coast_noise(
+        0.1, 900
+    )
+    R.md(
+        "At `bn*t = 0.01` and 900 updates away, averaging the rate over 900 "
+        f"updates makes the error {d.coast_gain:.1f} times smaller. With 140 "
+        "updates on noise alone before the mark, at 1.5 times the noise, it "
+        f"is {d.coast_late:.1f} times larger again: a late lock flag costs "
+        "more than the fade."
+    )
+    R.md()
+    lag_max, lag_control = 0.0, np.inf
+    for t_avg, other in ((0.0, 250.0), (250.0, 0.0)):
+        for n in (0, 700):
+            off, sf = coast_on_acceleration(t_avg, n)
+            lag_max = max(lag_max, abs(off / sf.coast_lag(1e-9, n) - 1))
+            if n:
+                sf.set_rate_average(other)
+                lag_control = min(
+                    lag_control, abs(off / sf.coast_lag(1e-9, n) - 1)
+                )
+    d.lag = (lag_max, float(lag_control))
+    # the average's start: a plain mean, then its own weight
+    rates = 1.0 + np.random.default_rng(4145).normal(size=1200)
+    sf = StateFilter(bn=0.02)
+    sf.set_rate_average(200.0)
+    sf.seed(0.0, 100.0)  # a wrong rate
+    w = 1.0 - float(np.exp(-1.0 / 200.0))
+    want, fixed, err, d.start_ctl = 0.0, 100.0, 0.0, np.inf
+    for n, r in enumerate(rates, 1):
+        sf.rate = float(r)
+        sf.step(0.0)
+        want = (
+            float(np.mean(rates[:n])) if n * w <= 1 else want + w * (r - want)
+        )
+        fixed += w * (r - fixed)
+        err = max(err, abs(sf.rate_avg - want))
+        if n <= 200:
+            d.start_ctl = min(d.start_ctl, abs(fixed - want))
+    d.start = err
+    # an average no mark ever took, aged by steps on noise, then a coast
+    sf = StateFilter(bn=0.02)
+    sf.set_rate_average(200.0)
+    sf.seed(0.0, 100.0)  # a wrong rate
+    aged = 1.0
+    for r in rates[:500]:
+        sf.rate = float(r)
+        sf.step(0.0)
+        aged = max(w, aged / (1.0 + aged))
+    sf.coast()
+    kept, err, d.back_ctl = 100.0, 0.0, np.inf
+    for n, r in enumerate(rates[500:650], 1):
+        sf.rate = float(r)
+        sf.step(0.0)
+        want = float(np.mean(rates[500 : 500 + n]))
+        kept += aged * (r - kept)
+        err = max(err, abs(sf.rate_avg - want))
+        d.back_ctl = min(d.back_ctl, abs(kept - want))
+    d.back = err
+    # a step with the rate held, on a ramp whose rate is off by dr
+    hang = []
+    for name in ("step_held", "step"):
+        sf = StateFilter(bn=0.02)
+        sf.seed(0.0, 1e-6)
+        phase = freq = 0.0
+        for _ in range(20000):
+            freq += 3e-6
+            phase += freq - getattr(sf, name)(phase)
+        hang.append(phase * sf.ki / 2e-6)
+        if name == "step_held":
+            d.held_rate_kept = sf.rate == 1e-6
+    d.hang = hang
+    # one coast, unbroken, against one broken by 100 steps on noise
+    rng = np.random.default_rng(4144)
+    whole8, broken = StateFilter(bn=0.02), StateFilter(bn=0.02)
+    for sf in (whole8, broken):
+        sf.seed(0.25, 1e-4)
+        sf.steps(0.05 * np.sin(0.1 * np.arange(400)))
+        sf.mark()
+    start = (whole8.held_integ, whole8.held_rate)
+    for i in range(900):
+        whole8.coast()
+        if 300 <= i < 400:
+            broken.step(float(rng.normal()))
+        else:
+            broken.coast()
+    d.one_coast = (whole8.integ, whole8.rate) == (broken.integ, broken.rate)
+    d.counted_off = abs(start[0] + 100 * start[1] - whole8.integ) / abs(
+        start[1]
+    )
+    R.md(
+        "On a rate that itself changes, `coast_lag()` agrees with a simulated "
+        f"loop to {d.lag[0]:.0e} over 0 and 700 updates, with and without an "
+        "average. A coast of 900 updates broken by 100 steps on noise ends "
+        f"where an unbroken one does, to the bit: {d.one_coast}. The "
+        "average is the plain mean of the rates since the seed until that is "
+        "as long as the average itself, and the first-order average from "
+        f"there, to {d.start:.0e}; a wrong seeded rate is in neither. "
+        "A coast puts the average back as the mark had it, so 500 steps that "
+        f"were never marked leave nothing in it, to {d.back:.0e}. The "
+        "noise figures are those of a lock some averaging times old."
+    )
+    R.md()
+    R.md(
+        "`step_held()` leaves the rate alone. On a ramp whose rate is `dr` "
+        f"off the one held it hangs at {d.hang[0]:.6f} times `dr / ki`, the "
+        f"second-order loop's error; `step()` ends at {d.hang[1]:.1e} of it."
+    )
+    R.md()
+
+    design(d)
     return d
+
+
+def design(d: SimpleNamespace) -> None:
+    """§2.9: the margins, and what other gains would buy, from the C harness
+    (`state_filter_design.c`, which asserts what this prints)."""
+    b = harness_blocks(
+        DESIGN,
+        "validate_state_filter_design",
+        repo_root(__file__),
+        ("--check", "--emit"),
+    )
+    R.md("### 2.9 The margins, and what other gains would buy")
+    R.md()
+    R.md(
+        "`native/validation/state_filter_design.c`. `margins(delay)` gives "
+        "the loop gains the filter is stable between and its phase and delay "
+        "margins. Beside it is the second-order loop at a damping of 0.707, "
+        "which has no lower edge. *Bn* is the bandwidth delivered over the "
+        "one asked for."
+    )
+    R.md()
+    R.table(
+        [
+            "order",
+            "`bn*t`",
+            "delay",
+            "gain from",
+            "to",
+            "phase margin",
+            "delay margin",
+            "Bn",
+        ],
+        [
+            [
+                f"{r['order']:.0f}",
+                f"{r['bnt']:g}",
+                f"{r['delay']:g}",
+                f"{r['k_low']:.3f}",
+                f"{r['k_high']:.2f}",
+                f"{r['phase_deg']:.1f}°",
+                f"{r['delay_margin']:.2f}",
+                f"{r['bn']:.3f}",
+            ]
+            for r in b["margins"]
+            if r["bnt"] in (0.001, 0.01, 0.03, 0.12)
+            and r["delay"] in (0.0, 0.5, 1.0, 2.0)
+        ],
+    )
+    d.half = max(abs(r["run"] / r["delay_half"] - 1) for r in b["half"])
+    d.half_control = min(
+        abs(r["run"] / r["delay_none"] - 1) for r in b["half"]
+    )
+    long = [r for r in b["window"] if r["m"] > 2]
+    d.win_low = max(abs(r["low_pct"]) for r in long)
+    d.win_high = (
+        min(r["high_pct"] for r in long),
+        max(r["high_pct"] for r in long),
+    )
+    R.md(
+        "**The delay to ask about.** A detector that averages the phase over "
+        "an update, with a control spread over the next one, was run around "
+        "the filter: its bandwidth is the one at a delay of 0.5, within "
+        f"{max(d.half, 1e-9):.0e}. A moving average of 3 to 9 updates is "
+        "not exactly a delay: against its true edges, the lower one reads "
+        "within "
+        f"{d.win_low:.2f} % and the upper one {-d.win_high[1]:.0f} % to "
+        f"{-d.win_high[0]:.0f} % low."
+    )
+    R.md()
+    R.md(
+        "**Other ways to place the poles**, each solved to the same "
+        "bandwidth: today's gains, the same shape placed in z, and a loop "
+        "that knows its delay, whose nominal poles do not depend on it. "
+        "*Acceleration gain* is `kr / (bn*t)^3`, the inverse of the steady "
+        "error on a frequency acceleration: larger is better."
+    )
+    R.md()
+    R.table(
+        ["gains", "`bn*t`", "delay", "gain from", "to", "Bn", "accel. gain"],
+        [
+            [
+                str(r["design"]),
+                f"{r['bnt']:g}",
+                f"{r['delay']:g}",
+                *(
+                    ["not stable", "", "", ""]
+                    if np.isnan(r["k_low"])
+                    else [
+                        f"{r['k_low']:.3f}",
+                        f"{r['k_high']:.2f}",
+                        f"{r['bn']:.3f}",
+                        f"{r['accel_gain']:.3f}",
+                    ]
+                ),
+            ]
+            for r in b["designs"]
+            if r["bnt"] in (0.01, 0.06, 0.12, 0.3)
+            and r["delay"] in (0.0, 1.0, 2.0)
+        ],
+    )
+    at = {
+        r["design"]: r
+        for r in b["designs"]
+        if r["bnt"] == BNT_MAX and r["delay"] == 2.0
+    }
+    d.known, d.today = at["knows its delay"], at["today"]
+    own = [r for r in b["own"] if not np.isnan(r["k_low"])]
+    d.own_pct = max(r["rival_pct"] for r in own)
+    d.own_n, d.own_all = len(own), len(b["own"])
+    R.md(
+        "**Every other shape.** Over a grid of third-order shapes at one "
+        "bandwidth, the largest acceleration gain with a given lower edge, "
+        "the upper edge at 2 or more at every delay to the one named. The "
+        f"filter's own shape holds a gain of 2 at {d.own_n} of the "
+        f"{d.own_all} cells of `bn*t` (0.001 to 0.3) by delay (to 0, 0.5, 1 "
+        "and 2); at each, no shape with as low an edge has an acceleration "
+        f"gain more than {d.own_pct:.1f} % larger. The rest are past the "
+        f"bound of {BNT_MAX}."
+    )
+    R.md()
+    R.md("![The least steady error against the lower gain edge](frontier.png)")
+    R.md()
+    d.frontier, d.own = b["frontier"], own
+    _csv(
+        DATA / "frontier.csv",
+        "bnt,delay_max,k_low,accel_gain,a,b",
+        [
+            [
+                r[k]
+                for k in ("bnt", "delay_max", "k_low", "accel_gain", "a", "b")
+            ]
+            for r in b["frontier"]
+        ],
+    )
+    R.md(
+        "**A leak on the rate** takes the lower edge away only once it is "
+        "nearly as fast as the loop, and then the ramp is no longer nulled. "
+        "At `bn*t` 0.01, with the leak in units of `w0*t` and the error on a "
+        "ramp over the second-order loop's:"
+    )
+    R.md()
+    R.table(
+        ["leak", "gain from", "ramp error"],
+        [
+            [
+                f"{r['leak']:g}",
+                "none" if r["k_low"] < 2e-3 else f"{r['k_low']:.3f}",
+                f"{r['ramp']:.2f}",
+            ]
+            for r in b["leak"]
+        ],
+    )
+    switching(d)
+    # the binding's margins against bisection on its own stable()
+    d.margin_rel = max(
+        abs(got / want - 1.0)
+        for (bnt, delay), want_pair in d.edges.items()
+        for got, want in zip(StateFilter(bn=bnt).margins(delay), want_pair)
+    )
+    d.margin_control = abs(
+        StateFilter(bn=0.12).margins(0.0).gain_high / d.edges[(0.12, 1.0)][1]
+        - 1.0
+    )
+    # settle_time against the loop, stepped
+    d.settle = []
+    for bn, lag in ((0.05, 0), (0.05, 2), (0.01, 0), (0.01, 2)):
+        sf, phi, past, took = StateFilter(bn=bn), 0.0, [0.0] * lag, 0
+        said = sf.settle_time(delay=lag)
+        for n in range(int(30 / bn)):
+            past.append(1.0 - phi)
+            if abs(past[-1]) > 0.02:
+                took = n + 1
+            phi += sf.step(past.pop(0))
+        d.settle.append((bn, lag, said, took, 2.59 / bn))
+    # A thousandth and a millionth of an update under the largest stable
+    # delay at the bound: the time goes as one over the distance.
+    sf = StateFilter(bn=BNT_MAX, t=1.0)
+    inside, outside = 3.0, 4.0
+    for _ in range(50):
+        mid = 0.5 * (inside + outside)
+        if sf.stable(delay=mid):
+            inside = mid
+        else:
+            outside = mid
+    d.settle_edge = [
+        (sf.settle_time(delay=inside - u), sf.stable(delay=inside - u))
+        for u in (1e-3, 1e-6)
+    ]
+    R.md(
+        "`settle_time(delay)` against this loop stepped after a unit phase "
+        "step, to 2 %, with the second-order loop's figure at the same `bn`:"
+    )
+    R.md()
+    R.table(
+        ["`bn*t`", "delay", "`settle_time`", "stepped", "second order"],
+        [
+            [f"{bn:g}", f"{lag}", f"{said:g}", f"{took}", f"{two:.0f}"]
+            for bn, lag, said, took, two in d.settle
+        ],
+    )
+
+
+def switching(d: SimpleNamespace) -> None:
+    """§2.10: a gain and a delay that change, and coasts, from the C harness
+    (`state_filter_switching.c`)."""
+    b = harness_blocks(
+        SWITCHING,
+        "validate_state_filter_switching",
+        repo_root(__file__),
+        ("--check", "--emit"),
+    )
+    R.md("### 2.10 A gain and a delay that change, and coasts")
+    R.md()
+    R.md(
+        "`native/validation/state_filter_switching.c`. The least gain the "
+        "loop is proved stable from while its gain, up to the one named, and "
+        "its delay change at every update in any way: one quadratic function "
+        "of the state falls at every corner. *Still* is the edge of a gain "
+        "that does not move. Between the two nothing is claimed."
+    )
+    R.md()
+    R.table(
+        ["`bn*t`", "delays to", "gains to", "proved from", "still"],
+        [
+            [
+                f"{r['bnt']:g}",
+                f"{r['delay_max']:.0f}",
+                f"{r['k_high']:g}",
+                "no proof" if np.isnan(r["k_low"]) else f"{r['k_low']:.3f}",
+                f"{r['still']:.3f}",
+            ]
+            for r in b["range"]
+        ],
+    )
+    R.md(
+        "A coast, then tracking at any gain from the least named to 1.2 and "
+        "any delay to 3 updates: the tracking after which the error is no "
+        "larger than the coast began with, in loop times. *Always, fixed* "
+        "is for a gain and a delay that stand still: from there on every "
+        "longer tracking makes the cycle die out. A shorter one may too, "
+        "with a longer one between that grows."
+    )
+    R.md()
+    R.table(
+        ["gains from", "coast", "tracking enough", "always, fixed"],
+        [
+            [
+                f"{r['k_low']:g}",
+                f"{r['coast']:g}",
+                f"{r['track']:.1f}",
+                f"{r['fixed']:.1f}",
+            ]
+            for r in b["cycle"]
+        ],
+    )
+    d.proved = max(r["k_low"] for r in b["range"] if r["bnt"] == 0.01)
 
 
 # ── 3. review ────────────────────────────────────────────────────────
@@ -646,6 +1127,19 @@ def review(d: SimpleNamespace) -> None:
         "loop (§2.5).",
     )
     R.find(
+        "the_gains_are_kept",
+        "BY DESIGN",
+        "**No other fixed gains guarantee more.** Every third-order loop has "
+        "a lower gain edge, and over the domain no shape found with as low an "
+        f"edge has over {d.own_pct:.1f} % more acceleration gain. A loop "
+        "that knows its delay holds a wider range above "
+        f"({d.known['k_high']:.1f} against {d.today['k_high']:.1f} at "
+        f"`bn*t` {BNT_MAX} and two updates) and still stands at `bn*t` 0.3, "
+        "where this one does not; it pays "
+        f"{d.today['accel_gain'] / d.known['accel_gain']:.1f} times the "
+        "steady error and gains nothing below (§2.9).",
+    )
+    R.find(
         "exact_function_accuracy_c_only",
         "C-ONLY",
         "**The exact function's accuracy against the closed form down to "
@@ -663,6 +1157,16 @@ def review(d: SimpleNamespace) -> None:
         "belong to the composition that adopts it, and a gallery figure of "
         "the ramp traces is not drawn. Tracked in "
         "[#3123](https://github.com/doppler-dsp/doppler/issues/3123).",
+    )
+    R.find(
+        "the_mark_is_the_owners",
+        "BY DESIGN",
+        "**A coast is as good as its mark.** The filter cannot see that the "
+        "signal has gone: updates made on noise alone before the last "
+        f"`mark()` raise the error of the coast {d.coast_late:.1f} times in "
+        "the case of §2.8, and averaging the rate does not take the "
+        "frequency's part of that away. The owner sizes its lock flag with "
+        "`coast_noise(s, n, s_d, d)`.",
     )
 
 
@@ -739,6 +1243,76 @@ def limits(d: SimpleNamespace) -> None:
         by="validator §2.3, a log sweep of K",
         control="none: the set is an interval at every point measured, so "
         "no wrong case is available in this family",
+        red=NR,
+    )
+    R.limit(
+        d.margin_rel < 1e-6 and d.margin_control > 0.1,
+        "`margins(delay)` gives both gain edges: they are where `stable()` "
+        f"changes its answer, to {d.margin_rel:.0e} (1e-6 allowed: a pin), "
+        "at every `bn*t` and delay of §2.3",
+        by="validator §2.9 against bisection; C, the margins' own section",
+        control="the upper edge at no delay against the one at a delay of 1 "
+        f"is {d.margin_control:.2f} off",
+        red="10 breaks of `dp_state_filter_loop_margins()`, each red in C",
+    )
+    R.limit(
+        all(said == took for _, _, said, took, _ in d.settle),
+        "`settle_time(delay)` is the update a phase step's error comes under "
+        "2 % for good, exactly, at `bn*t` 0.01 and 0.05 and delays of 0 and 2",
+        by="validator §2.9, the loop stepped; C, the settling time's own "
+        "section, both orders",
+        control="the second-order loop's figure at the same bandwidth is "
+        f"{max(two / took for *_, took, two in d.settle):.2f} of the time "
+        "taken at most",
+        red="4 breaks of `dp_state_filter_loop_settle_time()`, each red in C",
+    )
+    (near, _), (nearer, still) = d.settle_edge
+    R.limit(
+        np.isfinite(near) and still and np.isinf(nearer),
+        "a stable loop that has not settled in a million updates reads "
+        "infinity: at the bound, a millionth of an update of delay under "
+        "the edge",
+        by="validator §2.9; C, the settling time's own section",
+        control="a thousandth under the edge it is answered, "
+        f"{near:.0f} updates",
+        red="the bound taken out, red in C",
+    )
+    R.limit(
+        d.proved < 0.4,
+        "at `bn*t` 0.01 the loop is stable with its gain anywhere from "
+        f"{d.proved:.2f} to 2 and its delay anywhere to 2 updates, both "
+        "changing at every update",
+        by="`state_filter_switching.c`: a quadratic function verified at "
+        "every corner",
+        control="a range from 0.24, under the still edge, has no such "
+        "function, and one found for 0.5 is refused for it",
+        red=NR,
+    )
+    R.limit(
+        d.half < 1e-8 and d.half_control > 5e-4,
+        "a detector that averages over the update, with its control spread "
+        "over the next, is a delay of 0.5: to 1e-8 in bandwidth",
+        by="`state_filter_design.c` §1, the real filter in that loop",
+        control="the same bandwidth against no delay is at least "
+        f"{d.half_control:.1e} off",
+        red=NR,
+    )
+    R.limit(
+        d.win_low < 0.5 and d.win_high[0] > -36 and d.win_high[1] < -27,
+        "asked about a moving average of 3 to 9 updates as a delay of "
+        f"(m-1)/2, the lower edge is right to {d.win_low:.2f} % and the "
+        "upper reads low, by at least 27 % and at most 36 %",
+        by="`state_filter_design.c` §2, `bn*t` 0.001 to 0.04",
+        control="none: an average of 2 is exact, and is in the same table",
+        red=NR,
+    )
+    R.limit(
+        d.own_pct < 5.0 and d.own_n >= 24,
+        "pin: no third-order shape found with as low a gain edge has 5 % "
+        f"more acceleration gain, at the {d.own_n} cells the filter covers "
+        f"({d.own_pct:.1f} % here, 4.2 % on the full run's finer grid)",
+        by="`state_filter_design.c` §4, 1,017 shapes a bandwidth",
+        control="letting the edge rise to 0.5 does buy more than 10 %",
         red=NR,
     )
     R.limit(
@@ -860,6 +1434,70 @@ def limits(d: SimpleNamespace) -> None:
         "interval above 1",
         red=NR,
     )
+    slow = max(d.coast_diff[0.001])
+    R.limit(
+        slow < 5e-3 and d.coast_gain > 1.5,
+        f"pin: `coast_noise()` agrees with the page's closed form to "
+        f"{slow:.2%} at bn*t 0.001, where the continuous loop's answer is the "
+        f"discrete one's (0.5% allowed: a pin set from the measurement)",
+        by="validator §2.8; C §14, and simulated coasts in "
+        "state_filter_loop.c §5",
+        control="the closed form without the average, held to a loop with "
+        f"one, is {d.coast_gain:.1f} times off",
+        red=NR,
+    )
+    R.limit(
+        d.lag[0] < 1e-9 and d.lag[1] > 0.1,
+        f"`coast_lag()` is the error of a simulated coast on a changing rate "
+        f"to {d.lag[0]:.0e} (1e-9 allowed: a pin above the rounding of a "
+        "simulation of 12000 updates)",
+        by="validator §2.8; C §14",
+        control=f"the figure for the other averaging time is at least "
+        f"{d.lag[1]:.0%} off",
+        red=NR,
+    )
+    R.limit(
+        d.start < 1e-9 and d.start_ctl > 10,
+        "the held rate's average starts as the plain mean of the rates since "
+        "the seed, and the seeded rate is not in it, to "
+        f"{d.start:.0e} (1e-9 allowed: a pin above the rounding of 1200 "
+        "updates)",
+        by="validator §2.8; C §13",
+        control="an average at its settled weight from the start still has "
+        f"at least {d.start_ctl:.0f} of a seed 99 off after one averaging "
+        "time",
+        red=NR,
+    )
+    R.limit(
+        d.back < 1e-9 and d.back_ctl > 10,
+        "a coast puts the rate's average back as the mark had it: 500 steps "
+        "on noise between a wrong seed and the coast, and the average is the "
+        f"plain mean of the rates after it, to {d.back:.0e} (1e-9 allowed: a "
+        "pin above the rounding of 650 updates)",
+        by="validator §2.8; C §13",
+        control="with the weight those steps left, the average still has at "
+        f"least {d.back_ctl:.0f} of a seed 99 off 150 updates later",
+        red=NR,
+    )
+    R.limit(
+        abs(d.hang[0] - 1) < 1e-6
+        and abs(d.hang[1]) < 1e-3
+        and d.held_rate_kept,
+        "`step_held()` keeps the rate, and hangs at `dr / ki` on a ramp `dr` "
+        f"off it, to {abs(d.hang[0] - 1):.0e} (1e-6 allowed: a pin)",
+        by="validator §2.8; C §13",
+        control="`step()` on the same ramp has no such error",
+        red=NR,
+    )
+    R.limit(
+        d.one_coast and d.counted_off > 700,
+        "a coast broken by steps that were never marked ends where an "
+        "unbroken one does, bit for bit",
+        by="validator §2.8; C §13",
+        control="a frequency carried on by a count of the steps alone is "
+        f"{d.counted_off:.0f} updates of drift short",
+        red=NR,
+    )
 
 
 def plots(d: SimpleNamespace) -> None:
@@ -891,6 +1529,39 @@ def plots(d: SimpleNamespace) -> None:
     ax.legend(fontsize=7, ncol=2)
     fig.tight_layout()
     fig.savefig(HERE / "stability_map.png", dpi=110)
+    plt.close(fig)
+
+    # the frontier
+    fig, axes = plt.subplots(1, 2, figsize=(9.6, 4.2), sharey=True)
+    shown = (0.01, 0.06, 0.12, 0.2, 0.3)
+    for ax, dm in zip(axes, (0.5, 2.0)):
+        for i, bnt in enumerate(shown):
+            pts = [
+                r
+                for r in d.frontier
+                if r["bnt"] == bnt and r["delay_max"] == dm
+            ]
+            if not pts:
+                continue
+            col = plt.cm.viridis(i / len(shown))
+            ax.plot(
+                [r["k_low"] for r in pts],
+                [r["accel_gain"] for r in pts],
+                "-",
+                c=col,
+                label=f"bn·t {bnt:g}",
+            )
+            for r in d.own:
+                if r["bnt"] == bnt and r["delay_max"] == dm:
+                    ax.plot(r["k_low"], r["accel_gain"], "o", c=col, ms=7)
+        ax.set_title(f"every delay to {dm:g} updates")
+        ax.set_xlabel("lower gain edge, a multiple of nominal")
+        ax.grid(alpha=0.3)
+        ax.legend(fontsize=8)
+    axes[0].set_ylabel("acceleration gain  kr / (bn·t)³")
+    fig.suptitle("The best third-order shape found; the dot is the filter")
+    fig.tight_layout()
+    fig.savefig(HERE / "frontier.png", dpi=110)
     plt.close(fig)
 
     # the ramp traces
@@ -947,13 +1618,18 @@ def build(write: bool = True) -> Report:
             "**A detector delay widens the loop, and the embedder budgets "
             "it**: `bandwidth(delay, gain)` is the exact expression "
             f"({R.ref('a_delay_widens_the_loop')}, §2.2).",
+            "**It carries a drifting frequency through a loss of signal**, "
+            "and says beforehand how far off it ends; the owner decides "
+            f"which estimate to trust ({R.ref('the_mark_is_the_owners')}, "
+            "§2.8).",
         ],
     )
     if write:
         plots(d)
     R.summary(
         "\n- Raw sweeps: `data/bandwidth.csv`, `data/stability_map.csv`, "
-        "`data/transients.csv`, `data/phase_taps.csv`"
+        "`data/transients.csv`, `data/phase_taps.csv`, "
+        "`data/coast.csv`, `data/frontier.csv`"
     )
     R.emit(HERE / "results.md")
     return R

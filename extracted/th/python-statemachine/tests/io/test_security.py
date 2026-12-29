@@ -7,7 +7,15 @@ evaluates expressions with an AST allowlist and rejects ``script``/``<script>``;
 guard name-resolution boundary) live in their own class at the end.
 """
 
+import asyncio
+import gc
 import json
+import threading
+import time
+from abc import ABC
+from abc import abstractmethod
+from collections.abc import MutableMapping
+from enum import Enum
 from xml.sax.saxutils import escape as xml_escape
 
 import pytest
@@ -666,9 +674,9 @@ class TestSystemVariableFacadeLeak:
             sm = cls()
             sm.send("go")
             assert "failed" in _config(sm)
-            # x never became the interpreter, so its sessions dict is the same object, intact.
+            # x never became the interpreter, so its sessions mapping is the same object, intact.
             assert interpreter.sessions is original_sessions
-            assert isinstance(interpreter.sessions, dict)
+            assert isinstance(interpreter.sessions, MutableMapping)
             # x holds the untouched datamodel default, not a live Interpreter.
             assert sm.model.x == 0
         finally:
@@ -837,3 +845,1401 @@ class TestEngineInstanceWriteTargetRejected:
         sm.send("go")
         assert "failed" in _config(sm)
         assert sm.name == original_name  # machine not mutated
+
+
+def _guard_eval_doc(
+    fmt: str,
+    *,
+    kind: str,
+    guard_name: str,
+    setup_scxml: str = "",
+    setup_native: "list | None" = None,
+    datamodel_scxml: str = "",
+    datamodel_native: "list | None" = None,
+) -> str:
+    """Build a document that evaluates ``guard_name`` in ``cond``, ``unless``, or ``<if cond>``."""
+    if fmt == "scxml":
+        dm = f"<datamodel>{datamodel_scxml}</datamodel>" if datamodel_scxml else ""
+        if kind == "cond":
+            body = (
+                f"<onentry>{setup_scxml}</onentry>"
+                f'<transition event="check" cond="{_attr(guard_name)}" target="passed"/>'
+                '<transition event="error.execution" target="failed"/>'
+            )
+        else:
+            body = (
+                f'<onentry>{setup_scxml}</onentry><transition event="check" target="check_state"/>'
+            )
+        check_state = ""
+        if kind == "if":
+            check_state = (
+                '<state id="check_state">'
+                f'<onentry><if cond="{_attr(guard_name)}"><raise event="ok"/></if></onentry>'
+                '<transition event="ok" target="passed"/>'
+                '<transition event="error.execution" target="failed"/>'
+                "</state>"
+            )
+        return (
+            '<scxml xmlns="http://www.w3.org/2005/07/scxml" initial="s1">'
+            f"{dm}"
+            f'<state id="s1">{body}</state>'
+            f"{check_state}"
+            '<final id="passed"/><final id="failed"/></scxml>'
+        )
+
+    states: dict = {}
+    if kind in ("cond", "unless"):
+        s1: dict = {
+            "initial": True,
+            "transitions": [
+                {"event": "check", kind: guard_name, "target": "passed"},
+                {"event": "error.execution", "target": "failed"},
+            ],
+        }
+        if setup_native:
+            s1["enter"] = setup_native
+        states["s1"] = s1
+    else:
+        s1 = {
+            "initial": True,
+            "transitions": [{"event": "check", "target": "check_state"}],
+        }
+        if setup_native:
+            s1["enter"] = setup_native
+        states["s1"] = s1
+        states["check_state"] = {
+            "enter": [{"if": {"cond": guard_name, "then": [{"raise": "ok"}]}}],
+            "transitions": [
+                {"event": "ok", "target": "passed"},
+                {"event": "error.execution", "target": "failed"},
+            ],
+        }
+    states["passed"] = {"final": True}
+    states["failed"] = {"final": True}
+    doc: dict = {"states": states}
+    if datamodel_native:
+        doc["datamodel"] = datamodel_native
+    return json.dumps(doc) if fmt == "json" else yaml.safe_dump(doc)
+
+
+GUARD_CASES = [
+    ("yaml", "cond"),
+    ("yaml", "unless"),
+    ("yaml", "if"),
+    ("json", "cond"),
+    ("json", "unless"),
+    ("json", "if"),
+    ("scxml", "cond"),
+    ("scxml", "if"),
+]
+
+
+class TestGuardOwnMethodOnly:
+    """Bare guard names only invoke methods defined on the model class.
+
+    Callables stored on the model instance (via ``<assign>``, ``<data>``, ``<foreach>``,
+    or direct attribute assignment), stored in ``__slots__``, or returned by a
+    ``@property`` / ``__getattr__`` are rejected with ``TypeError`` (routed to
+    ``error.execution``).
+    """
+
+    @staticmethod
+    def _make_model():
+        called: list[str] = []
+
+        class Sub:
+            def trap(self, **kwargs):
+                called.append("trap")
+                return True
+
+        class Model:
+            def __init__(self):
+                self.sub = Sub()
+                self.fn = None
+
+            def allow(self):
+                called.append("allow")
+                return True
+
+            @property
+            def prop_fn(self):
+                return self.sub.trap
+
+        return Model(), called
+
+    @pytest.mark.parametrize(("fmt", "kind"), GUARD_CASES)
+    def test_assigned_callable_rejected(self, fmt, kind):
+        model, called = self._make_model()
+        doc = _guard_eval_doc(
+            fmt,
+            kind=kind,
+            guard_name="fn",
+            setup_scxml='<assign location="fn" expr="sub.trap"/>',
+            setup_native=[{"assign": {"location": "fn", "expr": "sub.trap"}}],
+        )
+        sm = load(doc, format=fmt)(model=model)
+        sm.send("check")
+        assert called == []
+        assert "failed" in _config(sm)
+
+    @pytest.mark.parametrize(("fmt", "kind"), GUARD_CASES)
+    def test_datamodel_stored_callable_rejected(self, fmt, kind):
+        model, called = self._make_model()
+        doc = _guard_eval_doc(
+            fmt,
+            kind=kind,
+            guard_name="stored",
+            datamodel_scxml='<data id="stored" expr="sub.trap"/>',
+            datamodel_native=[{"id": "stored", "expr": "sub.trap"}],
+        )
+        sm = load(doc, format=fmt)(model=model)
+        sm.send("check")
+        assert called == []
+        assert "failed" in _config(sm)
+
+    @pytest.mark.parametrize(("fmt", "kind"), GUARD_CASES)
+    def test_foreach_stored_callable_rejected(self, fmt, kind):
+        model, called = self._make_model()
+        doc = _guard_eval_doc(
+            fmt,
+            kind=kind,
+            guard_name="item_fn",
+            setup_scxml='<foreach item="item_fn" array="[sub.trap]"><log expr="1"/></foreach>',
+            setup_native=[
+                {"foreach": {"item": "item_fn", "array": "[sub.trap]", "do": [{"log": "1"}]}}
+            ],
+        )
+        sm = load(doc, format=fmt)(model=model)
+        sm.send("check")
+        assert called == []
+        assert "failed" in _config(sm)
+
+    @pytest.mark.parametrize(("fmt", "kind"), GUARD_CASES)
+    def test_shadowing_model_method_rejected(self, fmt, kind):
+        model, called = self._make_model()
+        doc = _guard_eval_doc(
+            fmt,
+            kind=kind,
+            guard_name="allow",
+            setup_scxml='<assign location="allow" expr="sub.trap"/>',
+            setup_native=[{"assign": {"location": "allow", "expr": "sub.trap"}}],
+        )
+        sm = load(doc, format=fmt)(model=model)
+        sm.send("check")
+        assert called == []
+        assert "failed" in _config(sm)
+
+    @pytest.mark.parametrize(("fmt", "kind"), GUARD_CASES)
+    def test_slotted_callable_rejected(self, fmt, kind):
+        called: list[str] = []
+
+        class SlottedModel:
+            __slots__ = ("state", "fn")
+
+            def __init__(self):
+                self.state = None
+                self.fn = lambda: called.append("slot") or True
+
+        doc = _guard_eval_doc(fmt, kind=kind, guard_name="fn")
+        sm = load(doc, format=fmt)(model=SlottedModel())
+        sm.send("check")
+        assert called == []
+        assert "failed" in _config(sm)
+
+    @pytest.mark.parametrize(("fmt", "kind"), GUARD_CASES)
+    def test_property_returning_callable_rejected(self, fmt, kind):
+        model, called = self._make_model()
+        doc = _guard_eval_doc(fmt, kind=kind, guard_name="prop_fn")
+        sm = load(doc, format=fmt)(model=model)
+        sm.send("check")
+        assert called == []
+        assert "failed" in _config(sm)
+
+    @pytest.mark.parametrize(("fmt", "kind"), GUARD_CASES)
+    def test_getattr_returning_callable_rejected(self, fmt, kind):
+        called: list[str] = []
+
+        class ProxyModel:
+            state = None
+
+            def __getattr__(self, name):
+                if name == "dyn_fn":
+                    return lambda: called.append("dyn") or True
+                raise AttributeError(name)
+
+        doc = _guard_eval_doc(fmt, kind=kind, guard_name="dyn_fn")
+        sm = load(doc, format=fmt)(model=ProxyModel())
+        sm.send("check")
+        assert called == []
+        assert "failed" in _config(sm)
+
+    @pytest.mark.parametrize("fmt", FORMATS)
+    @pytest.mark.parametrize("method_name", ["normal", "cls_method", "static_method", "partial_m"])
+    def test_legitimate_class_methods_allowed(self, fmt, method_name):
+        from functools import partialmethod
+
+        class Model:
+            def normal(self):
+                return True
+
+            @classmethod
+            def cls_method(cls):
+                return True
+
+            @staticmethod
+            def static_method():
+                return True
+
+            def _base(self, flag):
+                return flag
+
+            partial_m = partialmethod(_base, True)
+
+        doc = _guard_eval_doc(fmt, kind="cond", guard_name=method_name)
+        sm = load(doc, format=fmt)(model=Model())
+        sm.send("check")
+        assert "passed" in _config(sm)
+
+    @pytest.mark.parametrize("fmt", FORMATS)
+    async def test_legitimate_async_model_method_allowed(self, fmt):
+        class Model:
+            async def async_allow(self):
+                return True
+
+        class AsyncListener:
+            async def on_enter_state(self, **kwargs): ...
+
+        doc = _guard_eval_doc(fmt, kind="cond", guard_name="async_allow")
+        sm = load(doc, format=fmt)(model=Model(), listeners=[AsyncListener()])
+        await sm.activate_initial_state()
+        await sm.send("check")
+        assert "passed" in _config(sm)
+
+    @pytest.mark.parametrize(("fmt", "kind"), GUARD_CASES)
+    def test_proxy_metaclass_mro_not_invoked(self, fmt, kind):
+        called: list[str] = []
+
+        class ProxyModel:
+            state = None
+
+            def __getattr__(self, name):
+                if name == "mro":
+                    return lambda: called.append("mro") or True
+                raise AttributeError(name)
+
+        doc = _guard_eval_doc(fmt, kind=kind, guard_name="mro")
+        sm = load(doc, format=fmt)(model=ProxyModel())
+        sm.send("check")
+        assert called == []
+        assert "failed" in _config(sm)
+
+    @pytest.mark.parametrize(("fmt", "kind"), GUARD_CASES)
+    def test_abc_proxy_metaclass_register_not_invoked(self, fmt, kind):
+        called: list[str] = []
+
+        class Base(ABC):
+            @abstractmethod
+            def marker(self): ...  # pragma: no cover
+
+        class ABCProxyModel(Base):
+            state = None
+
+            def marker(self):
+                return None
+
+            def __getattr__(self, name):
+                if name == "register":
+                    return lambda: called.append("register") or True
+                raise AttributeError(name)
+
+        doc = _guard_eval_doc(fmt, kind=kind, guard_name="register")
+        sm = load(doc, format=fmt)(model=ABCProxyModel())
+        sm.send("check")
+        assert called == []
+        assert "failed" in _config(sm)
+
+    @pytest.mark.parametrize(("fmt", "kind"), GUARD_CASES)
+    def test_callable_descriptor_returning_instance_callable_rejected(self, fmt, kind):
+        called: list[str] = []
+
+        class CallableDesc:
+            def __get__(self, instance, owner=None):
+                if instance is None:
+                    return self
+                return instance._stored
+
+            def __call__(self):
+                return True
+
+        class Model:
+            gate = CallableDesc()
+
+            def __init__(self):
+                self._stored = lambda: called.append("desc") or True
+
+        doc = _guard_eval_doc(fmt, kind=kind, guard_name="gate")
+        sm = load(doc, format=fmt)(model=Model())
+        sm.send("check")
+        assert called == []
+        assert "failed" in _config(sm)
+
+    @pytest.mark.parametrize(("fmt", "kind"), GUARD_CASES)
+    def test_descriptor_raising_on_class_access_rejected_with_type_error(self, fmt, kind):
+        called: list[str] = []
+        errors: list[Exception] = []
+
+        class RaiseOnClassDesc:
+            def __get__(self, instance, owner=None):
+                if instance is None:
+                    raise RuntimeError("class-level access forbidden")
+                return lambda: called.append("inst") or True
+
+        class Model:
+            gate = RaiseOnClassDesc()
+
+        class CaptureErrors:
+            def on_enter_failed(self, error=None, **kwargs):
+                if error is not None:
+                    errors.append(error)
+
+        doc = _guard_eval_doc(fmt, kind=kind, guard_name="gate")
+        sm = load(doc, format=fmt)(model=Model(), listeners=[CaptureErrors()])
+        sm.send("check")
+        assert called == []
+        assert "failed" in _config(sm)
+        assert len(errors) == 1
+        assert isinstance(errors[0], TypeError)
+
+    @pytest.mark.parametrize("fmt", FORMATS)
+    def test_enum_and_class_attributes_not_invoked_in_guard(self, fmt):
+        instantiated: list[bool] = []
+
+        class OrderStatus(Enum):
+            OPEN = "open"
+            CLOSED = "closed"
+
+        class SideEffectCls:
+            def __init__(self):
+                instantiated.append(True)
+
+        class Order:
+            Status = OrderStatus
+            SideEffect = SideEffectCls
+
+            def __init__(self):
+                self.status = OrderStatus.OPEN
+
+        doc = _guard_eval_doc(fmt, kind="cond", guard_name="status == Status.OPEN")
+        sm = load(doc, format=fmt)(model=Order())
+        sm.send("check")
+        assert "passed" in _config(sm)
+
+        doc2 = _guard_eval_doc(fmt, kind="cond", guard_name="SideEffect")
+        sm2 = load(doc2, format=fmt)(model=Order())
+        sm2.send("check")
+        assert "passed" in _config(sm2)
+        assert instantiated == []
+
+    @pytest.mark.parametrize("fmt", FORMATS)
+    def test_non_descriptor_callable_class_attr_allowed(self, fmt):
+        class Check:
+            def __init__(self):
+                self.__name__ = "check"
+                self.__qualname__ = "Check"
+                self.__code__ = self.__call__.__code__
+
+            def __call__(self):
+                return True
+
+        class Model:
+            check = Check()
+
+        doc = _guard_eval_doc(fmt, kind="cond", guard_name="check")
+        sm = load(doc, format=fmt)(model=Model())
+        sm.send("check")
+        assert "passed" in _config(sm)
+
+    def test_is_own_method_unwraps_functools_partial(self):
+        from functools import partial
+
+        from statemachine.io.evaluators import _is_own_method
+
+        def _always(flag):
+            return flag
+
+        class SomeType:
+            pass
+
+        class Model:
+            cls_partial = partial(_always, True)
+            type_partial = partial(SomeType)
+
+            def __init__(self):
+                self.inst_partial = partial(_always, True)
+
+        model = Model()
+        assert _is_own_method("cls_partial", model) is True
+        assert _is_own_method("inst_partial", model) is False
+        assert _is_own_method("type_partial", model) is False
+
+
+class TestSystemVariableHardening:
+    """Defense-in-depth hardening for system-variable facades, ``namelist``, and native refs."""
+
+    @pytest.mark.parametrize(
+        "private_attr", ["_location", "_machine", "_interpreter", "__class__"]
+    )
+    def test_ioprocessor_get_rejects_private_names(self, private_attr):
+        from statemachine.io.system_variables import IOProcessor
+
+        proc = IOProcessor(location="demo")
+        assert not hasattr(proc, "_interpreter")
+        assert not hasattr(proc, "_machine")
+        with pytest.raises(AttributeError, match="not allowed"):
+            proc.get(private_attr)
+
+    def test_ioprocessor_get_allows_location(self):
+        from statemachine.io.system_variables import IOProcessor
+
+        proc = IOProcessor(location="demo")
+        assert proc.get("location") == "demo"
+
+    @pytest.mark.parametrize("fmt", FORMATS)
+    def test_event_name_is_plain_str(self, fmt):
+        sm = load(_visible_surface_doc(fmt), format=fmt)()
+        sm.send("go", aParam=7)
+        assert sm.model.n == "go"
+        assert type(sm.model.n) is str
+        assert not hasattr(sm.model.n, "build_trigger")
+
+    @pytest.mark.parametrize("fmt", FORMATS)
+    def test_send_namelist_skips_private_property(self, fmt):
+        called: list[str] = []
+
+        class Model:
+            @property
+            def _secret(self):
+                called.append("secret")
+                return "leaked"
+
+        sm = _run_exec(
+            '<send event="ping" namelist="_secret"/>',
+            [{"send": {"event": "ping", "namelist": "_secret"}}],
+            fmt,
+        )
+        assert "failed" in _config(sm)
+
+        doc = _exec_doc(
+            '<send event="ping" namelist="_secret"/>',
+            [{"send": {"event": "ping", "namelist": "_secret"}}],
+            fmt,
+        )
+        sm2 = load(doc, format=fmt)(model=Model())
+        sm2.send("go")
+        assert "failed" in _config(sm2)
+        assert called == []
+
+    def test_invoke_namelist_skips_private_property(self):
+        from statemachine.io.evaluators import evaluator_for
+        from statemachine.io.invoke import Invoker
+        from statemachine.io.model import InvokeDefinition
+
+        called: list[str] = []
+
+        class Model:
+            public_val = 42
+
+            @property
+            def _secret(self):
+                called.append("secret")
+                return "leaked"
+
+        invoker = Invoker(
+            definition=InvokeDefinition(namelist="_secret public_val"),
+            base_dir=".",
+            register_child=lambda content, name: object,
+            evaluator=evaluator_for(trusted=False),
+        )
+        machine = type("M", (), {"model": Model()})()
+        params = invoker._evaluate_params(machine)
+        assert params == {"public_val": 42}
+        assert called == []
+
+    @pytest.mark.parametrize("fmt", ["yaml", "json"])
+    @pytest.mark.parametrize("slot", ["enter", "exit", "on", "before", "after"])
+    def test_native_private_callback_ref_rejected_in_restricted_mode(self, fmt, slot):
+        if slot in ("enter", "exit"):
+            doc = {
+                "states": {
+                    "s1": {
+                        "initial": True,
+                        slot: ["_secret_action"],
+                        "transitions": [{"event": "go", "target": "s2"}],
+                    },
+                    "s2": {"final": True},
+                }
+            }
+        else:
+            doc = {
+                "states": {
+                    "s1": {
+                        "initial": True,
+                        "transitions": [{"event": "go", "target": "s2", slot: ["_secret_action"]}],
+                    },
+                    "s2": {"final": True},
+                }
+            }
+        raw = json.dumps(doc) if fmt == "json" else yaml.safe_dump(doc)
+
+        with pytest.raises(InvalidDefinition, match="private"):
+            load(raw, format=fmt)
+
+        called: list[str] = []
+
+        class Model:
+            def _secret_action(self):
+                called.append(slot)
+
+        sm = load(raw, format=fmt, trusted=True)(model=Model())
+        sm.send("go")
+        assert called == [slot]
+
+
+async def _wait_until(sm_runner, predicate, timeout: float = 3.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        await sm_runner.sleep(0.01)
+    assert predicate()
+
+
+def _invoke_isolation_doc(fmt: str) -> str:
+    """Parent with ``<invoke id="worker" autoforward="true">`` and bidirectional messaging."""
+    if fmt == "scxml":
+        return (
+            '<scxml xmlns="http://www.w3.org/2005/07/scxml" name="Parent" initial="running">'
+            "<datamodel>"
+            '<data id="replies" expr="[]"/>'
+            '<data id="child_ready" expr="False"/>'
+            '<data id="sid" expr="\'\'"/>'
+            "</datamodel>"
+            '<state id="running">'
+            '<onentry><assign location="sid" expr="_sessionid"/></onentry>'
+            '<invoke id="worker" type="scxml" autoforward="true"><content>'
+            '<scxml xmlns="http://www.w3.org/2005/07/scxml" name="Child" initial="ready">'
+            '<state id="ready">'
+            "<onentry>"
+            '<send event="worker_ready" target="#_parent"/>'
+            '<send event="timeout" delay="5s"/>'
+            "</onentry>"
+            '<transition event="ping">'
+            '<send event="pong" target="#_parent">'
+            '<param name="tag" expr="_event.data.tag"/>'
+            "</send>"
+            "</transition>"
+            '<transition event="fwd">'
+            '<send event="fwd_ack" target="#_parent">'
+            '<param name="tag" expr="_event.data.tag"/>'
+            "</send>"
+            "</transition>"
+            "</state></scxml>"
+            "</content></invoke>"
+            '<transition event="worker_ready">'
+            '<assign location="child_ready" expr="True"/>'
+            "</transition>"
+            '<transition event="send_ping">'
+            '<send event="ping" target="#_worker">'
+            '<param name="tag" expr="_event.data.tag"/>'
+            "</send>"
+            "</transition>"
+            '<transition event="pong">'
+            '<assign location="replies" expr="replies + [_event.data.tag]"/>'
+            "</transition>"
+            '<transition event="fwd_ack">'
+            '<assign location="replies" expr="replies + [_event.data.tag]"/>'
+            "</transition>"
+            '<transition event="leave" target="left"/>'
+            "</state>"
+            '<final id="left"/>'
+            "</scxml>"
+        )
+
+    doc = {
+        "name": "Parent",
+        "datamodel": [
+            {"id": "replies", "expr": "[]"},
+            {"id": "child_ready", "expr": "False"},
+            {"id": "sid", "expr": "''"},
+        ],
+        "states": {
+            "running": {
+                "initial": True,
+                "enter": [{"assign": {"location": "sid", "expr": "_sessionid"}}],
+                "invoke": [
+                    {
+                        "id": "worker",
+                        "autoforward": True,
+                        "content": {
+                            "name": "Child",
+                            "states": {
+                                "ready": {
+                                    "initial": True,
+                                    "enter": [
+                                        {"send": {"event": "worker_ready", "target": "#_parent"}},
+                                        {"send": {"event": "timeout", "delay": "5s"}},
+                                    ],
+                                    "transitions": [
+                                        {
+                                            "event": "ping",
+                                            "on": [
+                                                {
+                                                    "send": {
+                                                        "event": "pong",
+                                                        "target": "#_parent",
+                                                        "params": [
+                                                            {
+                                                                "name": "tag",
+                                                                "expr": "_event.data.tag",
+                                                            }
+                                                        ],
+                                                    }
+                                                }
+                                            ],
+                                        },
+                                        {
+                                            "event": "fwd",
+                                            "on": [
+                                                {
+                                                    "send": {
+                                                        "event": "fwd_ack",
+                                                        "target": "#_parent",
+                                                        "params": [
+                                                            {
+                                                                "name": "tag",
+                                                                "expr": "_event.data.tag",
+                                                            }
+                                                        ],
+                                                    }
+                                                }
+                                            ],
+                                        },
+                                    ],
+                                }
+                            },
+                        },
+                    }
+                ],
+                "transitions": [
+                    {
+                        "event": "worker_ready",
+                        "on": [{"assign": {"location": "child_ready", "expr": "True"}}],
+                    },
+                    {
+                        "event": "send_ping",
+                        "on": [
+                            {
+                                "send": {
+                                    "event": "ping",
+                                    "target": "#_worker",
+                                    "params": [{"name": "tag", "expr": "_event.data.tag"}],
+                                }
+                            }
+                        ],
+                    },
+                    {
+                        "event": "pong",
+                        "on": [
+                            {
+                                "assign": {
+                                    "location": "replies",
+                                    "expr": "replies + [_event.data.tag]",
+                                }
+                            }
+                        ],
+                    },
+                    {
+                        "event": "fwd_ack",
+                        "on": [
+                            {
+                                "assign": {
+                                    "location": "replies",
+                                    "expr": "replies + [_event.data.tag]",
+                                }
+                            }
+                        ],
+                    },
+                    {"event": "leave", "target": "left"},
+                ],
+            },
+            "left": {"final": True},
+        },
+    }
+    return json.dumps(doc) if fmt == "json" else yaml.safe_dump(doc)
+
+
+def _invoke_reentry_doc(fmt: str) -> str:
+    """Machine that can exit and re-enter a state with ``<invoke id="worker">``."""
+    if fmt == "scxml":
+        return (
+            '<scxml xmlns="http://www.w3.org/2005/07/scxml" name="Reentry" initial="working">'
+            "<datamodel>"
+            '<data id="ready_count" expr="0"/>'
+            '<data id="pongs" expr="[]"/>'
+            "</datamodel>"
+            '<state id="working">'
+            '<invoke id="worker" type="scxml"><content>'
+            '<scxml xmlns="http://www.w3.org/2005/07/scxml" name="Child" initial="ready">'
+            '<state id="ready">'
+            "<onentry>"
+            '<send event="worker_ready" target="#_parent"/>'
+            '<send event="timeout" delay="5s"/>'
+            "</onentry>"
+            '<transition event="ping">'
+            '<send event="pong" target="#_parent">'
+            '<param name="tag" expr="_event.data.tag"/>'
+            "</send>"
+            "</transition>"
+            "</state></scxml>"
+            "</content></invoke>"
+            '<transition event="worker_ready">'
+            '<assign location="ready_count" expr="ready_count + 1"/>'
+            "</transition>"
+            '<transition event="send_ping">'
+            '<send event="ping" target="#_worker">'
+            '<param name="tag" expr="_event.data.tag"/>'
+            "</send>"
+            "</transition>"
+            '<transition event="pong">'
+            '<assign location="pongs" expr="pongs + [_event.data.tag]"/>'
+            "</transition>"
+            '<transition event="pause" target="paused"/>'
+            '<transition event="finish" target="done"/>'
+            "</state>"
+            '<state id="paused"><transition event="resume" target="working"/></state>'
+            '<final id="done"/>'
+            "</scxml>"
+        )
+
+    doc = {
+        "name": "Reentry",
+        "datamodel": [
+            {"id": "ready_count", "expr": "0"},
+            {"id": "pongs", "expr": "[]"},
+        ],
+        "states": {
+            "working": {
+                "initial": True,
+                "invoke": [
+                    {
+                        "id": "worker",
+                        "content": {
+                            "name": "Child",
+                            "states": {
+                                "ready": {
+                                    "initial": True,
+                                    "enter": [
+                                        {"send": {"event": "worker_ready", "target": "#_parent"}},
+                                        {"send": {"event": "timeout", "delay": "5s"}},
+                                    ],
+                                    "transitions": [
+                                        {
+                                            "event": "ping",
+                                            "on": [
+                                                {
+                                                    "send": {
+                                                        "event": "pong",
+                                                        "target": "#_parent",
+                                                        "params": [
+                                                            {
+                                                                "name": "tag",
+                                                                "expr": "_event.data.tag",
+                                                            }
+                                                        ],
+                                                    }
+                                                }
+                                            ],
+                                        }
+                                    ],
+                                }
+                            },
+                        },
+                    }
+                ],
+                "transitions": [
+                    {
+                        "event": "worker_ready",
+                        "on": [{"assign": {"location": "ready_count", "expr": "ready_count + 1"}}],
+                    },
+                    {
+                        "event": "send_ping",
+                        "on": [
+                            {
+                                "send": {
+                                    "event": "ping",
+                                    "target": "#_worker",
+                                    "params": [{"name": "tag", "expr": "_event.data.tag"}],
+                                }
+                            }
+                        ],
+                    },
+                    {
+                        "event": "pong",
+                        "on": [
+                            {"assign": {"location": "pongs", "expr": "pongs + [_event.data.tag]"}}
+                        ],
+                    },
+                    {"event": "pause", "target": "paused"},
+                    {"event": "finish", "target": "done"},
+                ],
+            },
+            "paused": {"transitions": [{"event": "resume", "target": "working"}]},
+            "done": {"final": True},
+        },
+    }
+    return json.dumps(doc) if fmt == "json" else yaml.safe_dump(doc)
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+class TestInvokerInstanceIsolation:
+    """Concurrent instances of a loaded statechart must not share invoke or session state."""
+
+    async def test_sibling_instances_isolated_routing_autoforward_cancel_and_session(
+        self, fmt, sm_runner
+    ):
+        cls = load(_invoke_isolation_doc(fmt), format=fmt)
+
+        async def exercise():
+            p1 = await sm_runner.start(cls)
+            p2 = await sm_runner.start(cls)
+            try:
+                await _wait_until(sm_runner, lambda: p1.model.child_ready and p2.model.child_ready)
+
+                # Distinct sessions and _sessionid per instance
+                assert p1.model.sid != p2.model.sid
+                assert cls._io_processor.sessions[p1] is not cls._io_processor.sessions[p2]
+
+                # Explicit #_worker targeting from p1 reaches only p1's child
+                await sm_runner.send(p1, "send_ping", tag="p1_direct")
+                await _wait_until(sm_runner, lambda: "p1_direct" in p1.model.replies)
+                assert p2.model.replies == []
+
+                await sm_runner.send(p2, "send_ping", tag="p2_direct")
+                await _wait_until(sm_runner, lambda: "p2_direct" in p2.model.replies)
+                assert p1.model.replies == ["p1_direct"]
+
+                # autoforward=True on p1 reaches only p1's child
+                await sm_runner.send(p1, "fwd", tag="p1_fwd")
+                await _wait_until(sm_runner, lambda: "p1_fwd" in p1.model.replies)
+                assert "p1_fwd" not in p2.model.replies
+
+                # Exiting the invoking state in p1 cancels only p1's child; p2 keeps working
+                await sm_runner.send(p1, "leave")
+                assert "left" in _config(p1)
+                assert "running" in _config(p2)
+
+                await sm_runner.send(p2, "send_ping", tag="p2_after_p1_left")
+                await sm_runner.send(p2, "fwd", tag="p2_fwd_after_p1_left")
+                await _wait_until(
+                    sm_runner,
+                    lambda: (
+                        "p2_after_p1_left" in p2.model.replies
+                        and "p2_fwd_after_p1_left" in p2.model.replies
+                    ),
+                )
+                assert p1.model.replies == ["p1_direct", "p1_fwd"]
+            finally:
+                if "left" not in _config(p1):
+                    await sm_runner.send(p1, "leave")
+                if "left" not in _config(p2):
+                    await sm_runner.send(p2, "leave")
+
+            await _wait_until(
+                sm_runner,
+                lambda: all(
+                    inv.terminated
+                    for sm in (p1, p2)
+                    for inv in sm._engine._invoke_manager._active.values()
+                ),
+            )
+
+        await exercise()
+        if sm_runner.is_async:
+            await asyncio.get_running_loop().shutdown_default_executor()
+        gc.collect()
+        assert len(cls._io_processor.sessions) == 0
+
+    async def test_reentering_invoking_state_uses_isolated_invoker(self, fmt, sm_runner):
+        cls = load(_invoke_reentry_doc(fmt), format=fmt)
+        sm = await sm_runner.start(cls)
+        try:
+            await _wait_until(sm_runner, lambda: sm.model.ready_count == 1)
+            first_invoker = sm._engine._invoke_manager._active["worker"]._handler
+            await sm_runner.send(sm, "send_ping", tag="first")
+            await _wait_until(sm_runner, lambda: sm.model.pongs == ["first"])
+
+            await sm_runner.send(sm, "pause")
+            assert "paused" in _config(sm)
+            await _wait_until(sm_runner, lambda: first_invoker._child is None)
+
+            await sm_runner.send(sm, "resume")
+            await _wait_until(sm_runner, lambda: sm.model.ready_count == 2)
+            second_invoker = sm._engine._invoke_manager._active["worker"]._handler
+            assert second_invoker is not first_invoker
+
+            # Re-cancelling the prior invoker does not disturb the new invocation.
+            first_invoker.on_cancel()
+            await sm_runner.send(sm, "send_ping", tag="second")
+            await _wait_until(sm_runner, lambda: sm.model.pongs == ["first", "second"])
+        finally:
+            if "done" not in _config(sm):
+                await sm_runner.send(sm, "finish")
+
+
+class TestInvokerCancellationAndMemoryHygiene:
+    """Deterministic regression tests for invoke cancellation races, slotted finalize, and GC."""
+
+    def test_cancel_while_creating_child_class_does_not_hang_or_emit_post_exit_events(
+        self, monkeypatch
+    ):
+        from statemachine.io.invoke import Invoker
+
+        in_create = threading.Event()
+        release_create = threading.Event()
+        orig_create = Invoker._create_child_class
+
+        def paused_create(self, content, invokeid):
+            in_create.set()
+            release_create.wait(timeout=3.0)
+            return orig_create(self, content, invokeid)
+
+        monkeypatch.setattr(Invoker, "_create_child_class", paused_create)
+
+        doc = (
+            '<scxml xmlns="http://www.w3.org/2005/07/scxml" name="RaceParent" initial="running">'
+            '<datamodel><data id="post_exit" expr="0"/></datamodel>'
+            '<state id="running">'
+            '<invoke id="worker" type="scxml"><content>'
+            '<scxml xmlns="http://www.w3.org/2005/07/scxml" name="RaceChild" initial="ready">'
+            '<state id="ready"><onentry>'
+            '<send event="worker_ready" target="#_parent"/>'
+            '<send event="timeout" delay="5s"/>'
+            "</onentry></state></scxml>"
+            "</content></invoke>"
+            '<transition event="leave" target="left"/>'
+            "</state>"
+            '<state id="left">'
+            '<transition event="worker_ready"><assign location="post_exit" expr="1"/></transition>'
+            '<transition event="done" target="finished"/>'
+            "</state>"
+            '<final id="finished"/>'
+            "</scxml>"
+        )
+        cls = load(doc, format="scxml")
+        sm = cls()
+        try:
+            assert in_create.wait(timeout=2.0)
+
+            def release_soon():
+                time.sleep(0.05)
+                release_create.set()
+
+            releaser = threading.Thread(target=release_soon, daemon=True)
+            releaser.start()
+
+            t0 = time.monotonic()
+            sm.send("leave")
+            elapsed = time.monotonic() - t0
+            releaser.join(timeout=2.0)
+
+            assert elapsed < 1.0
+            assert "left" in _config(sm)
+            assert sm.model.post_exit == 0
+        finally:
+            release_create.set()
+            if "finished" not in _config(sm):
+                sm.send("done")
+
+    def test_cancel_between_child_start_and_ref_setter_stops_child_immediately(self, monkeypatch):
+        from statemachine.io.invoke import _ChildRefSetter
+
+        in_entry = threading.Event()
+        release_entry = threading.Event()
+        orig_on_enter = _ChildRefSetter.on_enter_state
+
+        def paused_on_enter(self, machine, **kwargs):
+            in_entry.set()
+            release_entry.wait(timeout=3.0)
+            return orig_on_enter(self, machine, **kwargs)
+
+        monkeypatch.setattr(_ChildRefSetter, "on_enter_state", paused_on_enter)
+
+        cls = load(_invoke_isolation_doc("scxml"), format="scxml")
+        sm = cls()
+        try:
+            assert in_entry.wait(timeout=2.0)
+
+            def release_soon():
+                time.sleep(0.05)
+                release_entry.set()
+
+            releaser = threading.Thread(target=release_soon, daemon=True)
+            releaser.start()
+
+            t0 = time.monotonic()
+            sm.send("leave")
+            elapsed = time.monotonic() - t0
+            releaser.join(timeout=2.0)
+
+            assert elapsed < 1.0
+            assert "left" in _config(sm)
+            inv = sm._engine._invoke_manager._active.get("worker")
+            if inv is not None:
+                assert inv.terminated
+                assert inv._handler._child is None
+        finally:
+            release_entry.set()
+            if "left" not in _config(sm):
+                sm.send("leave")
+
+    def test_invoker_run_early_exit_when_already_cancelled(self):
+        from statemachine.invoke import InvokeContext
+        from statemachine.io.evaluators import evaluator_for
+        from statemachine.io.invoke import Invoker
+        from statemachine.io.model import InvokeDefinition
+
+        created: list[str] = []
+
+        class Model:
+            inv_id = None
+
+        machine = type("M", (), {"model": Model()})()
+        invoker = Invoker(
+            definition=InvokeDefinition(
+                idlocation="inv_id",
+                content='<scxml xmlns="http://www.w3.org/2005/07/scxml"><final id="f"/></scxml>',
+            ),
+            base_dir=".",
+            register_child=lambda content, name: created.append(name) or object,
+            evaluator=evaluator_for(trusted=False),
+        )
+
+        # Cancelled before run() starts: idlocation is not written, child not compiled.
+        ctx = InvokeContext(
+            invokeid="inv1", state_id="s1", send=lambda *a, **k: None, machine=machine
+        )
+        ctx.cancelled.set()
+        assert invoker.run(ctx) is None
+        assert machine.model.inv_id is None
+        assert created == []
+
+        # Cancelled after _evaluate_params() and before _create_child_class().
+        ctx2 = InvokeContext(
+            invokeid="inv2", state_id="s1", send=lambda *a, **k: None, machine=machine
+        )
+        orig_eval = invoker._evaluate_params
+
+        def cancel_during_params(m):
+            res = orig_eval(m)
+            ctx2.cancelled.set()
+            return res
+
+        invoker._evaluate_params = cancel_during_params  # type: ignore[method-assign]
+        assert invoker.run(ctx2) is None
+        assert created == []
+
+    def test_invoker_on_finalize_supports_slotted_model(self):
+        from unittest.mock import Mock
+
+        from statemachine.event import Event
+        from statemachine.io.evaluators import evaluator_for
+        from statemachine.io.invoke import Invoker
+        from statemachine.io.model import AssignAction
+        from statemachine.io.model import ExecutableContent
+        from statemachine.io.model import InvokeDefinition
+
+        class SlottedModel:
+            __slots__ = ("state", "finalized")
+
+            def __init__(self):
+                self.state = None
+                self.finalized = 0
+
+        model = SlottedModel()
+        machine = Mock(model=model)
+        trigger_data = Mock(
+            machine=machine,
+            event=Event("done.invoke.w"),
+            send_id=None,
+            args=(),
+            kwargs={"_invokeid": "w"},
+        )
+        invoker = Invoker(
+            definition=InvokeDefinition(
+                finalize=ExecutableContent(actions=[AssignAction(location="finalized", expr="1")])
+            ),
+            base_dir=".",
+            register_child=lambda content, name: object,
+            evaluator=evaluator_for(trusted=False),
+        )
+        invoker.on_finalize(trigger_data)
+        assert model.finalized == 1
+
+    def test_anonymous_invocations_do_not_leak_in_scs_or_registry(self):
+        from statemachine import registry
+
+        doc = (
+            '<scxml xmlns="http://www.w3.org/2005/07/scxml" name="NoLeakParent" initial="working">'
+            '<state id="working">'
+            '<invoke type="scxml"><content>'
+            '<scxml xmlns="http://www.w3.org/2005/07/scxml" name="AnonChild" initial="done">'
+            '<final id="done"/>'
+            "</scxml>"
+            "</content></invoke>"
+            '<transition event="done.invoke" target="idle"/>'
+            "</state>"
+            '<state id="idle">'
+            '<transition event="again" target="working"/>'
+            '<transition event="stop" target="finished"/>'
+            "</state>"
+            '<final id="finished"/>'
+            "</scxml>"
+        )
+        cls = load(doc, format="scxml")
+        scs_before = len(cls._io_processor.scs)
+        registry_before = len(registry._REGISTRY)
+
+        sm = cls()
+        for _ in range(5):
+            deadline = time.monotonic() + 3.0
+            while "idle" not in _config(sm) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert "idle" in _config(sm)
+            sm.send("again")
+
+        deadline = time.monotonic() + 3.0
+        while "idle" not in _config(sm) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        sm.send("stop")
+        del sm
+        gc.collect()
+
+        assert len(cls._io_processor.scs) == scs_before
+        assert len(registry._REGISTRY) == registry_before
+        assert not any("invoke_" in k for k in cls._io_processor.scs)
+        assert not any("invoke_" in k for k in registry._REGISTRY)
+
+    def test_invoke_init_callable_is_idempotent_per_machine(self):
+        from statemachine.io.system_variables import create_invoke_init_callable
+
+        class DummyMachine:
+            pass
+
+        cb = create_invoke_init_callable()
+        m1 = DummyMachine()
+        m2 = DummyMachine()
+        cb(machine=m1, _invoke_params={"a": 1}, _invoke_session="s1")
+        cb(machine=m1, _invoke_params={"a": 2}, _invoke_session="s2")
+        cb(machine=m2, _invoke_params={"b": 3}, _invoke_session="s3")
+        assert m1._invoke_params == {"a": 1}
+        assert m1._invoke_session == "s1"
+        assert m2._invoke_params == {"b": 3}
+        assert m2._invoke_session == "s3"
+
+    def test_invoke_session_drops_events_after_cancel(self):
+        from unittest.mock import Mock
+
+        from statemachine.io.invoke import _InvokeSession
+
+        parent = Mock()
+        cancelled = threading.Event()
+        session = _InvokeSession(parent=parent, invokeid="w1", cancelled=cancelled)
+
+        session.send_to_parent("ok", x=1)
+        parent.send.assert_called_once_with("ok", _invokeid="w1", x=1)
+
+        cancelled.set()
+        session.send_to_parent("late", x=2)
+        parent.send.assert_called_once()
+
+    @pytest.mark.parametrize("fmt", FORMATS)
+    @pytest.mark.parametrize(
+        "expr",
+        ["_invoke_session", "_invoke_session.parent", "_invoke_params", "_invokeid"],
+    )
+    def test_invoked_child_cannot_read_internal_invoke_kwargs(self, fmt, expr):
+        if fmt == "scxml":
+            doc = (
+                '<scxml xmlns="http://www.w3.org/2005/07/scxml" name="Parent" initial="working">'
+                '<datamodel><data id="secret" expr="\'intact\'"/>'
+                '<data id="child_outcome" expr="\'\'"/></datamodel>'
+                '<state id="working">'
+                '<invoke id="child" type="scxml"><content>'
+                '<scxml xmlns="http://www.w3.org/2005/07/scxml" name="Child" initial="c1">'
+                '<datamodel><data id="leaked" expr="0"/></datamodel>'
+                '<state id="c1">'
+                f'<onentry><assign location="leaked" expr="{_attr(expr)}"/></onentry>'
+                '<transition event="error.execution" target="child_failed"/>'
+                "</state>"
+                '<final id="child_failed">'
+                '<onentry><send event="child_failed" target="#_parent"/></onentry>'
+                "</final>"
+                "</scxml>"
+                "</content></invoke>"
+                '<transition event="child_failed">'
+                '<assign location="child_outcome" expr="\'failed\'"/>'
+                "</transition>"
+                '<transition event="done.invoke" target="done"/>'
+                "</state>"
+                '<final id="done"/>'
+                "</scxml>"
+            )
+        else:
+            raw = {
+                "name": "Parent",
+                "datamodel": [
+                    {"id": "secret", "expr": "'intact'"},
+                    {"id": "child_outcome", "expr": "''"},
+                ],
+                "states": {
+                    "working": {
+                        "initial": True,
+                        "invoke": [
+                            {
+                                "id": "child",
+                                "content": {
+                                    "name": "Child",
+                                    "datamodel": [{"id": "leaked", "expr": "0"}],
+                                    "states": {
+                                        "c1": {
+                                            "initial": True,
+                                            "enter": [
+                                                {"assign": {"location": "leaked", "expr": expr}}
+                                            ],
+                                            "transitions": [
+                                                {
+                                                    "event": "error.execution",
+                                                    "target": "child_failed",
+                                                }
+                                            ],
+                                        },
+                                        "child_failed": {
+                                            "final": True,
+                                            "enter": [
+                                                {
+                                                    "send": {
+                                                        "event": "child_failed",
+                                                        "target": "#_parent",
+                                                    }
+                                                }
+                                            ],
+                                        },
+                                    },
+                                },
+                            }
+                        ],
+                        "transitions": [
+                            {
+                                "event": "child_failed",
+                                "on": [
+                                    {
+                                        "assign": {
+                                            "location": "child_outcome",
+                                            "expr": "'failed'",
+                                        }
+                                    }
+                                ],
+                            },
+                            {"event": "done.invoke", "target": "done"},
+                        ],
+                    },
+                    "done": {"final": True},
+                },
+            }
+            doc = json.dumps(raw) if fmt == "json" else yaml.safe_dump(raw)
+
+        cls = load(doc, format=fmt)
+        sm = cls()
+        deadline = time.monotonic() + 3.0
+        while "done" not in _config(sm) and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+        assert "done" in _config(sm)
+        assert sm.model.child_outcome == "failed"
+        assert sm.model.secret == "intact"
+
+    def test_invoker_on_finalize_does_not_unpack_model_dict(self):
+        called: list[str] = []
+
+        class Model:
+            def __init__(self):
+                self.machine = "not_the_statechart"
+                self.done_flag = 0
+                self.fn = lambda: called.append("trap") or True
+
+        errors: list[Exception] = []
+
+        class CaptureErrors:
+            def on_enter_failed(self, error=None, **kwargs):
+                if error is not None:
+                    errors.append(error)
+
+        doc = (
+            '<scxml xmlns="http://www.w3.org/2005/07/scxml" name="FinParent" initial="working">'
+            '<state id="working">'
+            '<invoke id="w" type="scxml">'
+            '<content><scxml xmlns="http://www.w3.org/2005/07/scxml" initial="f">'
+            '<final id="f"/></scxml></content>'
+            "<finalize>"
+            '<assign location="done_flag" expr="1"/>'
+            '<if cond="fn"><assign location="done_flag" expr="99"/></if>'
+            "</finalize>"
+            "</invoke>"
+            '<transition event="error.execution" target="failed"/>'
+            "</state>"
+            '<final id="failed"/>'
+            "</scxml>"
+        )
+        model = Model()
+        sm = load(doc, format="scxml")(model=model, listeners=[CaptureErrors()])
+        deadline = time.monotonic() + 3.0
+        while "failed" not in _config(sm) and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+        assert called == []
+        assert model.done_flag == 1
+        assert model.machine == "not_the_statechart"
+        assert "failed" in _config(sm)
+        assert len(errors) == 1
+        assert isinstance(errors[0], TypeError)
+
+    def test_create_machine_class_from_definition_allows_register_callback_kwarg(self):
+        from statemachine.io import create_machine_class_from_definition
+
+        from statemachine import registry
+
+        ran: list[bool] = []
+
+        def on_register(self):
+            ran.append(True)
+
+        cls = create_machine_class_from_definition(
+            "AccountWithRegisterCallback",
+            states={
+                "draft": {
+                    "initial": True,
+                    "on": {"go": [{"target": "active", "on": "register"}]},
+                },
+                "active": {"final": True},
+            },
+            register=on_register,
+        )
+        try:
+            assert any(v is cls for v in registry._REGISTRY.values())
+            sm = cls()
+            sm.send("go")
+            assert ran == [True]
+            assert "active" in _config(sm)
+        finally:
+            for k in [k for k, v in registry._REGISTRY.items() if v is cls]:
+                del registry._REGISTRY[k]

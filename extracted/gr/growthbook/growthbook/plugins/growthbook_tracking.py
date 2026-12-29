@@ -1,3 +1,4 @@
+import copy
 import inspect
 import json
 import logging
@@ -322,11 +323,15 @@ class GrowthBookTrackingPlugin(GrowthBookPlugin):
     ) -> None:
         """Called by GrowthBook.log_event / GrowthBookClient.log_event."""
         try:
-            attrs: Dict[str, Any] = getattr(user_context, "attributes", {}) or {}
+            # Snapshot the caller's dicts: events are serialized only when the
+            # batch is flushed, so later mutations must not rewrite them.
+            attrs: Dict[str, Any] = copy.deepcopy(
+                getattr(user_context, "attributes", {}) or {}
+            )
             url: str = getattr(user_context, "url", "") or ""
             payload = _build_event_payload(
                 event_name=event_name,
-                properties=properties or {},
+                properties=copy.deepcopy(properties) if properties else {},
                 attributes=attrs,
                 url=url,
                 sdk_version=self._get_sdk_version(),
@@ -379,8 +384,23 @@ class GrowthBookTrackingPlugin(GrowthBookPlugin):
         if not events or not self._client_key:
             return
 
+        # Serialize per event so a non-JSON value (datetime, UUID, NaN, ...)
+        # drops only its own event, never the batch (same as TrackingBuffer).
+        serialized: List[str] = []
+        for event in events:
+            try:
+                serialized.append(json.dumps(event, allow_nan=False))
+            except Exception as e:
+                self.logger.error(
+                    "Dropped event %r that cannot be JSON-serialized: %s",
+                    event.get("event_name"),
+                    e,
+                )
+        if not serialized:
+            return
+
         url = f"{self.ingestor_host}/track?client_key={self._client_key}"
-        body = json.dumps(events)
+        body = f"[{', '.join(serialized)}]"
 
         try:
             response = requests.post(
@@ -394,12 +414,12 @@ class GrowthBookTrackingPlugin(GrowthBookPlugin):
                 timeout=30,
             )
             if response.status_code == 200:
-                self.logger.debug("Sent %d event(s) to ingestor", len(events))
+                self.logger.debug("Sent %d event(s) to ingestor", len(serialized))
             else:
                 self.logger.warning(
                     "Ingestor returned HTTP %s for %d event(s)",
                     response.status_code,
-                    len(events),
+                    len(serialized),
                 )
         except Exception as e:
             self.logger.error("Failed to send events: %s", e)

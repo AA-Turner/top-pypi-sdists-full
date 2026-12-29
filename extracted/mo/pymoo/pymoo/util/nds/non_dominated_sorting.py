@@ -7,11 +7,13 @@ from moocore import pareto_rank, is_nondominated
 
 from pymoo.util.dominator import Dominator
 
+# moocore's native functions support at most 255 objectives (the range of its
+# C dimension type); beyond that pymoo falls back to its own implementation
+MOOCORE_MAX_OBJECTIVES = 255
+
 
 class NonDominatedSorting:
-    def __init__(
-        self, epsilon=None, method="fast_non_dominated_sort", dominator=None
-    ) -> None:
+    def __init__(self, epsilon=None, method="fast_non_dominated_sort", dominator=None) -> None:
         super().__init__()
         self.epsilon = epsilon
         self.method = method
@@ -33,9 +35,8 @@ class NonDominatedSorting:
 
         if len(F) == 0:
             fronts = []
-        elif self.dominator is None:
-            F_sort = F - self.epsilon if self.epsilon is not None else F
-            ranks = pareto_rank(F_sort)
+        elif self.dominator is None and self.epsilon is None and F.shape[1] <= MOOCORE_MAX_OBJECTIVES:
+            ranks = pareto_rank(F)
             fronts = []
             n_ranked = 0
             for r in range(ranks.max() + 1):
@@ -53,7 +54,7 @@ class NonDominatedSorting:
                 n_fronts = int(1e8)
             from pymoo.util.nds.fast_non_dominated_sort import fast_non_dominated_sort
 
-            raw = fast_non_dominated_sort(F, dominator=self.dominator, **kwargs)
+            raw = fast_non_dominated_sort(F, dominator=self.dominator, epsilon=self.epsilon, **kwargs)
             fronts = []
             n_ranked = 0
             for front in raw:
@@ -85,7 +86,7 @@ def rank_from_fronts(fronts, n):
 def find_non_dominated(F, _F=None):
     if len(F) == 0:
         return np.array([], dtype=int)
-    if _F is None:
+    if _F is None and F.shape[1] <= MOOCORE_MAX_OBJECTIVES:
         return np.where(is_nondominated(F.astype(float), keep_weakly=True))[0]
     else:
         M = Dominator.calc_domination_matrix(F, _F)

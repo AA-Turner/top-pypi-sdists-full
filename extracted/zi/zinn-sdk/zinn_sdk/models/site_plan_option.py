@@ -66,6 +66,11 @@ class SitePlanOption:
                 honest figure to state for a change that will be refused.
             lve_tier (str | Unset): The LVE performance rung (a `lve_ladder` key) the site would run on from this plan,
                 before its box floor and boosts. Blank when it could not be read.
+            stops_domains (list[str] | Unset): Zinn® Deploy only: the app's own domains that stop answering on this plan,
+                because the plan does not include them (the free plan). They stay saved and work again on a paid plan. Empty for
+                every other plan. While it is not empty, the change is refused (`422`, `refusal.planChange.domainsStop`) unless
+                `accept_domain_stop` is `true`. Example: ['shop.example.com'].
+            kept_address (str | Unset): The free address the app keeps when `stops_domains` is not empty; otherwise `""`.
     """
 
     plan_code: str
@@ -83,6 +88,8 @@ class SitePlanOption:
     losing: list[str]
     quote: None | SitePlanQuote
     lve_tier: str | Unset = UNSET
+    stops_domains: list[str] | Unset = UNSET
+    kept_address: str | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.site_plan_quote import SitePlanQuote  # noqa: PLC0415
@@ -121,6 +128,12 @@ class SitePlanOption:
 
         lve_tier = self.lve_tier
 
+        stops_domains: list[str] | Unset = UNSET
+        if not isinstance(self.stops_domains, Unset):
+            stops_domains = self.stops_domains
+
+        kept_address = self.kept_address
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -143,6 +156,10 @@ class SitePlanOption:
         )
         if lve_tier is not UNSET:
             field_dict["lve_tier"] = lve_tier
+        if stops_domains is not UNSET:
+            field_dict["stops_domains"] = stops_domains
+        if kept_address is not UNSET:
+            field_dict["kept_address"] = kept_address
 
         return field_dict
 
@@ -195,6 +212,10 @@ class SitePlanOption:
 
         lve_tier = d.pop("lve_tier", UNSET)
 
+        stops_domains = cast(list[str], d.pop("stops_domains", UNSET))
+
+        kept_address = d.pop("kept_address", UNSET)
+
         site_plan_option = cls(
             plan_code=plan_code,
             plan_name=plan_name,
@@ -211,6 +232,8 @@ class SitePlanOption:
             losing=losing,
             quote=quote,
             lve_tier=lve_tier,
+            stops_domains=stops_domains,
+            kept_address=kept_address,
         )
 
         return site_plan_option

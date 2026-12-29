@@ -1,5 +1,6 @@
 import asyncio
 from datetime import timedelta
+from typing import Any
 
 import temporalio.workflow
 from pydantic import BaseModel
@@ -465,3 +466,49 @@ class ContinueAsNewWorkflow:
         if params.iteration < 1:
             workflow.continue_as_new(CANParams(iteration=params.iteration + 1))
         return "done"
+
+
+class CrossDeploymentChildInput(BaseModel):
+    value: str
+
+
+class CrossDeploymentChildOutput(BaseModel):
+    value: str
+    task_queue: str
+
+
+@workflow.define(name="cross-deployment-child", execution_timeout=timedelta(minutes=5))
+class CrossDeploymentChildWorkflow:
+    @workflow.entrypoint
+    async def run(self, params: CrossDeploymentChildInput) -> CrossDeploymentChildOutput:
+        return CrossDeploymentChildOutput(
+            value=f"processed:{params.value}",
+            task_queue=temporalio.workflow.info().task_queue,
+        )
+
+
+class CrossDeploymentParentInput(BaseModel):
+    value: str
+    target_deployment: str
+    by_name: bool = False
+    wait: bool = True
+    child_execution_id: str | None = None
+    omit_result_type: bool = False
+
+
+@workflow.define(name="cross-deployment-parent")
+class CrossDeploymentParentWorkflow:
+    @workflow.entrypoint
+    async def run(self, params: CrossDeploymentParentInput) -> CrossDeploymentChildOutput:
+        child_input = CrossDeploymentChildInput(value=params.value)
+        target: Any = "cross-deployment-child" if params.by_name else CrossDeploymentChildWorkflow
+        kwargs: dict[str, Any] = {
+            "execution_id": params.child_execution_id,
+            "deployment_name": params.target_deployment,
+        }
+        if params.by_name and not params.omit_result_type:
+            kwargs["result_type"] = CrossDeploymentChildOutput
+        if params.wait:
+            return await workflow.execute_workflow(target, child_input, wait=True, **kwargs)
+        handle = await workflows.execute_workflow(target, child_input, wait=False, **kwargs)
+        return await handle

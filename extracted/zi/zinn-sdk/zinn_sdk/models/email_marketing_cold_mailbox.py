@@ -49,6 +49,8 @@ class EmailMarketingColdMailbox:
             delegated service account, SMTP and IMAP over SASL XOAUTH2, so it sends and reads). A signed-in mailbox whose
             sign-in stopped working shows `failing` with `refusal.campaigns.mailboxOAuth.needsReconnect`; signing in again
             reconnects it.
+        takes_password (bool | Unset): Whether a new password can be saved for this mailbox. False for a mailbox signed
+            in with Google or Microsoft (sign in again instead) and for one bought from us.
         status_code (str | Unset): Why the last check failed, as a refusal key (`refusal.campaigns.cold*` or a
             connection refusal) the dashboard translates, or empty.
         verified_at (datetime.datetime | None | Unset):
@@ -87,6 +89,7 @@ class EmailMarketingColdMailbox:
     imap_port: int | Unset = UNSET
     username: str | Unset = UNSET
     auth_mode: EmailMarketingColdMailboxAuthMode | Unset = UNSET
+    takes_password: bool | Unset = UNSET
     status_code: str | Unset = UNSET
     verified_at: datetime.datetime | None | Unset = UNSET
     send_ramp: EmailMarketingColdMailboxSendRamp | Unset = UNSET
@@ -134,6 +137,8 @@ class EmailMarketingColdMailbox:
         auth_mode: str | Unset = UNSET
         if not isinstance(self.auth_mode, Unset):
             auth_mode = self.auth_mode.value
+
+        takes_password = self.takes_password
 
         status_code = self.status_code
 
@@ -203,6 +208,8 @@ class EmailMarketingColdMailbox:
             field_dict["username"] = username
         if auth_mode is not UNSET:
             field_dict["auth_mode"] = auth_mode
+        if takes_password is not UNSET:
+            field_dict["takes_password"] = takes_password
         if status_code is not UNSET:
             field_dict["status_code"] = status_code
         if verified_at is not UNSET:
@@ -266,6 +273,8 @@ class EmailMarketingColdMailbox:
             auth_mode = UNSET
         else:
             auth_mode = EmailMarketingColdMailboxAuthMode(_auth_mode)
+
+        takes_password = d.pop("takes_password", UNSET)
 
         status_code = d.pop("status_code", UNSET)
 
@@ -351,6 +360,7 @@ class EmailMarketingColdMailbox:
             imap_port=imap_port,
             username=username,
             auth_mode=auth_mode,
+            takes_password=takes_password,
             status_code=status_code,
             verified_at=verified_at,
             send_ramp=send_ramp,

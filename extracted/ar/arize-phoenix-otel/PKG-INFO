@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: arize-phoenix-otel
-Version: 0.17.4
+Version: 0.17.5
 Summary: LLM Observability
 Project-URL: Documentation, https://arize.com/docs/phoenix/
 Project-URL: Issues, https://github.com/Arize-ai/phoenix/issues
@@ -82,6 +82,8 @@ These defaults are aware of environment variables you may have set to configure 
 - `PHOENIX_GRPC_PORT`
 
 ## Installation
+
+Phoenix OTEL requires Python 3.11 or later (`>=3.11, <3.16`). On an older Python, `pip` installs the last compatible release, if there is one, instead of the newest one.
 
 Install via `pip`:
 

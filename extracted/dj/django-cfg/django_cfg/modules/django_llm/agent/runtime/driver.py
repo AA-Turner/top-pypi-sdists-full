@@ -70,6 +70,7 @@ from django_cfg.modules.django_llm.agent.bus.events import (
     UIPayloadEvent,
     encode_sse,
 )
+from django_cfg.modules.django_llm import money
 from django_cfg.modules.django_llm.agent.runtime.tally import UsageTally
 from django_cfg.modules.django_llm.agent.runtime.errors import (
     DEFAULT_ERROR_MESSAGES,
@@ -481,6 +482,7 @@ class DrivenRun:
                     else:
                         unsaved = True
                 elif isinstance(event, UIPayloadEvent):
+                    event.text_offset = len(state.text.encode("utf-16-le", "surrogatepass")) // 2
                     state.payloads.append(event)
                     last_sent = time.monotonic()
                     yield frame(event) or ""
@@ -513,6 +515,7 @@ class DrivenRun:
                 logger.warning("run driver: %s", exc)
             elif is_provider_failure(exc):
                 logger.warning("run driver: the run failed: %s", describe(exc))
+                money.look_at(exc)
             else:
                 logger.exception("run driver: the run failed")
             status = "error"

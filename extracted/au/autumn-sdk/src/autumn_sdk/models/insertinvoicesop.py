@@ -48,6 +48,7 @@ InsertInvoicesProcessorTypeRequestBody = Literal[
     "stripe",
     "revenuecat",
     "quartz",
+    "aws",
 ]
 r"""The billing processor that owns this invoice."""
 
@@ -171,6 +172,7 @@ InsertInvoicesProcessorTypeResponse = Union[
         "stripe",
         "revenuecat",
         "quartz",
+        "aws",
     ],
     UnrecognizedStr,
 ]

@@ -72,7 +72,9 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceProject]:
     """Post a project for freelancers to quote on.
 
-     Requires `billing.payment.manage` in your organisation.
+     Requires `billing.payment.manage` in your organisation. New business here has moved to Zinn Hub®:
+    `422` with detail code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/projects/ (or
+    `CLOSED`, with no address, for a branded reseller's client).
 
     Args:
         body (CreateMarketplaceProjectBody):
@@ -103,7 +105,9 @@ def sync(
 ) -> Error | MarketplaceProject | None:
     """Post a project for freelancers to quote on.
 
-     Requires `billing.payment.manage` in your organisation.
+     Requires `billing.payment.manage` in your organisation. New business here has moved to Zinn Hub®:
+    `422` with detail code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/projects/ (or
+    `CLOSED`, with no address, for a branded reseller's client).
 
     Args:
         body (CreateMarketplaceProjectBody):
@@ -129,7 +133,9 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceProject]:
     """Post a project for freelancers to quote on.
 
-     Requires `billing.payment.manage` in your organisation.
+     Requires `billing.payment.manage` in your organisation. New business here has moved to Zinn Hub®:
+    `422` with detail code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/projects/ (or
+    `CLOSED`, with no address, for a branded reseller's client).
 
     Args:
         body (CreateMarketplaceProjectBody):
@@ -158,7 +164,9 @@ async def asyncio(
 ) -> Error | MarketplaceProject | None:
     """Post a project for freelancers to quote on.
 
-     Requires `billing.payment.manage` in your organisation.
+     Requires `billing.payment.manage` in your organisation. New business here has moved to Zinn Hub®:
+    `422` with detail code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/projects/ (or
+    `CLOSED`, with no address, for a branded reseller's client).
 
     Args:
         body (CreateMarketplaceProjectBody):

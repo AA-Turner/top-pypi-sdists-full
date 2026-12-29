@@ -36,9 +36,10 @@ from ....generated.samples import (
     WeightVersionIn,
 )
 from ....generated.samples.capture import MAX_REFUSAL_CHARS, CaptureField
-from ....generated.samples.part import FIELD_OWNERS, find_foreign_fields, holds_reread_content
-from ....generated.samples.samples import MAX_EXTRAS_BYTES
+from ....generated.samples.part import FIELD_OWNERS, find_foreign_fields, is_empty_reread
+from ....generated.samples.samples import MAX_EXTRAS_BYTES, to_context_limit
 from ....generated.samples.task import MAX_TASK_DESCRIPTION_CHARS, MAX_TASK_NAME_CHARS
+from .dataset_row import DATASET_NAME_FEATURE, gate_dataset_name
 from .rollout import FILES_TO_LINK_FEATURE, gate_files_to_link
 from ....generated.samples.turns import MAX_TOOL_DESCRIPTION_CHARS, MAX_TOOL_NAME_CHARS, MAX_TOOLS, MAX_TOOLS_BYTES
 from ....generated.text import to_valid_text
@@ -605,6 +606,8 @@ _WARNED_LOCK = threading.Lock()
 #: (its reread owned turns only), so they go only to a server declaring `REREAD_TASK_FEATURE` (D33).
 REREAD_TASK_FIELDS = ("task_key", "scenario", "episode_key")
 REREAD_TASK_FEATURE = "samples_reread_task"
+#: A `reread` part's `content`, for a sample saved without it: an older server strips it (`gate_reread`).
+REREAD_CONTENT_FEATURE = "samples_reread_content"
 #: A task's `family` (episodes task-first C7): an older server drops it, so it goes only to one declaring this.
 TASK_FAMILY_FEATURE = "samples_task_family"
 
@@ -617,7 +620,8 @@ _BATCH_HEADER = frozenset({"producer", "write_epoch", "session_id", "samples"}) 
 
 def gate_samples(client: Any, body: dict) -> dict:
     """The send-time gate (`OP_HANDLERS["samples_gate"]`): each `gate_*`, minus the reread parts they emptied."""
-    gated = gate_turn_capture(client, gate_data_epoch(client, gate_task_family(client, gate_reread_task(client, body))))
+    gated = gate_turn_capture(client, gate_data_epoch(client, gate_task_family(client, gate_reread(client, body))))
+    gated = gate_dataset_name(gated, lambda: _is_declared(client, DATASET_NAME_FEATURE))
     return drop_emptied_rereads(body, gate_files_to_link(gated, lambda: _is_declared(client, FILES_TO_LINK_FEATURE)))
 
 
@@ -626,7 +630,7 @@ def gate_samples(client: Any, body: dict) -> dict:
 def gate_task_family(client: Any, body: dict) -> dict:
     """At SEND time: a body whose tasks name their `family` only to a server declaring `samples_task_family`; else it
     comes off a copy (the rest of each task goes). A body without one never asks; a failed ask raises a transient
-    error, as `gate_reread_task`'s (the task is sent once, so a stripped family is lost for good)."""
+    error, as `gate_reread`'s (the task is sent once, so a stripped family is lost for good)."""
     tasks = body.get(BatchList.TASKS)
     if (not isinstance(tasks, list) or not any(isinstance(task, Mapping) and "family" in task for task in tasks)
             or _is_declared(client, TASK_FAMILY_FEATURE)):  # fmt: skip
@@ -642,8 +646,7 @@ def drop_emptied_rereads(sent: dict, gated: dict) -> dict:
     if gated is sent or not isinstance(parts, list) or not isinstance(sent_parts, list):
         return gated
     samples = [part for part, original in zip(parts, sent_parts, strict=True) if part == original
-               or not (isinstance(part, Mapping) and part.get("role") == "reread" and part.get("data_epoch") is None
-                       and not holds_reread_content(part))]  # fmt: skip
+               or not (isinstance(part, Mapping) and is_empty_reread(part.get("role"), part))]
     if len(samples) == len(parts):
         return gated
     if not samples and all(value in (None, []) for name, value in gated.items() if name not in _BATCH_HEADER):
@@ -653,7 +656,7 @@ def drop_emptied_rereads(sent: dict, gated: dict) -> dict:
 
 def gate_data_epoch(client: Any, body: dict) -> dict:
     """At SEND time: `DATA_EPOCH_FIELDS` only to a server declaring them, else off a copy. A body without them never
-    asks; a failed ask raises a transient error, as `gate_reread_task`'s does (stripped, they would be lost)."""
+    asks; a failed ask raises a transient error, as `gate_reread`'s does (stripped, they would be lost)."""
     samples = body.get("samples")
     if (not isinstance(samples, list) or not any(map(_has_data_epoch, samples))
             or _is_declared(client, DATA_EPOCH_FEATURE)):  # fmt: skip
@@ -666,20 +669,36 @@ def _has_data_epoch(part: Any) -> bool:
     return isinstance(part, Mapping) and any(name in part for name in DATA_EPOCH_FIELDS)
 
 
-def gate_reread_task(client: Any, body: dict) -> dict:
-    """At SEND time: a `/samples/batch` body whose reread parts name their task only to a server declaring
-    `samples_reread_task`; else they come off a copy (the turns still go). A body without them never asks. A failed ask
-    raises a transient error: the batch stays queued with its fields until Probe answers (outbox T9.21, O9), never
-    sent without them to a server that stores them."""
-    samples = body.get("samples")
-    if not isinstance(samples, list) or not any(map(_has_reread_task, samples)) or _is_declared(client, REREAD_TASK_FEATURE):
-        return body
-    return {**body, "samples": [{name: value for name, value in part.items() if name not in REREAD_TASK_FIELDS}
-                                if _has_reread_task(part) else part for part in samples]}
+def gate_reread(client: Any, body: dict) -> dict:
+    """At SEND time: a `/samples/batch` body whose reread parts name their task or content only to a server declaring
+    each; else they come off a copy (the turns still go). A body without them never asks. A failed ask raises a
+    transient error: the batch stays queued with its fields until Probe answers (outbox T9.21, O9), never sent
+    without them to a server that stores them. Content left off warns once: it is what that part was sent to say."""
+    for feature, names in ((REREAD_TASK_FEATURE, REREAD_TASK_FIELDS), (REREAD_CONTENT_FEATURE, ("content",))):
+        samples = body.get("samples")
+        if (not isinstance(samples, list) or not any(_is_reread_naming(part, names) for part in samples)
+                or _is_declared(client, feature)):  # fmt: skip
+            continue
+        body = {**body, "samples": [{name: value for name, value in part.items() if name not in names}
+                                    if _is_reread_naming(part, names) else part for part in samples]}
+        if feature == REREAD_CONTENT_FEATURE:
+            _warn_reread_content()
+    return body
 
 
-def _has_reread_task(part: Any) -> bool:
-    return isinstance(part, Mapping) and part.get("role") == "reread" and any(name in part for name in REREAD_TASK_FIELDS)
+def _warn_reread_content() -> None:
+    with _WARNED_LOCK:
+        if REREAD_CONTENT_FEATURE in _WARNED_FIELDS:
+            return
+        _WARNED_FIELDS.add(REREAD_CONTENT_FEATURE)
+    _diagnostics.warn(
+        f"probe: this Probe server cannot add `content` to a saved sample yet (feature {REREAD_CONTENT_FEATURE}), so "
+        "it was not sent and those samples still show as before. Upgrade the server, then send it again."
+    )
+
+
+def _is_reread_naming(part: Any, names: tuple[str, ...]) -> bool:
+    return isinstance(part, Mapping) and part.get("role") == "reread" and any(name in part for name in names)
 
 
 def _is_declared(client: Any, feature: str) -> bool:
@@ -839,20 +858,22 @@ def cap_failure_reason(part: dict) -> None:
 
 
 #: Each `SamplingSettings` field and the names engines give it (sglang `max_new_tokens`, OpenAI and vLLM
-#: `max_tokens`); the first name present wins.
+#: `max_tokens`; the context limit: vLLM and verl `max_model_len`, Miles `max_seq_len`, sglang `context_length`); the
+#: first name present wins.
 SAMPLING_NAMES = {
     "temperature": ("temperature",),
     "top_p": ("top_p",),
     "top_k": ("top_k",),
     "max_response_tokens": ("max_response_tokens", "max_new_tokens", "max_tokens"),
+    "max_context_tokens": ("max_context_tokens", "max_model_len", "max_seq_len", "context_length"),
 }
-_INT_SETTINGS = frozenset({"top_k", "max_response_tokens"})
+_INT_SETTINGS = frozenset({"top_k", "max_response_tokens", "max_context_tokens"})
 
 
 def to_sampling_settings(settings: Any) -> dict | None:
     """How a rollout was sampled (a dict of engine sampling params, or a `SamplingSettings`) as the part's
-    `sampling`: only the four settings, numbers only (a whole number for top_k and the token cap); None when none
-    is there. Other keys and values are left out, never refused: a refused part costs the whole sample."""
+    `sampling`: only these five settings, numbers only (a whole number for top_k and the two token limits); None when
+    none is there. Other keys and values are left out, never refused: a refused part costs the whole sample."""
     if isinstance(settings, SamplingSettings):
         settings = settings.model_dump(exclude_none=True)
     if not isinstance(settings, Mapping):
@@ -861,6 +882,8 @@ def to_sampling_settings(settings: Any) -> dict | None:
     for field, names in SAMPLING_NAMES.items():
         value = next((settings[name] for name in names if settings.get(name) is not None), None)
         number = _to_setting(value, is_int=field in _INT_SETTINGS)
+        if field == "max_context_tokens":
+            number = to_context_limit(number)
         if number is not None:
             found[field] = number
     return found or None

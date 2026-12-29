@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ....foundation.safe_warn import safe_warn as _diagnostics
 from ...artifact.filetype import kind_to_send
 from ...delivery.journal.artifact_names.artifact_names import get_name_refusal, warn_skipped_name
 from ..files.uploads import collect_unstored
@@ -26,6 +27,8 @@ if TYPE_CHECKING:
 SAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]+")
 #: The part field naming an eval row's files (EL P5b); never sent itself (the contract has no such field).
 FILES_FIELD = "files"
+#: File keys the dashboard already reads as an input or a reference when a row has no `content`.
+PURPOSE_ROLES = frozenset({"input", "source", "prompt", "reference", "ref"})
 
 
 class FileUploads:
@@ -39,6 +42,7 @@ class FileUploads:
         self.folder = Path(_get_spool_folder(run)) / "sample-bundles" / str(run.id) / SAFE_NAME.sub("_", producer)
         #: Outbox op id -> the file it reads in place (no room to copy it): removed once the op is sent.
         self._read_in_place: dict[str, Path] = {}
+        self._has_warned_purpose = False
 
     def attach_files(self, samples: Iterable[Any], step: int | None, role: str) -> list[Any]:
         """``samples`` with each part's `files` map (``{"audio": probe.Audio(...), "ref": "ref.wav"}``) uploaded and
@@ -64,12 +68,27 @@ class FileUploads:
                     raise ValueError(f"files= goes on a generator part, not a {part.get('role') or role} part")
                 if part.get("environment"):
                     raise ValueError("a part with files= names its files there, not in its own environment")
+                self._warn_unsaid_purpose(part, files)
                 captures.append((index, part, self._attach_part_files(part, files, step)))
             except Exception as exc:  # noqa: BLE001 -- the part goes without its files
                 self._record_failure("log files", exc)
         for index, part, capture in captures:
             parts[index] = RolloutCapture.update_part(part, capture.export())
         return parts
+
+    def _warn_unsaid_purpose(self, part: Mapping[str, Any], files: Mapping[str, Any]) -> None:
+        """Say once that a row holding both a file and a response never said which one the model made: Probe then
+        shows the file as the output, which is wrong for a model that reads files (speech to text, captioning)."""
+        unsaid = next((str(name) for name in files if str(name).lower() not in PURPOSE_ROLES), None)
+        if self._has_warned_purpose or part.get("content") is not None or not part.get("response") or unsaid is None:
+            return
+        self._has_warned_purpose = True
+        _diagnostics.warn(
+            f"probe: sample {part.get('key')!r} has the file {unsaid!r} and a response, but not which one the model "
+            f"made, so Probe shows the file as its output. If the model read it, add to the sample: \"content\": "
+            f"{{\"inputs\": [{{\"kind\": \"file\", \"role\": \"{unsaid}\"}}], \"outputs\": [{{\"kind\": \"text\", "
+            f"\"text\": RESPONSE}}]}}. If the model made it, list it under \"outputs\". Shown once."
+        )
 
     def _attach_part_files(self, part: dict, files: Mapping[str, Any], step: int | None) -> RolloutCapture:
         """One part's files on a capture keyed by its `key`, each at the part's scheduled or consumed step, else

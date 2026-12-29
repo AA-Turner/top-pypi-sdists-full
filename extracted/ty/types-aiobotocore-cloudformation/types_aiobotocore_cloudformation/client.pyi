@@ -78,6 +78,7 @@ from .type_defs import (
     DeleteStackInstancesInputTypeDef,
     DeleteStackInstancesOutputTypeDef,
     DeleteStackSetInputTypeDef,
+    DeleteTypePolicyInputTypeDef,
     DeregisterTypeInputTypeDef,
     DescribeAccountLimitsInputTypeDef,
     DescribeAccountLimitsOutputTypeDef,
@@ -140,6 +141,8 @@ from .type_defs import (
     GetTemplateOutputTypeDef,
     GetTemplateSummaryInputTypeDef,
     GetTemplateSummaryOutputTypeDef,
+    GetTypePolicyInputTypeDef,
+    GetTypePolicyOutputTypeDef,
     ImportStacksToStackSetInputTypeDef,
     ImportStacksToStackSetOutputTypeDef,
     ListChangeSetsInputTypeDef,
@@ -186,13 +189,16 @@ from .type_defs import (
     ListTypeVersionsOutputTypeDef,
     PublishTypeInputTypeDef,
     PublishTypeOutputTypeDef,
+    PutTypePolicyInputTypeDef,
     RecordHandlerProgressInputTypeDef,
     RegisterPublisherInputTypeDef,
     RegisterPublisherOutputTypeDef,
     RegisterTypeInputTypeDef,
     RegisterTypeOutputTypeDef,
+    RemoveAliasInputTypeDef,
     RollbackStackInputTypeDef,
     RollbackStackOutputTypeDef,
+    SetAliasInputTypeDef,
     SetStackPolicyInputTypeDef,
     SetTypeConfigurationInputTypeDef,
     SetTypeConfigurationOutputTypeDef,
@@ -267,6 +273,8 @@ class Exceptions(BaseClientExceptions):
     TokenAlreadyExistsException: type[BotocoreClientError]
     TypeConfigurationNotFoundException: type[BotocoreClientError]
     TypeNotFoundException: type[BotocoreClientError]
+    TypePolicyNotFoundException: type[BotocoreClientError]
+    ValidationException: type[BotocoreClientError]
 
 class CloudFormationClient(AioBaseClient):
     """
@@ -484,6 +492,16 @@ class CloudFormationClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudformation/client/delete_stack_set.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudformation/client/#delete_stack_set)
+        """
+
+    async def delete_type_policy(
+        self, **kwargs: Unpack[DeleteTypePolicyInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes the type policy for a private resource type.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudformation/client/delete_type_policy.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudformation/client/#delete_type_policy)
         """
 
     async def deregister_type(self, **kwargs: Unpack[DeregisterTypeInputTypeDef]) -> dict[str, Any]:
@@ -822,6 +840,16 @@ class CloudFormationClient(AioBaseClient):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudformation/client/#get_template_summary)
         """
 
+    async def get_type_policy(
+        self, **kwargs: Unpack[GetTypePolicyInputTypeDef]
+    ) -> GetTypePolicyOutputTypeDef:
+        """
+        Returns the type policy for a private resource type.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudformation/client/get_type_policy.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudformation/client/#get_type_policy)
+        """
+
     async def import_stacks_to_stack_set(
         self, **kwargs: Unpack[ImportStacksToStackSetInputTypeDef]
     ) -> ImportStacksToStackSetOutputTypeDef:
@@ -1057,6 +1085,14 @@ class CloudFormationClient(AioBaseClient):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudformation/client/#publish_type)
         """
 
+    async def put_type_policy(self, **kwargs: Unpack[PutTypePolicyInputTypeDef]) -> dict[str, Any]:
+        """
+        Creates or replaces the type policy for a private resource type.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudformation/client/put_type_policy.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudformation/client/#put_type_policy)
+        """
+
     async def record_handler_progress(
         self, **kwargs: Unpack[RecordHandlerProgressInputTypeDef]
     ) -> dict[str, Any]:
@@ -1088,6 +1124,16 @@ class CloudFormationClient(AioBaseClient):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudformation/client/#register_type)
         """
 
+    async def remove_alias(
+        self, **kwargs: Unpack[RemoveAliasInputTypeDef]
+    ) -> EmptyResponseMetadataTypeDef:
+        """
+        Removes an alias from a stack.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudformation/client/remove_alias.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudformation/client/#remove_alias)
+        """
+
     async def rollback_stack(
         self, **kwargs: Unpack[RollbackStackInputTypeDef]
     ) -> RollbackStackOutputTypeDef:
@@ -1097,6 +1143,16 @@ class CloudFormationClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudformation/client/rollback_stack.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudformation/client/#rollback_stack)
+        """
+
+    async def set_alias(
+        self, **kwargs: Unpack[SetAliasInputTypeDef]
+    ) -> EmptyResponseMetadataTypeDef:
+        """
+        Assigns an alias to an existing stack.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cloudformation/client/set_alias.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_cloudformation/client/#set_alias)
         """
 
     async def set_stack_policy(

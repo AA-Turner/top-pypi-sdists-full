@@ -21,6 +21,8 @@ class ClientWalletRow:
         currency (str):
         balance_minor (int):
         updated_at (datetime.datetime):
+        account_stopped (bool): The client's account is closed or stopped. They cannot top up themselves. You can still
+            correct their balance, so check before you add credit.
     """
 
     id: UUID
@@ -28,6 +30,7 @@ class ClientWalletRow:
     currency: str
     balance_minor: int
     updated_at: datetime.datetime
+    account_stopped: bool
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -41,6 +44,8 @@ class ClientWalletRow:
 
         updated_at = self.updated_at.isoformat()
 
+        account_stopped = self.account_stopped
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -50,6 +55,7 @@ class ClientWalletRow:
                 "currency": currency,
                 "balance_minor": balance_minor,
                 "updated_at": updated_at,
+                "account_stopped": account_stopped,
             }
         )
 
@@ -68,12 +74,15 @@ class ClientWalletRow:
 
         updated_at = datetime.datetime.fromisoformat(d.pop("updated_at"))
 
+        account_stopped = d.pop("account_stopped")
+
         client_wallet_row = cls(
             id=id,
             client_org_id=client_org_id,
             currency=currency,
             balance_minor=balance_minor,
             updated_at=updated_at,
+            account_stopped=account_stopped,
         )
 
         client_wallet_row.additional_properties = d

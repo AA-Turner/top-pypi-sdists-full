@@ -25,6 +25,12 @@ class ComputeOffer:
         monthly_minor (int): Our monthly price, integer minor units of `currency`.
         setup_minor (int): The one-off setup fee, passed on at cost, minor units.
         currency (str):
+        metered_minor (int | None): The most an hourly order of this machine draws from the balance in a month, integer
+            minor units of `metered_currency`. `null` when that currency has no rate on file: the machine cannot be ordered
+            by the hour then.
+        metered_setup_minor (int | None): The one-off setup fee of an hourly order, integer minor units of
+            `metered_currency`. `null` when that currency has no rate on file.
+        metered_currency (str): The account's own currency, the one an hourly order is billed in.
     """
 
     plan_code: str
@@ -38,6 +44,9 @@ class ComputeOffer:
     monthly_minor: int
     setup_minor: int
     currency: str
+    metered_minor: int | None
+    metered_setup_minor: int | None
+    metered_currency: str
 
     def to_dict(self) -> dict[str, Any]:
         plan_code = self.plan_code
@@ -64,6 +73,14 @@ class ComputeOffer:
 
         currency = self.currency
 
+        metered_minor: int | None
+        metered_minor = self.metered_minor
+
+        metered_setup_minor: int | None
+        metered_setup_minor = self.metered_setup_minor
+
+        metered_currency = self.metered_currency
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -79,6 +96,9 @@ class ComputeOffer:
                 "monthly_minor": monthly_minor,
                 "setup_minor": setup_minor,
                 "currency": currency,
+                "metered_minor": metered_minor,
+                "metered_setup_minor": metered_setup_minor,
+                "metered_currency": metered_currency,
             }
         )
 
@@ -119,6 +139,22 @@ class ComputeOffer:
 
         currency = d.pop("currency")
 
+        def _parse_metered_minor(data: object) -> int | None:
+            if data is None:
+                return data
+            return cast(int | None, data)
+
+        metered_minor = _parse_metered_minor(d.pop("metered_minor"))
+
+        def _parse_metered_setup_minor(data: object) -> int | None:
+            if data is None:
+                return data
+            return cast(int | None, data)
+
+        metered_setup_minor = _parse_metered_setup_minor(d.pop("metered_setup_minor"))
+
+        metered_currency = d.pop("metered_currency")
+
         compute_offer = cls(
             plan_code=plan_code,
             provider=provider,
@@ -131,6 +167,9 @@ class ComputeOffer:
             monthly_minor=monthly_minor,
             setup_minor=setup_minor,
             currency=currency,
+            metered_minor=metered_minor,
+            metered_setup_minor=metered_setup_minor,
+            metered_currency=metered_currency,
         )
 
         return compute_offer

@@ -12,6 +12,11 @@ class SlackInfo(UniversalBaseModel):
     The Slack channel ID associated with the issue.
     """
 
+    channel_name: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    The name of the Slack channel, without the leading #. Omitted when Pylon doesn't know the name.
+    """
+
     message_ts: str = pydantic.Field()
     """
     The root message ID of slack message that started issue.

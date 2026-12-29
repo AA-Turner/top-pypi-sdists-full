@@ -340,6 +340,35 @@ REMOVALS = [
         "user-story/c-example",
     ),
     (
+        "c-example-that-includes-all-and-calls-it-in-a-comment",
+        _write(
+            "native/examples/widget_demo.c",
+            "#include <doppler/doppler.h>\n/* dp_widget_create (1) */\n",
+        ),
+        {"User story"},
+        "user-story/c-example",
+    ),
+    (
+        "c-example-that-includes-all-and-calls-it-in-a-string",
+        _write(
+            "native/examples/widget_demo.c",
+            "#include <doppler/doppler.h>\n"
+            'const char *s = "dp_widget_create (1)";\n',
+        ),
+        {"User story"},
+        "user-story/c-example",
+    ),
+    (
+        "c-example-that-includes-all-and-calls-it-in-dead-code",
+        _write(
+            "native/examples/widget_demo.c",
+            "#include <doppler/doppler.h>\n"
+            "#if 0\nint x = dp_widget_create (1);\n#endif\n",
+        ),
+        {"User story"},
+        "user-story/c-example",
+    ),
+    (
         "py-bench-of-a-neighbor",
         _write(
             "src/doppler/sig/benchmarks/bench_widget.py",
@@ -1155,6 +1184,159 @@ def test_a_held_gap_is_not_answered_by_a_line_for_code(
     assert "widget certify/report: its public header changed" in r.err
     # Control: with the words beside it, the gap is held.
     ok = _gate(branch(change, before=held, msg=CLOSES + STILL + NO_CLAIM))
+    assert ok.rc == 0, ok.err
+
+
+GAUGE = "src/doppler/sig/tests/validation/gauge/results.md"
+HELD_AT = "Widget: the seed is dropped, in any blocks"
+OF_GADGET = "Gadget: the seed is dropped, in any blocks"
+MEASURED = (
+    "# gauge — validation report\n\n## 3. Review\n\n| PASS | not a limit |\n\n"
+    f"## 4. Limits\n\n| verdict | claim |\n|---|---|\n| PASS | {HELD_AT} |\n"
+    "| PASS | Widget: and another | C test |\n"
+    f"| PASS | {OF_GADGET} |\n\n## 5. Summary\n\n"
+    "`Widget` is measured here.\n"
+)
+IN_GAUGE = f"Spine-same: Certify widget: certified in gauge, {HELD_AT}\n"
+
+
+def _measured(
+    text: str = MEASURED, on_main: str = ""
+) -> tuple[Callable[[Path], None], Callable[[Path], None]]:
+    """A new claim, and the one report that measures it for several."""
+    held = _lacks(REPORT, RATCHET, "widget certify/report: none yet (#2)\n")
+    words = _source_kept(_header(DESIGN, GUIDE, text=REWORDED))
+
+    def before(root: Path) -> None:
+        held(root)
+        _w(root, GAUGE, on_main or "# gauge — validation report\n")
+
+    def change(root: Path) -> None:
+        words(root)
+        _w(root, GAUGE, text)
+
+    return before, change
+
+
+def test_a_claim_certified_in_one_report_for_several(branch: Branch) -> None:
+    before, change = _measured()
+    ok = _gate(branch(change, before=before, msg=CLOSES + IN_GAUGE))
+    assert ok.rc == 0, ok.err
+    # The gap is as it was: this answers the claim, not the missing report.
+    assert ok.states["Certify"] == "missing"
+    assert "held by" in ok.cells["Certify"]
+    assert f"certified in gauge, {HELD_AT}" in ok.cells["Certify"]
+    # A limit whose report also says what holds it is found by its claim.
+    line = IN_GAUGE.replace(HELD_AT, "Widget: and another")
+    assert _gate(branch(change, before=before, msg=CLOSES + line)).rc == 0
+    # Control: the same branch without the line.
+    r = _gate(branch(change, before=before))
+    assert "a held gap does not excuse a new claim" in r.err
+
+
+@pytest.mark.parametrize(
+    ("text", "on_main", "line", "lacks"),
+    [
+        (MEASURED, MEASURED, IN_GAUGE, "the branch does not change"),
+        (
+            MEASURED.replace("`Widget` is", "A Widget is"),
+            "",
+            IN_GAUGE,
+            "does not name widget",
+        ),
+        (
+            MEASURED,
+            "",
+            IN_GAUGE.replace("dropped", "kept"),
+            "has no limit 'Widget: the seed is kept, in any blocks'",
+        ),
+        (
+            MEASURED,
+            "",
+            "Spine-same: Certify widget: certified in gauge, not a limit\n",
+            "has no limit 'not a limit'",
+        ),
+        (
+            MEASURED,
+            "",
+            IN_GAUGE.replace("gauge", "gage"),
+            "there is no report `gage`",
+        ),
+        (
+            MEASURED,
+            "",
+            "Spine-same: Certify widget: certified in gauge\n",
+            "the form is `certified in <report>, <the limit's name>`",
+        ),
+        (
+            MEASURED,
+            "",
+            IN_GAUGE.replace(HELD_AT, OF_GADGET),
+            f"the limit '{OF_GADGET}' does not name widget",
+        ),
+    ],
+    ids=[
+        "unchanged",
+        "unnamed",
+        "no-limit",
+        "section",
+        "report",
+        "form",
+        "another-object",
+    ],
+)
+def test_what_a_certified_in_line_lacks_is_said(
+    branch: Branch, text: str, on_main: str, line: str, lacks: str
+) -> None:
+    before, change = _measured(text, on_main)
+    r = _gate(branch(change, before=before, msg=CLOSES + line))
+    assert r.rc == 1, r.out
+    assert "Spine-same certify widget: " in r.err
+    assert lacks in r.err
+    assert "a held gap does not excuse a new claim" in r.err
+
+
+@pytest.mark.parametrize(
+    ("on_main", "passes"),
+    [
+        (MEASURED, False),
+        (MEASURED.replace("`Widget` is", "A Widget is"), False),
+        (MEASURED.replace(f"| PASS | {HELD_AT} |\n", ""), True),
+    ],
+    ids=["both-old", "named-now", "limit-now"],
+)
+def test_an_old_limit_does_not_certify_a_new_claim(
+    branch: Branch, on_main: str, passes: bool
+) -> None:
+    """The report changed; what matters is what the change brought."""
+    before, change = _measured(MEASURED + "\nOne more line.\n", on_main)
+    r = _gate(branch(change, before=before, msg=CLOSES + IN_GAUGE))
+    assert (r.rc == 0) is passes, r.err
+    assert ("had that limit before this branch" in r.err) is not passes
+
+
+def test_certified_in_answers_certify_alone(branch: Branch) -> None:
+    """The claim is new, so the pages and the sweep are still asked for."""
+    before = _lacks(DESIGN, RATCHET, "widget why/design-page: none (#2)\n")
+
+    def change(root: Path) -> None:
+        _header(GUIDE)(root)
+        _w(root, GAUGE, MEASURED)
+
+    r = _gate(branch(change, before=before, msg=CLOSES + IN_GAUGE))
+    assert r.rc == 1, r.out
+    assert "widget why/design-page: its public header changed" in r.err
+    assert "widget explore: its code changed" in r.err
+    assert "widget certify" not in r.err
+    # Control: with each given, it passes.
+    ran = "Spine-same: Explore widget: make validate-c at 1a2b3c4\n"
+
+    def whole(root: Path) -> None:
+        change(root)
+        _w(root, DESIGN, TREE[DESIGN])
+        _w(root, RATCHET, "")
+
+    ok = _gate(branch(whole, before=before, msg=CLOSES + IN_GAUGE + ran))
     assert ok.rc == 0, ok.err
 
 

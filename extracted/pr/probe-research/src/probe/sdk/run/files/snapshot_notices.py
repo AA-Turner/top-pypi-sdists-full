@@ -7,7 +7,14 @@ import shlex
 import sys
 from typing import Any
 
-from probe.generated.code_state import SET_BY_HAND, describe_code_fix, describe_code_state, describe_data_references, is_code_warning
+from probe.generated.code_state import (
+    SET_BY_HAND,
+    describe_code_fix,
+    describe_code_state,
+    describe_data_references,
+    is_code_warning,
+    make_agent_fix,
+)
 from probe.generated.hold_reasons import describe_where
 
 from ....foundation.safe_warn import safe_warn as _diagnostics
@@ -24,7 +31,7 @@ def warn_code_state(code: CodeSnapshot, run_ref: str) -> None:
     what = describe_code_state(state.state, state.reason, state.is_checked, code.is_set_by_hand)
     if is_code_warning(state.state):
         fix = describe_code_fix(state.state, shlex.quote(run_ref), state.reason, code.is_set_by_hand, code.build_record_code())
-        _diagnostics.warn(f"probe: {what}. To fix: {fix}.", stacklevel=3)
+        _diagnostics.warn(f"probe: {what}. To fix: {make_agent_fix(fix)}.", stacklevel=3)
     elif state.state == SET_BY_HAND:
         _diagnostics.warn(f"probe: {what}.", stacklevel=3)
 
@@ -106,10 +113,10 @@ def warn_credential_skips(
 
 
 def _warn_released(allowed: list[dict[str, Any]]) -> None:
-    """One line for the held files let through, by `.probeallow` (D14 d) or by the run's keep-secrets reason: every
+    """One line for the held files let through, by a line that pins them (D14 d) or by the run's keep-secrets reason: every
     release shows on the run. Said before any upload runs (or with none at all), so it never claims one."""
     for is_by_reason, because in (
-        (False, "`.probeallow` pins their bytes"), (True, f"the run keeps secrets (`{KEEP_SECRETS_ENV}`)")
+        (False, "`.probeallow` or `.git/info/probeallow` pins their bytes"), (True, f"the run keeps secrets (`{KEEP_SECRETS_ENV}`)")
     ):
         paths = [str(a.get("path")) for a in allowed if (a.get("how") == KEPT_BY_REASON) is is_by_reason]
         if not paths:

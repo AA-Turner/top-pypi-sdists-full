@@ -557,8 +557,8 @@ class Client(
     #: means the system saw the job's processes die -- the reaper's silence, a
     #: writer-gone report, a hand-off's leases all GONE (plan 2.8). The last is
     #: exactly what a requeued Slurm job finds seconds after `scontrol requeue`
-    #: SIGTERMed its first attempt (the crash notice waits
-    #: `crash_notice_requeue_grace_seconds` for it to come back). 'failed' and
+    #: SIGTERMed its first attempt (the email waits
+    #: `crash_notification_silent_grace_seconds` for it to come back). 'failed' and
     #: 'canceled' are deliberately absent -- a human or a real exit code chose
     #: those, and a stale PROBE_RUN_ID pasted into a .env must not quietly
     #: resurrect last week's cancelled run and write this week's curves into it.

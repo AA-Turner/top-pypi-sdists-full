@@ -9,6 +9,9 @@ mod boolean_input;
 mod boolean_validation;
 mod canonical;
 mod extension_host;
+mod host_values;
+#[cfg(test)]
+mod host_values_tests;
 #[cfg(test)]
 mod provider_tests;
 mod regex_policy;
@@ -16,6 +19,8 @@ mod regex_policy;
 mod regex_policy_tests;
 mod selected_report;
 mod shape_terms;
+mod shape_warnings;
+pub use shape_warnings::log_shape_warnings;
 mod terms;
 
 use std::sync::Arc;
@@ -57,7 +62,10 @@ fn error(error: Error) -> PyErr {
 
 /// A focus node or shape selected by the caller: an IRI string, or any RDF
 /// term as an exact term record `(kind, value, datatype, language)`.
-#[derive(FromPyObject)]
+///
+/// Python passes it directly, or within the JSON settings of a native graph.
+#[derive(FromPyObject, serde::Deserialize)]
+#[serde(untagged, expecting = "expected an IRI or a term record")]
 pub enum Selected {
     Iri(String),
     Term(terms::Record),
@@ -377,7 +385,9 @@ impl PyCompiledShapes {
                 )?),
             })
         });
-        policy.finish(result)
+        let shapes: Self = policy.finish(result)?;
+        log_shape_warnings(py, &shapes.inner);
+        Ok(shapes)
     }
 
     #[new]
@@ -422,7 +432,9 @@ impl PyCompiledShapes {
                 )?),
             })
         });
-        policy.finish(result)
+        let shapes: Self = policy.finish(result)?;
+        log_shape_warnings(py, &shapes.inner);
+        Ok(shapes)
     }
 
     /// This program limited to `use_shapes`, compiled from its retained source.

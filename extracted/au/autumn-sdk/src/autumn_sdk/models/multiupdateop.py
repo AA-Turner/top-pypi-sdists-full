@@ -9,9 +9,10 @@ from autumn_sdk.types import (
     UNSET_SENTINEL,
     UnrecognizedStr,
 )
-from autumn_sdk.utils import FieldMetadata, HeaderMetadata
+from autumn_sdk.utils import FieldMetadata, HeaderMetadata, validate_const
 import pydantic
 from pydantic import model_serializer
+from pydantic.functional_validators import AfterValidator
 from typing import Any, Dict, List, Literal, Optional, Union
 from typing_extensions import Annotated, NotRequired, TypedDict
 
@@ -257,6 +258,79 @@ class MultiUpdateRequiredAction(BaseModel):
     r"""A human-readable explanation of why this action is required."""
 
 
+MultiUpdateStatus = Union[
+    Literal[
+        "creating",
+        "draft",
+        "sent",
+        "failed",
+    ],
+    UnrecognizedStr,
+]
+r"""The status of the marketplace private offer."""
+
+
+class MultiUpdateMarketplaceOfferTypedDict(TypedDict):
+    r"""The marketplace private offer created for this request. Only present for marketplace billing."""
+
+    status: MultiUpdateStatus
+    r"""The status of the marketplace private offer."""
+    marketplace: Literal["aws"]
+    r"""The marketplace that holds the private offer."""
+    offer_id: NotRequired[Nullable[str]]
+    r"""The marketplace private offer ID, or null while it is still being created."""
+    failure_reason: NotRequired[str]
+    r"""Why the marketplace private offer failed, when status is failed."""
+
+
+class MultiUpdateMarketplaceOffer(BaseModel):
+    r"""The marketplace private offer created for this request. Only present for marketplace billing."""
+
+    status: MultiUpdateStatus
+    r"""The status of the marketplace private offer."""
+
+    marketplace: Annotated[
+        Annotated[Literal["aws"], AfterValidator(validate_const("aws"))],
+        pydantic.Field(alias="marketplace"),
+    ] = "aws"
+    r"""The marketplace that holds the private offer."""
+
+    offer_id: OptionalNullable[str] = None
+    r"""The marketplace private offer ID, or null while it is still being created."""
+
+    failure_reason: Optional[str] = None
+    r"""Why the marketplace private offer failed, when status is failed."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["offer_id", "failure_reason"])
+        nullable_fields = set(["offer_id"])
+        null_default_fields = set(["offer_id"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
 class MultiUpdateResponseTypedDict(TypedDict):
     r"""OK"""
 
@@ -276,6 +350,8 @@ class MultiUpdateResponseTypedDict(TypedDict):
     r"""Only returned when redirect_mode is 'elements': Autumn's publishable key to load Stripe.js with when stripe_account_id is set. Null when your own Stripe secret key owns the session, or for Autumn platform orgs; the Stripe Elements guide lists which key to use then."""
     required_action: NotRequired[MultiUpdateRequiredActionTypedDict]
     r"""Details about any action required to complete the payment. Present when the payment could not be processed automatically."""
+    marketplace_offer: NotRequired[MultiUpdateMarketplaceOfferTypedDict]
+    r"""The marketplace private offer created for this request. Only present for marketplace billing."""
 
 
 class MultiUpdateResponse(BaseModel):
@@ -305,6 +381,9 @@ class MultiUpdateResponse(BaseModel):
     required_action: Optional[MultiUpdateRequiredAction] = None
     r"""Details about any action required to complete the payment. Present when the payment could not be processed automatically."""
 
+    marketplace_offer: Optional[MultiUpdateMarketplaceOffer] = None
+    r"""The marketplace private offer created for this request. Only present for marketplace billing."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -316,6 +395,7 @@ class MultiUpdateResponse(BaseModel):
                 "stripe_account_id",
                 "stripe_publishable_key",
                 "required_action",
+                "marketplace_offer",
             ]
         )
         nullable_fields = set(
@@ -350,3 +430,9 @@ class MultiUpdateResponse(BaseModel):
                     m[k] = val
 
         return m
+
+
+try:
+    MultiUpdateMarketplaceOffer.model_rebuild()
+except NameError:
+    pass

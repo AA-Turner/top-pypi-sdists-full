@@ -1,8 +1,11 @@
 import asyncio
 
+import requests
 from opentelemetry.trace import get_current_span
 
+from uncountable.core.client import APIResponseError, SDKError
 from uncountable.integration.construct_client import construct_uncountable_client
+from uncountable.integration.secret_retrieval.basic_secret import SecretRetrievalError
 from uncountable.integration.telemetry import Logger
 from uncountable.integration.webhook_entity import create_missing_webhook_entities
 from uncountable.types import job_definition_t
@@ -38,7 +41,12 @@ def _bootstrap_profile_webhook_entities(
                     "webhook.created_job_ids": created_job_ids,
                 },
             )
-        except Exception as e:
+        except (
+            APIResponseError,
+            SDKError,
+            SecretRetrievalError,
+            requests.RequestException,
+        ) as e:
             logger.log_exception(
                 e,
                 message=f"failed to bootstrap webhook entities for profile {profile_metadata.name}",

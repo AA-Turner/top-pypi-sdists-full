@@ -17,7 +17,6 @@ from functools import cache, partial
 from itertools import pairwise
 from typing import TYPE_CHECKING, Final, TypeVar
 
-from tomlrt._list_ops import delete_runs, index_runs
 from tomlrt._trivia import (
     emptied_bracket_pad,
     leading_ws,
@@ -31,7 +30,12 @@ from tomlrt._values import CommaItem
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
-    from tomlrt._values import CommaValue
+    from tomlrt._values import (
+        ArrayValue,
+        CommaValue,
+        InlineTableEntry,
+        InlineTableValue,
+    )
 
 
 _CV_ItemT = TypeVar("_CV_ItemT", bound=CommaItem)
@@ -46,14 +50,13 @@ def comma_end(text: str) -> int:
     return m.end() if m is not None else 0
 
 
-def _row_comment(row: str) -> str:
-    """The comment ending ``row``, with the space before it."""
-    pre, comment, _term = split_line(row[comma_end(row) :])
-    return pre + comment if comment else ""
-
-
 def _with_comment(row: str, comment: str) -> str:
     return row[: comma_end(row)] + comment + split_line(row)[2]
+
+
+def _comment_suffix(row: str) -> str:
+    """A comment and the space before it, without the comma or newline."""
+    return row[comma_end(row) :].rstrip("\r\n")
 
 
 class Gap:
@@ -72,7 +75,7 @@ class Gap:
         """The row of a comma that shares it with neither item, and the lines above."""
         self.lower = text[first:last]
         """Lines directly above the right item."""
-        if end := comma_end(self.lower):
+        if "," in self.lower and (end := comma_end(self.lower)):
             middle = self.lower
             start = middle.rfind("\n", 0, end) + 1
             stop = middle.find("\n", end) + 1
@@ -103,15 +106,10 @@ class Gap:
             self.upper = ""
         self.lower = above[len(self.upper) :]
 
-    @property
-    def comment(self) -> str:
-        """The left item's end-of-line comment, else the one after its comma."""
-        return _row_comment(self.head) or _row_comment(self.comma_row)
-
     def set_comment(
         self, comment: str, nl: str = "", indent: Callable[[], str] = str
     ) -> None:
-        """Replace :attr:`comment`, if only with nothing."""
+        """Replace the first EOL comment, if only with nothing."""
         if comment:
             self._break_row(nl, indent)
         if "#" in self.comma_row and "#" not in self.head:
@@ -119,17 +117,39 @@ class Gap:
         elif comment or "#" in self.head:
             self.head = _with_comment(self.head, comment)
 
-    def take_comment(self, nl: str) -> str:
-        """Remove and return the left item's comment.
+    @property
+    def comment_rows(self) -> tuple[str, str]:
+        """The left item's first and second commented rows, empty if absent."""
+        head = self.head if "#" in self.head else ""
+        comma = self.comma_row if "#" in self.comma_row else ""
+        return (head, comma) if head else (comma, "")
 
-        If a lone comma has one too, that joins the lines above the right item.
-        """
-        comment = self.comment
-        self.set_comment("")
-        if second := self.comment.lstrip():
-            self.set_comment("")
-            self.set_above(leading_ws(self.comma_row) + second + nl + self.above)
-        return comment
+    def set_comment_rows(
+        self,
+        rows: tuple[str, str],
+        nl: str,
+        indent: Callable[[], str] = str,
+        *,
+        reordering: bool = False,
+    ) -> None:
+        """Keep both rows of a surviving item. A reorder keeps positional layout."""
+        first, second = rows
+        if second:
+            self._break_row(nl, indent)
+            if reordering:
+                first = _comment_suffix(first) + split_line(self.head)[2]
+                if self.comma_row:
+                    second = _with_comment(self.comma_row, _comment_suffix(second))
+            self.set_left_rows(first, second)
+            return
+        if "#" in self.head and "#" in self.comma_row:
+            self.comma_row = _with_comment(self.comma_row, "")
+        self.set_comment(_comment_suffix(first), nl, indent)
+
+    def set_left_rows(self, head: str, comma_row: str) -> None:
+        """Take the left item's rows, keeping the next item in its column."""
+        self.head, self.comma_row = head, comma_row
+        self.tail = self.tail.replace(",", " ")
 
     def _break_row(self, nl: str, indent: Callable[[], str]) -> None:
         """Give the right item a row of its own."""
@@ -140,7 +160,7 @@ class Gap:
 
 def get_gap(cv: CommaValue[_CV_ItemT], i: int) -> Gap:
     """The gap before item ``i``, or before the closing bracket."""
-    return Gap(cv.items[i - 1].gap if i else cv.opening)
+    return Gap(cv.gap_before(i))
 
 
 def set_gap(cv: CommaValue[_CV_ItemT], i: int, gap: Gap) -> None:
@@ -219,7 +239,8 @@ def _separate(before: Gap, after: Gap, nl: str, indent: Callable[[], str]) -> No
         before.head, after.head = after.head, before.head
         before.comma_row, after.comma_row = after.comma_row, before.comma_row
     else:
-        before.set_comment(after.take_comment(nl), nl, indent)
+        before.set_comment_rows(after.comment_rows, nl, indent)
+        after.set_comment_rows(("", ""), nl)
 
 
 def splice_in(
@@ -278,15 +299,6 @@ def splice_insert(
     cv.items[index:index] = new_items
 
 
-def clear_items(cv: CommaValue[_CV_ItemT]) -> None:
-    """Empty a nonempty value, preserving bracket trivia."""
-    gap = get_gap(cv, len(cv.items))
-    closing = split_line(gap.head)[2] + gap.above + gap.tail[comma_end(gap.tail) :]
-    cv.opening = emptied_bracket_pad(cv.opening, closing)
-    cv.items.clear()
-    cv.reset_multiline_cache()
-
-
 def _close_up(left: Gap, right: Gap, *, closing: bool, nl: str) -> Gap:
     """Join the gaps either side of a removed run.
 
@@ -296,43 +308,62 @@ def _close_up(left: Gap, right: Gap, *, closing: bool, nl: str) -> Gap:
         # The next item takes the removed one's place on its row.
         left.set_above("")
         return left
-    comma = comma_end(right.tail)
-    if left.comma_is_left and (right.comma_is_left or (comma and not closing)):
+    if left.comma_is_left and (
+        right.comma_is_left or (not closing and "," in right.tail)
+    ):
         above = right.above
-        right.head, right.comma_row = left.head, left.comma_row
+        right.set_left_rows(left.head, left.comma_row)
         right.upper, right.lower = "", above
-        if comma:
-            # Keep what follows the comma in its column.
-            right.tail = right.tail[: comma - 1] + " " + right.tail[comma:]
     else:
         right.head = _with_comment(right.head, "")
         right.comma_row = _with_comment(right.comma_row, "")
-        right.set_comment(left.comment, nl)
+        right.set_comment_rows(left.comment_rows, nl)
     return right
 
 
-def splice_out(
-    cv: CommaValue[_CV_ItemT], removed_indices: Sequence[int], nl: str
-) -> None:
-    """Remove valid distinct item indices and join the surviving gaps."""
-    assert removed_indices
-    end = len(cv.items)
-    if len(removed_indices) == end:
-        clear_items(cv)
+def _join_gap(cv: CommaValue[_CV_ItemT], start: int, stop: int, nl: str) -> None:
+    """Repair one boundary while both neighbours are still in place."""
+    left, right = get_gap(cv, start), get_gap(cv, stop)
+    if start:
+        left = _close_up(left, right, closing=stop == len(cv.items), nl=nl)
+    elif stop < len(cv.items):
+        left.set_above(right.above, nl, partial(_value_indent, cv))
+    else:
+        closing = (
+            split_line(right.head)[2]
+            + right.above
+            + right.tail[comma_end(right.tail) :]
+        )
+        cv.opening = emptied_bracket_pad(cv.opening, closing)
         return
-    indent = partial(_value_indent, cv)
-    runs = index_runs(sorted(removed_indices))
-    for start, stop in runs:
-        left, right = get_gap(cv, start), get_gap(cv, stop)
-        if start:
-            left = _close_up(left, right, closing=stop == end, nl=nl)
-        else:
-            left.set_above(right.above, nl, indent)
-        set_gap(cv, start, left)
-    delete_runs(cv.items, runs)
-    # Removal can lose the only newline but cannot introduce one.
-    if cv.is_multiline():
-        cv.reset_multiline_cache()
+    set_gap(cv, start, left)
+
+
+def splice_out(cv: ArrayValue, selection: slice, nl: str) -> None:
+    """Remove a non-empty, ascending array slice."""
+    indices = range(len(cv.items))[selection]
+    if indices.step == 1:
+        _join_gap(cv, indices.start, indices.stop, nl)
+    else:
+        for i in indices:
+            _join_gap(cv, i, i + 1, nl)
+    del cv.items[selection]
+    cv.items_removed()
+
+
+def splice_out_entries(cv: InlineTableValue, indices: list[int], nl: str) -> None:
+    """Remove sorted entries, retaining intervening siblings in a single splice."""
+    retained: list[InlineTableEntry] = []
+    start = indices[0]
+    for left, right in pairwise(indices):
+        if right != left + 1:
+            _join_gap(cv, start, left + 1, nl)
+            retained.extend(cv.items[left + 1 : right])
+            start = right
+    stop = indices[-1] + 1
+    _join_gap(cv, start, stop, nl)
+    cv.items[indices[0] : stop] = retained
+    cv.items_removed()
 
 
 def reorder_owned(
@@ -343,32 +374,43 @@ def reorder_owned(
 ) -> None:
     """Reorder selected items, which take their comments; all else stays put."""
     items = cv.items
-    incoming = {
-        pos: item
-        for pos, item in zip(owned_positions, new_owned, strict=True)
-        if items[pos] is not item
-    }
-    if not cv.has_own_comment():
-        texts = [items[pos].gap for pos in incoming]
-        for (pos, item), text in zip(incoming.items(), texts, strict=True):
-            items[pos] = item
-            item.gap = text
-        return
-    gaps = {i: get_gap(cv, i) for pos in incoming for i in (pos, pos + 1)}
-    comments = {items[pos]: gaps[pos + 1].comment for pos in incoming}
-    aboves = {items[pos]: gaps[pos].above for pos in incoming if "#" in gaps[pos].above}
-    indent = cache(partial(_value_indent, cv))
-    for pos, item in incoming.items():
-        gaps[pos + 1].set_comment(comments[item], nl, indent)
-        gap = gaps[pos]
-        above = aboves.get(item, "")
-        if "#" in gap.above:
-            gap.set_above(above, nl, indent)
-        elif above:
-            # Blank lines stay where they are.
-            gap.set_above(gap.above + above, nl, indent)
-    for pos, item in incoming.items():
+    gaps: dict[int, Gap] = {}
+
+    def gap_at(i: int) -> Gap:
+        """Both neighbours may need to edit the same gap."""
+        if i not in gaps:
+            gaps[i] = get_gap(cv, i)
+        return gaps[i]
+
+    # Raw gaps stay at their positions. Only comments follow the moving items.
+    comments: dict[_CV_ItemT, tuple[str, str]] = {}
+    aboves: dict[_CV_ItemT, str] = {}
+    moves: list[tuple[int, _CV_ItemT, str]] = []
+    for pos, incoming in zip(owned_positions, new_owned, strict=True):
+        item = items[pos]
+        if item is incoming:
+            continue
+        moves.append((pos, incoming, item.gap))
+        if "#" in item.gap and any(rows := gap_at(pos + 1).comment_rows):
+            comments[item] = rows
+        if "#" in cv.gap_before(pos) and "#" in (above := gap_at(pos).above):
+            aboves[item] = above
+
+    if comments or aboves:
+        indent = cache(partial(_value_indent, cv))
+        for pos, item, _ in moves:
+            if items[pos] in comments or item in comments:
+                rows = comments.get(item, ("", ""))
+                gap_at(pos + 1).set_comment_rows(rows, nl, indent, reordering=True)
+            if items[pos] in aboves:
+                gap_at(pos).set_above(aboves.get(item, ""), nl, indent)
+            elif item in aboves:
+                gap = gap_at(pos)
+                gap.set_above(gap.above + aboves[item], nl, indent)
+
+    for pos, item, text in moves:
         items[pos] = item
+        item.gap = text
     for i, gap in gaps.items():
         set_gap(cv, i, gap)
 
@@ -398,7 +440,6 @@ def project_layout(
 
 __all__ = [
     "Gap",
-    "clear_items",
     "get_gap",
     "project_layout",
     "reorder_owned",
@@ -407,4 +448,5 @@ __all__ = [
     "splice_in",
     "splice_insert",
     "splice_out",
+    "splice_out_entries",
 ]

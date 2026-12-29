@@ -146,6 +146,7 @@ class IssuesClient:
         body_html: str,
         title: str,
         draft: typing.Literal[False] = False,
+        idempotency_key: typing.Optional[str] = None,
         account_id: typing.Optional[str] = OMIT,
         assignee_id: typing.Optional[str] = OMIT,
         attachment_urls: typing.Optional[typing.Sequence[str]] = OMIT,
@@ -173,6 +174,8 @@ class IssuesClient:
 
         Requester fields identify the customer, user_id or contact_id identifies the first-message author, and destination_metadata controls delivery. These choices are independent. If destination_metadata is omitted, the first message is an internal note and no customer is contacted. See the request-field descriptions and examples for destination-specific requirements.
 
+        To retry safely after a timeout, send an Idempotency-Key header and reuse the key with the same request body. The retry returns the existing issue in its current state and sends nothing again. Reading it requires permission to read the issue. Reusing a key with a different request body returns HTTP 409. If the first request failed, the retry starts over, so a message that went out before the failure can be sent again.
+
         If WhatsApp rejects the template message sent to open a whatsapp-destination issue, the issue is not created and the response is HTTP 502 with code whatsapp_send_rejected. errors names the failed step and includes WhatsApp's error code and message, such as 131000.
 
         **Rate limit:** 30 requests per minute
@@ -184,6 +187,9 @@ class IssuesClient:
 
         title : str
             The title of the issue.
+
+        idempotency_key : typing.Optional[str]
+            Optional key of 1 to 255 characters that makes retries safe, such as your own incident or request ID. A retry with the same key and request body returns the issue the first request created instead of creating another one. Scoped to the organization and retained for 14 days. Not supported for drafts.
 
         account_id : typing.Optional[str]
             The account that this issue belongs to. If requester_id is also provided, the requester must belong to this account. If requester_email is provided, the contact is found or created in this account.
@@ -274,6 +280,7 @@ class IssuesClient:
         _response = self._raw_client.create(
             body_html=body_html,
             title=title,
+            idempotency_key=idempotency_key,
             account_id=account_id,
             assignee_id=assignee_id,
             attachment_urls=attachment_urls,
@@ -517,6 +524,7 @@ class IssuesClient:
         `from_email` | `equals`, `in`, `not_in`, `string_contains`, `string_does_not_contain`, `starts_with`, `ends_with`, `is_set` |
         `cc_email` | `equals`, `in`, `not_in`, `string_contains`, `string_does_not_contain`, `starts_with`, `ends_with`, `is_set`, `is_unset` |
         `ccs` | `equals`, `in`, `not_in`, `string_contains`, `string_does_not_contain`, `starts_with`, `ends_with`, `is_set`, `is_unset` |
+        `latest_email_to` | `equals`, `in`, `not_in`, `string_contains`, `string_does_not_contain`, `starts_with`, `ends_with`, `is_set`, `is_unset` |
         `asana_product_issue` | `equals`, `in`, `not_in`, `is_set`, `is_unset` |
         `github_product_issue` | `equals`, `in`, `not_in`, `is_set`, `is_unset` |
         `jira_product_issue` | `equals`, `in`, `not_in`, `string_contains`, `starts_with`, `ends_with`, `is_set`, `is_unset` |
@@ -588,9 +596,10 @@ class IssuesClient:
         `workspace_email` | The email address connected to the Pylon workspace through which the issue's email conversation is routed. |
         `requester_email` | Shorthand for a `related_object` filter on the requester's `email`. |
         `ccs` | The CC addresses on the issue's latest email. |
+        `latest_email_to` | The To addresses on the issue's latest email. |
         `cc_email` | The CC recipients recorded on the issue. |
 
-        For `from_email`, `ccs`, and `cc_email`, use an address such as `jane@acme.com`, or `string_contains` with `@acme.com` to match a domain.
+        For `from_email`, `ccs`, `latest_email_to`, and `cc_email`, use an address such as `jane@acme.com`, or `string_contains` with `@acme.com` to match a domain.
 
         `created_in_channel_id` matches the channel where the issue was created. The value depends on the operator:
 
@@ -1189,6 +1198,7 @@ class IssuesClient:
         custom_source: typing.Optional[CustomSourceInfo] = OMIT,
         disallow_state_transition: typing.Optional[bool] = OMIT,
         email_info: typing.Optional[CreateIssueReplyEmailInfo] = OMIT,
+        suppress_link_previews: typing.Optional[bool] = OMIT,
         user_id: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> CreateIssueReplyResponseBody:
@@ -1225,6 +1235,9 @@ class IssuesClient:
 
         email_info : typing.Optional[CreateIssueReplyEmailInfo]
 
+        suppress_link_previews : typing.Optional[bool]
+            Set to true to stop Slack from showing link and media previews for URLs in this reply. Only affects replies delivered to Slack. Defaults to false.
+
         user_id : typing.Optional[str]
             Optional user ID to post the message as. Only one of user_id or contact_id can be provided. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
@@ -1258,6 +1271,7 @@ class IssuesClient:
             custom_source=custom_source,
             disallow_state_transition=disallow_state_transition,
             email_info=email_info,
+            suppress_link_previews=suppress_link_previews,
             user_id=user_id,
             request_options=request_options,
         )
@@ -1565,6 +1579,7 @@ class AsyncIssuesClient:
         body_html: str,
         title: str,
         draft: typing.Literal[False] = False,
+        idempotency_key: typing.Optional[str] = None,
         account_id: typing.Optional[str] = OMIT,
         assignee_id: typing.Optional[str] = OMIT,
         attachment_urls: typing.Optional[typing.Sequence[str]] = OMIT,
@@ -1592,6 +1607,8 @@ class AsyncIssuesClient:
 
         Requester fields identify the customer, user_id or contact_id identifies the first-message author, and destination_metadata controls delivery. These choices are independent. If destination_metadata is omitted, the first message is an internal note and no customer is contacted. See the request-field descriptions and examples for destination-specific requirements.
 
+        To retry safely after a timeout, send an Idempotency-Key header and reuse the key with the same request body. The retry returns the existing issue in its current state and sends nothing again. Reading it requires permission to read the issue. Reusing a key with a different request body returns HTTP 409. If the first request failed, the retry starts over, so a message that went out before the failure can be sent again.
+
         If WhatsApp rejects the template message sent to open a whatsapp-destination issue, the issue is not created and the response is HTTP 502 with code whatsapp_send_rejected. errors names the failed step and includes WhatsApp's error code and message, such as 131000.
 
         **Rate limit:** 30 requests per minute
@@ -1603,6 +1620,9 @@ class AsyncIssuesClient:
 
         title : str
             The title of the issue.
+
+        idempotency_key : typing.Optional[str]
+            Optional key of 1 to 255 characters that makes retries safe, such as your own incident or request ID. A retry with the same key and request body returns the issue the first request created instead of creating another one. Scoped to the organization and retained for 14 days. Not supported for drafts.
 
         account_id : typing.Optional[str]
             The account that this issue belongs to. If requester_id is also provided, the requester must belong to this account. If requester_email is provided, the contact is found or created in this account.
@@ -1701,6 +1721,7 @@ class AsyncIssuesClient:
         _response = await self._raw_client.create(
             body_html=body_html,
             title=title,
+            idempotency_key=idempotency_key,
             account_id=account_id,
             assignee_id=assignee_id,
             attachment_urls=attachment_urls,
@@ -1968,6 +1989,7 @@ class AsyncIssuesClient:
         `from_email` | `equals`, `in`, `not_in`, `string_contains`, `string_does_not_contain`, `starts_with`, `ends_with`, `is_set` |
         `cc_email` | `equals`, `in`, `not_in`, `string_contains`, `string_does_not_contain`, `starts_with`, `ends_with`, `is_set`, `is_unset` |
         `ccs` | `equals`, `in`, `not_in`, `string_contains`, `string_does_not_contain`, `starts_with`, `ends_with`, `is_set`, `is_unset` |
+        `latest_email_to` | `equals`, `in`, `not_in`, `string_contains`, `string_does_not_contain`, `starts_with`, `ends_with`, `is_set`, `is_unset` |
         `asana_product_issue` | `equals`, `in`, `not_in`, `is_set`, `is_unset` |
         `github_product_issue` | `equals`, `in`, `not_in`, `is_set`, `is_unset` |
         `jira_product_issue` | `equals`, `in`, `not_in`, `string_contains`, `starts_with`, `ends_with`, `is_set`, `is_unset` |
@@ -2039,9 +2061,10 @@ class AsyncIssuesClient:
         `workspace_email` | The email address connected to the Pylon workspace through which the issue's email conversation is routed. |
         `requester_email` | Shorthand for a `related_object` filter on the requester's `email`. |
         `ccs` | The CC addresses on the issue's latest email. |
+        `latest_email_to` | The To addresses on the issue's latest email. |
         `cc_email` | The CC recipients recorded on the issue. |
 
-        For `from_email`, `ccs`, and `cc_email`, use an address such as `jane@acme.com`, or `string_contains` with `@acme.com` to match a domain.
+        For `from_email`, `ccs`, `latest_email_to`, and `cc_email`, use an address such as `jane@acme.com`, or `string_contains` with `@acme.com` to match a domain.
 
         `created_in_channel_id` matches the channel where the issue was created. The value depends on the operator:
 
@@ -2715,6 +2738,7 @@ class AsyncIssuesClient:
         custom_source: typing.Optional[CustomSourceInfo] = OMIT,
         disallow_state_transition: typing.Optional[bool] = OMIT,
         email_info: typing.Optional[CreateIssueReplyEmailInfo] = OMIT,
+        suppress_link_previews: typing.Optional[bool] = OMIT,
         user_id: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> CreateIssueReplyResponseBody:
@@ -2750,6 +2774,9 @@ class AsyncIssuesClient:
             Set to true to send this reply without automatically changing the issue's status. Triggers can still change the status. Defaults to false.
 
         email_info : typing.Optional[CreateIssueReplyEmailInfo]
+
+        suppress_link_previews : typing.Optional[bool]
+            Set to true to stop Slack from showing link and media previews for URLs in this reply. Only affects replies delivered to Slack. Defaults to false.
 
         user_id : typing.Optional[str]
             Optional user ID to post the message as. Only one of user_id or contact_id can be provided. A token that acts as a non-admin teammate may only use that teammate's own ID.
@@ -2792,6 +2819,7 @@ class AsyncIssuesClient:
             custom_source=custom_source,
             disallow_state_transition=disallow_state_transition,
             email_info=email_info,
+            suppress_link_previews=suppress_link_previews,
             user_id=user_id,
             request_options=request_options,
         )

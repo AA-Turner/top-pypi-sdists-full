@@ -32,6 +32,7 @@ from typing import Any
 
 from . import (
     access,
+    header_links,
     indexes,
     lifecycle_statuses,
     memory_refs,
@@ -63,6 +64,7 @@ from .vault import (
     PATH_GUARD_CHANGED,
     PATH_GUARD_CONTENT,
     ContentHashMismatchError,
+    FrontmatterError,
     LogWritePlan,
     PathGuard,
     PathGuardError,
@@ -161,6 +163,7 @@ class ReplaceResult:
     #: On a replay of a committed draft, the hash of the page that the draft wrote. A service reply reports it;
     #: `as_dict` leaves it out, so the typed tool's reply does not change.
     committed_content_hash: str | None = None
+    input_omitted: tuple[str, ...] = ()
 
     def as_dict(self) -> dict:
         value = {
@@ -170,6 +173,8 @@ class ReplaceResult:
             "old_ref": self.old_ref,
             "new_ref": self.new_ref,
         }
+        if self.input_omitted:
+            value["input_omitted"] = list(self.input_omitted)
         if self.semantic is not None:
             value["semantic"] = self.semantic
         if self.creation is not None:
@@ -337,6 +342,7 @@ def _legacy_replace(
         warnings=warnings,
         old_ref=memory_refs.ReferenceIndex(vault_root).ref_for_path(rel_old_with_ext),
         new_ref=new_result.ref,
+        input_omitted=new_result.input_omitted,
     )
 
 
@@ -426,6 +432,15 @@ def _resolve_kb_path(vault_root: Path, path: str) -> tuple[Path, str]:
 _FM_PATTERN = _VAULT_FM_PATTERN
 
 
+def _unchangeable(text: str, page: str, missing: list[str], otherwise: str) -> ReplaceError:
+    """The refusal for a page whose frontmatter cannot change: what the strict parser finds wrong, else `otherwise`."""
+    try:
+        parse_frontmatter(text, strict=True)
+    except FrontmatterError as error:  # such as a field that the page holds twice
+        otherwise = f"{error.reason}, in {page}. Correct that, then repeat the call; nothing was written"
+    return ReplaceError("INVALID_FRONTMATTER", missing, otherwise)
+
+
 def _set_line(fm_text: str, key: str, value: str, page: str) -> str:
     """Give the frontmatter field `key` the value `value`, or add it. Refuse when that would change another field of `page`."""
     changed, count = re.subn(
@@ -439,8 +454,8 @@ def _set_line(fm_text: str, key: str, value: str, page: str) -> str:
         return changed
     cleared = _FM_PATTERN.match(set_frontmatter_entries(f"---\n{fm_text}\n---\n", (key,), {}) or "")
     if cleared is None and before:
-        raise ReplaceError(
-            "INVALID_FRONTMATTER", [],
+        raise _unchangeable(
+            f"---\n{fm_text}\n---\n", page, [],
             f"the `{key}` field of {page} cannot change without another field: its frontmatter shares a value between "
             "fields (`&` and `*`) or holds all fields in one `{...}`. Give each field a line and a value of its own, "
             "then repeat the call; nothing was written",
@@ -466,7 +481,8 @@ def _inject_supersedes(text: str, rel_old_no_ext: str) -> str:
         return text
     if "supersedes" not in fields:
         return render_frontmatter_document(
-            m.group(1).rstrip() + f'\nsupersedes: "{link}"', m.group(2), newline=document_newline(text)
+            m.group(1).rstrip() + f"\nsupersedes: {header_links.link_value(rel_old_no_ext)}", m.group(2),
+            newline=document_newline(text),
         )
     value = [held, link] if isinstance(held, str) and held.strip() else link
     return set_frontmatter_entries(text, ("supersedes",), {"supersedes": value}) or text
@@ -494,7 +510,7 @@ def _mark_superseded(text: str, rel_new_no_ext: str, date_iso: str) -> str:
         # All or nothing: status and `updated` without the pointer to the
         # successor would strand a reader on a page that names no replacement.
         return linked if isinstance(listed, list) and new_link in listed else text
-    fm_text = fm_text.rstrip() + f'\nsuperseded_by:\n  - "{new_link}"'
+    fm_text = fm_text.rstrip() + f"\nsuperseded_by:\n  - {header_links.link_value(rel_new_no_ext)}"
     return render_frontmatter_document(fm_text, body, newline=newline)
 
 
@@ -561,9 +577,8 @@ def _marked_predecessor(root: Path, old_text: str, rel_new: str, date_iso: str) 
     """
     marked = _mark_superseded(old_text, render_wikilink_target(rel_new.removesuffix(".md"), root), date_iso)
     if marked == old_text:
-        raise ReplaceError(
-            "INVALID_FRONTMATTER",
-            ["old_path"],
+        raise _unchangeable(
+            old_text, "the older note", ["old_path"],
             "old page frontmatter could not be marked superseded safely "
             "(its superseded_by list is not extendable); nothing was written",
         )
@@ -928,6 +943,7 @@ def replace(
         memory_refs.ReferenceIndex(root).ref_for_path(rel_old_with_ext),
         memory_refs.memory_ref(prepared.identity),
         committed.as_dict(),
+        input_omitted=prepared.input_omitted,
     )
 
 
@@ -973,8 +989,8 @@ def replace_by_existing(
     old_hash = hashlib.sha256(old_bytes).hexdigest()
     linked = _inject_supersedes(new_text, render_wikilink_target(rel_old.removesuffix(".md"), root))
     if linked == new_text and not any(_names_page(root, link, rel_old) for link in newer.supersedes):
-        raise ReplaceError(
-            "INVALID_FRONTMATTER", [],
+        raise _unchangeable(
+            new_text, rel_new, [],
             f"the `supersedes` field of {rel_new} cannot take another link. Make it a list of links with edit_note "
             "set_fields, then repeat the call; nothing was written",
         )

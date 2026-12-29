@@ -110,6 +110,8 @@ class ProgressTracker:
             run.server_pending_points, run.server_storing_at = int(points), now
 
     def _note_stall(self, ref: str | None, lane: Any, stall: Any, now: float, report: Any) -> None:
+        if getattr(stall, "is_behind_a_close", False):
+            return  # its run's close goes first, by design: nothing of the run is wrong
         run = self._run(ref)
         run.last_error = str(stall.error or "")[:_ERROR_CHARS] or None
         run.last_error_kind = _kind_of(stall)

@@ -18,6 +18,7 @@ from rest_framework.viewsets import ReadOnlyModelViewSet
 
 from ...models import Country, State, City
 from ...services.database import get_geo_db
+from ...services.own_rows import city_points
 from ...services.geocoding import get_geocoding_service
 from ..serializers import (
     CountryListSerializer,
@@ -34,7 +35,7 @@ from ..serializers import (
 #: Every city in the radius is measured, so a stranger may not ask for the whole world.
 MAX_RADIUS_KM = 500.0
 MAX_NEARBY = 50
-#: A minute, for one address. The second is for calls that ask a service outside, one a second for the whole process.
+#: A minute, for one address. The second is for calls that can ask a map outside, which has one turn a second for the whole project.
 REQUESTS_PER_MIN = 120
 OUTSIDE_PER_MIN = 20
 OUTSIDE_ACTIONS = frozenset({"geocode", "reverse_geocode", "autocomplete"})
@@ -249,6 +250,12 @@ class CityViewSet(GeoLimits, ReadOnlyModelViewSet):
     def get_queryset(self):
         """Get active cities with related data."""
         return City.objects.filter(is_active=True).select_related('state', 'country')
+
+    def get_object(self):
+        """With the point that the project has put right, as the search and `nearby` give it."""
+        city = super().get_object()
+        city.latitude, city.longitude = city_points()(city.pk, city.latitude, city.longitude)
+        return city
 
     def get_serializer_class(self):
         """Use detailed serializer for retrieve action."""

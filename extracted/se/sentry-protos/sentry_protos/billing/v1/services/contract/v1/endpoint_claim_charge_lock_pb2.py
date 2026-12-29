@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\nNsentry_protos/billing/v1/services/contract/v1/endpoint_claim_charge_lock.proto\x12-sentry_protos.billing.v1.services.contract.v1\",\n\x16\x43laimChargeLockRequest\x12\x12\n\ninvoice_id\x18\x01 \x01(\x04\"*\n\x17\x43laimChargeLockResponse\x12\x0f\n\x07updated\x18\x01 \x01(\x08\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\nNsentry_protos/billing/v1/services/contract/v1/endpoint_claim_charge_lock.proto\x12-sentry_protos.billing.v1.services.contract.v1\"t\n\x16\x43laimChargeLockRequest\x12\x12\n\ninvoice_id\x18\x01 \x01(\x04\x12\'\n\x1a\x65xternal_payment_intent_id\x18\x02 \x01(\tH\x00\x88\x01\x01\x42\x1d\n\x1b_external_payment_intent_id\"*\n\x17\x43laimChargeLockResponse\x12\x0f\n\x07updated\x18\x01 \x01(\x08\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -32,7 +32,7 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'sentry_protos.billing.v1.se
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_CLAIMCHARGELOCKREQUEST']._serialized_start=129
-  _globals['_CLAIMCHARGELOCKREQUEST']._serialized_end=173
-  _globals['_CLAIMCHARGELOCKRESPONSE']._serialized_start=175
-  _globals['_CLAIMCHARGELOCKRESPONSE']._serialized_end=217
+  _globals['_CLAIMCHARGELOCKREQUEST']._serialized_end=245
+  _globals['_CLAIMCHARGELOCKRESPONSE']._serialized_start=247
+  _globals['_CLAIMCHARGELOCKRESPONSE']._serialized_end=289
 # @@protoc_insertion_point(module_scope)

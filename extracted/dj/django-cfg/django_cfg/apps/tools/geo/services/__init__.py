@@ -4,12 +4,18 @@ Geo services module.
 Provides database access, DTOs, search, and utility functions for geographic data.
 """
 
+from .addresses import resolve, resolve_many
+from .attribution import geo_attribution
 from .database import GeoDatabase, get_geo_db
 from .schemas import (
     CityDTO,
     CountryDTO,
+    Located,
     LocationDTO,
     NearbyResult,
+    PlaceDTO,
+    PointCheck,
+    Resolution,
     StateDTO,
     # Geocoding DTOs
     AddressComponents,
@@ -18,6 +24,8 @@ from .schemas import (
     AutocompleteResult,
 )
 from .geocoding import GeocodingService, get_geocoding_service
+from .locating import answers, locate, locate_later
+from .points import check, check_many
 from .validation import (
     GeocodeValidation,
     GeocodeValidator,
@@ -48,6 +56,22 @@ from .postgis import (
 )
 
 __all__ = [
+    # Addresses
+    "resolve",
+    "resolve_many",
+    "PlaceDTO",
+    "Resolution",
+    # The point of an address, from the tables or the outside map
+    "locate",
+    "locate_later",
+    "answers",
+    "Located",
+    # Whether a point fits its address
+    "check",
+    "check_many",
+    "PointCheck",
+    # Credit line of the sources
+    "geo_attribution",
     # Database
     "GeoDatabase",
     "get_geo_db",

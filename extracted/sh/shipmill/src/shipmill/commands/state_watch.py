@@ -16,6 +16,7 @@ import argparse
 import contextlib
 import datetime as dt
 import functools
+import io
 import json
 import os
 import shutil
@@ -29,7 +30,6 @@ from pathlib import Path
 from typing import Any
 
 from shipmill import ops, policy
-from shipmill.bundle import skills_dir
 from shipmill.commands import arguments
 from shipmill.commands.script_base__red import Read as ReadBase
 from shipmill.commands.script_base__red import read as read_base
@@ -67,10 +67,11 @@ from shipmill.domain.gate import (
     watch_upstream,
     watch_waits,
 )
+from shipmill.domain.gate.merge_verdict import GateError
 from shipmill.domain.gate.precheck import KeptRead, kept_reads
 from shipmill.domain.gate.watch_facts import Issue, Known, Run, WatchRefused
 from shipmill.domain.gate.watch_feedback import Feedback
-from shipmill.domain.gate.watch_landing import Comments, HoldStates, Queue, Window
+from shipmill.domain.gate.watch_landing import Comments, HoldStates, Queue, Unreviewed, Window, none_unreviewed
 from shipmill.domain.gate.watch_operate import Current, Deployment, Status
 from shipmill.domain.gate.watch_plans import IntakeShown, Plans
 from shipmill.domain.gate.watch_plugin import PathCli
@@ -89,7 +90,7 @@ from shipmill.domain.gate.watch_snapshot import SNAPSHOT_FRESH, SNAPSHOT_KEYS, S
 from shipmill.domain.gate.watch_tiers import TIERS, BaseReading, Due
 from shipmill.domain.gate.watch_waits import Subject
 from shipmill.domain.grammar import RepoName
-from shipmill.domain.items import item_rules
+from shipmill.domain.items import item_rules, item_text
 from shipmill.domain.items.answers import Maintainers, answerers
 from shipmill.domain.items.chain import ChainScope
 from shipmill.domain.items.label import HOLD as HOLD_LABEL
@@ -98,12 +99,23 @@ from shipmill.domain.items.triage_shown import TriageRow
 from shipmill.domain.items.triage_text import added_by_person, direction_issue, waits_on_decision
 from shipmill.domain.measures import drift
 from shipmill.domain.reference import ItemRef
+from shipmill.domain.release.release_marks import incident as incident_pair
+from shipmill.domain.release.release_marks import proposal as proposal_pair
 from shipmill.forge import gh_call, permission, watch_reads
+from shipmill.forge.gate_files import added_specs
+from shipmill.forge.gate_gh import EXECUTE, Execute
+from shipmill.forge.gate_pulls import author_of, docs_only, fetch, pull_commits, reviews_of
 from shipmill.forge.pinned_cli import no_version, pinned, unserved
 from shipmill.forge.precheck import gh_transport
 from shipmill.forge.repo_gh import RepoGh
 from shipmill.forge.watch_reads import DeploymentsForbidden, shown_command
-from shipmill.host import checkout, watch_checkout
+from shipmill.host import checkout, launchd, plugin_pin, watch_checkout
+from shipmill.host.child import child_failure
+from shipmill.host.merge_base import Bases
+from shipmill.host.same_change import pull_base, same_change
+from shipmill.host.skills import skills_dir
+from shipmill.host.thread_output import Pool, captured
+from shipmill.ops import gate_review as review_rules
 from shipmill.policy import role_table
 from shipmill.policy.autonomy import AGENT_STAGES, Autonomy, EnvironmentName, Hold, Stage, StageKind
 from shipmill.policy.environments import Environment
@@ -112,13 +124,8 @@ from shipmill.policy.settings import Settings
 from shipmill.policy.table import CONFIG_PATH, raw
 from shipmill.policy.trends import TrendsConfig
 from shipmill.policy.triage_settings import TriageSettings
-from shipmill.release_marks import incident as incident_pair
-from shipmill.release_marks import proposal as proposal_pair
-from shipmill.script_commands import CHAINS_SCRIPT, TRENDS_SCRIPT, child_failure
-from shipmill.store import plugin_pin
 from shipmill.store import watch_host as host_reads
 from shipmill.store.gate_records import HANDED
-from shipmill.thread_output import Pool, captured
 
 NAME = "state watch"
 HELP = "what a repo's issue-to-release pipeline needs now, a row per finding"
@@ -126,9 +133,9 @@ HELP = "what a repo's issue-to-release pipeline needs now, a row per finding"
 CALLER = "watch_state.py"  # S-155-2: the caller its gh calls' ledger lines name
 SKILLS = skills_dir()
 # the scripts a row's fix names for a person to run
-CHAINS = SKILLS / CHAINS_SCRIPT
+CHAINS = SKILLS / "github-issue-triage" / "scripts" / "chains.py"
 UPSTREAM_STATE = SKILLS / "github-issue-triage" / "scripts" / "upstream_state.py"
-TRENDS = SKILLS / TRENDS_SCRIPT
+TRENDS = SKILLS / "github-ship-watch" / "scripts" / "trends.py"
 
 RETRY_HOURS = 24  # [agents] retry_hours' default, for a repo without [agents]
 PATCHED_TIER = 6  # the tier whose read --patch makes
@@ -198,7 +205,7 @@ def on_path(name: str) -> str | None:
 
 
 def plugin_version() -> str:
-    """The release the plugin pins (store.plugin_pin), its refusal as the watch's"""
+    """The release the plugin pins (host.plugin_pin), its refusal as the watch's"""
     try:
         return plugin_pin.plugin_version()
     except ShipmillError as refused:
@@ -824,9 +831,11 @@ def intake(
     hold_states: HoldStates = held_on_states,
     queue: Queue | None = None,
     maintainers: Maintainers = None,
+    unreviewed: Unreviewed = none_unreviewed,
 ) -> list[WatchRow]:
     """The rows of the open issues (watch_issues.issue_rows) and of the open pull requests
-    (watch_landing.placed), and the ones they share. closed_prs are the closed and merged pull requests
+    (watch_landing.placed, unreviewed the merge gate's review read, #2857), and the ones they share.
+    closed_prs are the closed and merged pull requests
     labelled decided in the veto window: each with an unanswered trusted veto (spec 030), or a trusted
     comment after its decided marker no reading covers yet, which may be one (unread_decided), is VETOED
     too, save a fork's with trusted_only (D-16)"""
@@ -842,6 +851,7 @@ def intake(
         land=land,
         queue=queue,
         maintainers=maintainers,
+        unreviewed=unreviewed,
     )
     vetoed = [*placed.vetoed, *pulls.vetoed]
     for pr in closed_prs:
@@ -869,10 +879,12 @@ def intake_rows(
     directions: frozenset[int],
     branch: str,
     read: watch_reads.Read = output,
+    unreviewed: Unreviewed | None = None,
 ) -> list[WatchRow]:
     """The full report's issue and pull request rows. The comments of every pull request a rule may ask
     about, a labelled open one or a closed one, save a fork's with trusted_only, are one batched read, not
-    one each (#842); branch, GitHub's default, is where the land window is read"""
+    one each (#842); branch, GitHub's default, is where the land window is read; unreviewed, the merge
+    gate's review read (default: gate_review's, #2857)"""
     asked = w.asked
     prs = watch_reads.listed_prs(read, w.repo, asked.bot_login, asked.trusted_only)
     closed = watch_reads.decided_prs(read, w.repo, w.now)
@@ -894,7 +906,64 @@ def intake_rows(
         directions,
         queue=land_queue(w, branch, prs, read),
         maintainers=asked.answerers,
+        unreviewed=gate_review(w) if unreviewed is None else unreviewed,
     )
+
+
+type ReviewOwed = Callable[[int, str, str | None, str], str]
+"""The merge gate's review read of one open pull request in a repo, by a --bot-login, from a checkout: why
+it reads UNREVIEWED, or "" (review_owed)"""
+
+
+def review_owed(
+    number: int, repo: str | None, bot_login: str | None, checkout: str, execute: Execute | None = None
+) -> str:
+    """#2857: why the merge gate would read open pull request number UNREVIEWED, or "" when it would not: the
+    gate's own reads (`forge.gate_pulls`, its pull request read with FIELDS) and its own review step
+    (`gate_review.owed`, which `script pr-gate`'s review asks too), never a second copy of the rule. Outside a
+    gate run no PR is handed in with --agent: an agent's is the --bot-login's own or one carrying the agent
+    marker. checkout is read as the gate reads its cwd: a record of another head covers this one when, in a
+    checkout of the repo, its own change is the same. execute runs its gh calls (default: each as a process);
+    a failed gh read, or a pull request the gate can't judge, raises GateError, as in the gate"""
+    token = EXECUTE.set(execute) if execute is not None else None
+    try:
+        bases = Bases(None, repo, checkout, io.StringIO())
+        data = fetch(number, repo)
+        head, branch = str(data["headRefOid"]), str(data["baseRefName"])
+
+        @functools.cache
+        def covers(commit: str) -> bool:
+            if not bases.inside:
+                return False
+            base = pull_base(bases.checkout, branch)
+            return same_change(bases.checkout, base, commit, head, added_specs(data, number, repo))
+
+        commits = functools.cache(functools.partial(pull_commits, number, repo))
+        at_head = review_rules.HeadReview(number, head, bot_login, covers, commits)
+        marked = item_text.by_agent(str(data.get("body") or ""))
+        agent = review_rules.by_agent(author_of(data.get("author") or {}), bot_login, marked)
+        docs = functools.partial(docs_only, data, number, repo)
+        return review_rules.owed(agent, docs, at_head, functools.partial(reviews_of, number, repo))
+    finally:
+        if token is not None:
+            EXECUTE.reset(token)
+
+
+def gate_review(w: Watch, owed: ReviewOwed = review_owed) -> Unreviewed:
+    """#2857: whether the merge gate reads open pull request N UNREVIEWED, by its own check (owed, default
+    review_owed), so a shipmill-ready one under land = "propose" is a person's merge only once a review
+    record covers its head. `placed` asks it only for such a pull request, so other repos and levels read
+    nothing; each ask reads the pull request (gh pr view) and, for an agent's code one, its reviews, and its
+    commits past a record naming a writer. A read that fails, or a pull request the gate can't judge,
+    refuses the watch"""
+
+    def unreviewed(number: int) -> bool:
+        try:
+            return bool(owed(number, w.repo, w.asked.bot_login, str(w.root)))
+        except GateError as exc:
+            raise WatchRefused(f"the merge gate's review read of #{number}: {exc}") from exc
+
+    return unreviewed
 
 
 def spec_rows(
@@ -1111,7 +1180,7 @@ def launchd_rows(repo: str, now: dt.datetime, home: Path | None = None) -> list[
     plist = gate_plist(repo, home)
     if plist is None:
         return [watch_host.loop_row(label, None, None, None, now)]
-    printed = host_reads.launchctl_print(label)
+    printed = launchd.printed(label)
     log, log_path = host_reads.gate_log(plist)
     return [
         watch_host.loop_row(label, plist, printed, log, now),
@@ -1125,7 +1194,7 @@ def gate_checkout_rows(home: Path | None = None) -> list[WatchRow]:
     if sys.platform != "darwin":  # no launchd, and no os.getuid on every platform
         return []
     agents = home_folder(home) / host_reads.LAUNCH_AGENTS
-    return host_reads.checkout_missing_rows(agents, sys.platform, os.getuid(), host_reads.launchctl_print, shipmill_cli)
+    return host_reads.checkout_missing_rows(agents, sys.platform, os.getuid(), launchd.printed, shipmill_cli)
 
 
 def gate_wait_rows(w: Watch) -> list[WatchRow]:
@@ -1497,11 +1566,12 @@ def lane_rows(w: Watch, read: ReadBase = read_base) -> list[WatchRow]:
     return rows + [r for r in published_rows(w, 1) if r.state == "NOT_PUBLISHED"]
 
 
-def landing_rows(w: Watch) -> list[WatchRow]:
+def landing_rows(w: Watch, unreviewed: Unreviewed | None = None) -> list[WatchRow]:
     """Tier 3: LAND_DUE (spec 056), PRS_OPEN, and AGENT_DRAFT from the change check's pull
     requests, and the ones waiting on a decision, whose comments, with those labelled decided
     and the --bot-login's drafts (D-67), are one batched read. The land window and its queue's
-    label events are read only with a queued pull request open"""
+    label events are read only with a queued pull request open; unreviewed, the merge gate's
+    review read (default: gate_review's, #2857)"""
     asked = w.asked
     prs = open_prs(w)
     wanted = [
@@ -1524,6 +1594,7 @@ def landing_rows(w: Watch) -> list[WatchRow]:
         land=land,
         queue=queue,
         maintainers=asked.maintainers,
+        unreviewed=gate_review(w) if unreviewed is None else unreviewed,
     )
     rows = watch_landing.pull_rows(w.repo, pulls, land, queue)
     rows += watch_landing.shared_rows(w.repo, pulls.vetoed, pulls.waiting, pulls.untrusted)
@@ -2076,3 +2147,14 @@ def gate_read(
         except Exception as exc:  # noqa: BLE001 - re-raised as the read's failure, as a child's crash was (S-148-11)
             raise GateReadFailed(1, f"{err.getvalue()}{''.join(traceback.format_exception(exc))}") from exc
     return GateRead(list(rows), "".join(f"{note}\n" for note in w.notes) + err.getvalue())
+
+
+@dataclass(frozen=True, slots=True)
+class GateReader:
+    """`gate_read` as the gate takes it: the environment its commands run with, and what its change check read"""
+
+    env: Mapping[str, str] | None = None
+    known: Mapping[str, object] | None = None
+
+    def read(self, words: Sequence[str]) -> GateRead:
+        return gate_read(words, self.env, self.known)

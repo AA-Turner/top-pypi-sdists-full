@@ -3,9 +3,7 @@ use std::collections::HashMap;
 
 use crate::constants::{EPSILON_BOUNDARY, EPSILON_MERGE};
 use crate::geo::algo::fitting::linearize_data;
-use crate::geo::algo::topology::{
-    split_inner_and_outer_contours, split_into_contours,
-};
+use crate::geo::algo::topology::{build_hierarchy, split_into_contours};
 use crate::geo::shape::polygon::{
     get_polygon_area, get_polygon_centroid, get_polygon_from_points,
     is_point_inside_polygon,
@@ -238,15 +236,18 @@ impl Part {
     ///
     /// The largest pocket becomes the default face `""`; the others get
     /// ids `"1"`, `"2"`, ... (sorted by area descending). Island (inner)
-    /// contours are assigned to the outer that contains their centroid.
-    /// Single-pocket geometry produces a single face `""` — backward
-    /// compatible with [`Part::new`].
+    /// contours are assigned to the outer contour they are directly
+    /// nested in, as decided by area coverage — so a concave island
+    /// whose centroid lies outside its outer is still assigned
+    /// correctly. Single-pocket geometry produces a single face `""` —
+    /// backward compatible with [`Part::new`].
     ///
     /// Contours that are classified closed but are too small to form a
     /// valid polygon (for example dash strokes shrunken below the
     /// closure tolerance on a scaled-down workpiece) are treated as cut
     /// strokes and preserved on the default face alongside the open
-    /// contours, so no geometry is silently dropped.
+    /// contours, so no geometry is silently dropped. The same applies
+    /// to an island whose outer contour did not become a face.
     ///
     /// Each face's [`StockRegion`] is set directly from its outer +
     /// islands and `ClearedArea` starts empty. When `geometry` is empty
@@ -281,11 +282,12 @@ impl Part {
             return Part::new(Some(geometry), size_mm);
         }
 
-        // 2. Classify closed contours by nesting depth into outers and
-        //    inners.
+        // 2. Classify closed contours by nesting depth into solids
+        //    (even depth) and holes (odd depth). The hierarchy also
+        //    records the direct parent of every contour: the smallest
+        //    contour containing it, which for a hole is its solid.
         let closed_refs: Vec<&Geometry> = closed.iter().collect();
-        let (inner_indices, outer_indices) =
-            split_inner_and_outer_contours(&closed_refs);
+        let hierarchy = build_hierarchy(&closed_refs);
 
         let contour_to_poly = |i: usize| -> Option<Polygon> {
             let segs = closed[i].segments();
@@ -307,65 +309,62 @@ impl Part {
         // too small to form a valid polygon are cut strokes, not
         // pockets. Collect them so they are preserved on the default
         // face instead of being dropped.
-        let mut classified = vec![false; closed.len()];
-        for &i in &inner_indices {
-            classified[i] = true;
-        }
-        for &i in &outer_indices {
-            classified[i] = true;
-        }
         let mut degenerate: Vec<Geometry> = Vec::new();
+        let mut solids: Vec<(usize, Polygon)> = Vec::new();
+        let mut holes: Vec<(usize, Polygon)> = Vec::new();
         for (i, contour) in closed.iter().enumerate() {
-            if !classified[i] {
+            let depth = hierarchy.nesting_depths[i];
+            if depth < 0 {
+                degenerate.push(contour.copy());
+            } else if let Some(poly) = contour_to_poly(i) {
+                if depth % 2 == 0 {
+                    solids.push((i, poly));
+                } else {
+                    holes.push((i, poly));
+                }
+            } else {
                 degenerate.push(contour.copy());
             }
         }
-        let mut outers: Vec<Polygon> = Vec::new();
-        for &i in &outer_indices {
-            match contour_to_poly(i) {
-                Some(poly) => outers.push(poly),
-                None => degenerate.push(closed[i].copy()),
-            }
-        }
-        let mut inners: Vec<Polygon> = Vec::new();
-        for &i in &inner_indices {
-            match contour_to_poly(i) {
-                Some(poly) => inners.push(poly),
-                None => degenerate.push(closed[i].copy()),
-            }
-        }
 
-        if outers.is_empty() {
+        if solids.is_empty() {
             return Part::new(Some(geometry), size_mm);
         }
 
-        // 3. Sort outers by area descending so the largest becomes "".
-        let mut sorted_outers = outers;
-        sorted_outers.sort_by(|a, b| {
+        // 3. Sort solids by area descending so the largest becomes "".
+        let mut sorted_solids = solids;
+        sorted_solids.sort_by(|(_, a), (_, b)| {
             let aa = get_polygon_area(a);
             let ab = get_polygon_area(b);
             ab.partial_cmp(&aa).unwrap_or(std::cmp::Ordering::Equal)
         });
 
-        // 4. Associate each island with the containing outer (centroid
-        //    test). An island goes to the first (largest) outer that
-        //    contains it, so nested islands stay with their pocket.
-        let mut used_inner = vec![false; inners.len()];
-        let mut faces = HashMap::new();
-
-        for (face_idx, outer_poly) in sorted_outers.iter().enumerate() {
-            let mut islands = Vec::new();
-            for (j, inner_poly) in inners.iter().enumerate() {
-                if used_inner[j] || inner_poly.len() < 3 {
-                    continue;
-                }
-                let cx = get_polygon_centroid(inner_poly);
-                if is_point_inside_polygon(cx, outer_poly) {
-                    islands.push(inner_poly.clone());
-                    used_inner[j] = true;
-                }
+        // 4. Each hole belongs to the solid it is directly nested in
+        //    (its parent in the hierarchy). The hierarchy decides
+        //    containment by area coverage, so this also holds for
+        //    concave holes whose centroid lies outside their solid. A
+        //    hole whose parent did not become a face is preserved on
+        //    the default face instead of being dropped.
+        let face_of_solid: HashMap<usize, usize> = sorted_solids
+            .iter()
+            .enumerate()
+            .map(|(face_idx, (i, _))| (*i, face_idx))
+            .collect();
+        let mut islands_per_face: Vec<Vec<Polygon>> =
+            vec![Vec::new(); sorted_solids.len()];
+        for (i, poly) in holes {
+            let parent = usize::try_from(hierarchy.parent_map[i]).ok();
+            let owner = parent.and_then(|p| face_of_solid.get(&p).copied());
+            match owner {
+                Some(face_idx) => islands_per_face[face_idx].push(poly),
+                None => degenerate.push(closed[i].copy()),
             }
+        }
 
+        let mut faces = HashMap::new();
+        let solid_faces = sorted_solids.iter().zip(islands_per_face);
+
+        for (face_idx, ((_, outer_poly), islands)) in solid_faces.enumerate() {
             let face_id = if face_idx == 0 {
                 String::new()
             } else {

@@ -7,7 +7,17 @@ from importlib import import_module
 
 if typing.TYPE_CHECKING:
     from .collab_token_request_access import CollabTokenRequestAccess
-_dynamic_imports: typing.Dict[str, str] = {"CollabTokenRequestAccess": ".collab_token_request_access"}
+    from .download_assets_request_output_type import DownloadAssetsRequestOutputType
+    from .download_assets_request_paper_size import DownloadAssetsRequestPaperSize
+    from .search_assets_request_sort_by import SearchAssetsRequestSortBy
+    from .search_assets_request_sort_direction import SearchAssetsRequestSortDirection
+_dynamic_imports: typing.Dict[str, str] = {
+    "CollabTokenRequestAccess": ".collab_token_request_access",
+    "DownloadAssetsRequestOutputType": ".download_assets_request_output_type",
+    "DownloadAssetsRequestPaperSize": ".download_assets_request_paper_size",
+    "SearchAssetsRequestSortBy": ".search_assets_request_sort_by",
+    "SearchAssetsRequestSortDirection": ".search_assets_request_sort_direction",
+}
 
 
 def __getattr__(attr_name: str) -> typing.Any:
@@ -31,4 +41,10 @@ def __dir__():
     return sorted(lazy_attrs)
 
 
-__all__ = ["CollabTokenRequestAccess"]
+__all__ = [
+    "CollabTokenRequestAccess",
+    "DownloadAssetsRequestOutputType",
+    "DownloadAssetsRequestPaperSize",
+    "SearchAssetsRequestSortBy",
+    "SearchAssetsRequestSortDirection",
+]

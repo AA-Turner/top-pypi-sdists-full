@@ -18,7 +18,7 @@ from django_cfg.modules.django_llm.agent.chat.knowledge.docs import PathRejected
 from .admin_access import can_see, operator_access, operator_has_perm
 from .models import Collection, Document, Revision
 from .service import MAX_BULK_APPROVE, KnowledgeService
-from .services import given_description, primary_alias
+from .services import given_heading, primary_alias
 from .settings import knowledge_config
 
 
@@ -78,7 +78,6 @@ class _ScopedAdmin(admin.ModelAdmin):
         return False
 
 
-@admin.register(Collection)
 class CollectionAdmin(_ScopedAdmin):
     list_display = ("key", "title")
     search_fields = ("key", "title")
@@ -167,6 +166,7 @@ class DocumentEditor(forms.Form):
     collection = forms.ModelChoiceField(queryset=Collection.objects.none())
     path = forms.CharField(max_length=500, help_text="Stable logical Markdown path, for example support/refunds.md.")
     markdown = forms.CharField(widget=forms.Textarea(attrs={"rows": 24, "cols": 100}), strip=False)
+    title = forms.CharField(max_length=500, required=False, help_text="Empty: taken from the text.")
     description = forms.CharField(max_length=500, required=False, help_text="What this document answers, in one line. Empty: taken from the text.")
     language = forms.CharField(max_length=32, required=False)
     source = forms.CharField(max_length=500, required=False)
@@ -186,7 +186,7 @@ class DocumentEditor(forms.Form):
             if latest:
                 self.initial.update(markdown=latest.markdown, language=latest.language,
                                     source=latest.source, expected_revision=latest.pk,
-                                    description=given_description(latest))
+                                    **given_heading(latest))
         else:
             self.initial["is_public"] = True
         self.initial["publish"] = bool(can_publish and not knowledge_config().require_review)
@@ -204,7 +204,6 @@ class DocumentEditor(forms.Form):
         return value
 
 
-@admin.register(Document)
 class DocumentAdmin(_ScopedAdmin):
     scope_field = "collection_id"
     list_display = ("path", "collection", "is_public", "current_revision", "index_status")
@@ -297,7 +296,8 @@ class DocumentAdmin(_ScopedAdmin):
             try:
                 row = _service(request).save_document(
                     collection_id=data["collection"].pk, path=data["path"], markdown=data["markdown"],
-                    language=data["language"], source=data["source"], description=data["description"] or None, publish=data["publish"],
+                    language=data["language"], source=data["source"], title=data["title"] or None,
+                    description=data["description"] or None, publish=data["publish"],
                     is_public=data["is_public"], create_only=obj is None,
                     check_latest=True, expected_revision_id=data["expected_revision"],
                 )
@@ -335,7 +335,6 @@ class DocumentAdmin(_ScopedAdmin):
         return self._fenced_view(request, self._editor, obj)
 
 
-@admin.register(Revision)
 class RevisionAdmin(_ScopedAdmin):
     scope_field = "document__collection_id"
     list_display = ("document_path", "number", "state", "index_state", "author", "created_at")
@@ -387,3 +386,13 @@ class RevisionAdmin(_ScopedAdmin):
     @admin.action(description="Request index rebuild for selected revision", permissions=["publish"])
     def reindex_selected(self, request, queryset):
         self._transition(request, queryset, "request_reindex")
+
+
+def register(site) -> None:
+    """The three screens, unless the project has its own (``KnowledgeConfig(admin=False)``)."""
+    if knowledge_config().admin:
+        for model, screen in ((Collection, CollectionAdmin), (Document, DocumentAdmin), (Revision, RevisionAdmin)):
+            site.register(model, screen)
+
+
+register(admin.site)

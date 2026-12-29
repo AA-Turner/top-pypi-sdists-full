@@ -12,6 +12,11 @@ class SaveAssetRequestOut(UniversalBaseModel):
     """
 
     asset_id: str
+    exported_from_asset_id: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    The asset the file is now linked to as the one it was made from; null when the request named none, or named one in another workspace, which a link does not cross
+    """
+
     file_size: typing.Optional[int] = pydantic.Field(default=None)
     """
     Size in bytes of the file received

@@ -35,6 +35,7 @@ from .paginator import (
     ListDataCatalogsPaginator,
     ListNamedQueriesPaginator,
     ListQueryExecutionsPaginator,
+    ListSystemTableStatusesPaginator,
     ListTableMetadataPaginator,
     ListTagsForResourcePaginator,
 )
@@ -56,6 +57,8 @@ from .type_defs import (
     CreatePreparedStatementInputTypeDef,
     CreatePresignedNotebookUrlRequestTypeDef,
     CreatePresignedNotebookUrlResponseTypeDef,
+    CreateSystemTableConfigurationInputTypeDef,
+    CreateSystemTableConfigurationOutputTypeDef,
     CreateWorkGroupInputTypeDef,
     DeleteCapacityReservationInputTypeDef,
     DeleteDataCatalogInputTypeDef,
@@ -63,6 +66,7 @@ from .type_defs import (
     DeleteNamedQueryInputTypeDef,
     DeleteNotebookInputTypeDef,
     DeletePreparedStatementInputTypeDef,
+    DeleteSystemTableConfigurationInputTypeDef,
     DeleteWorkGroupInputTypeDef,
     ExportNotebookInputTypeDef,
     ExportNotebookOutputTypeDef,
@@ -90,6 +94,8 @@ from .type_defs import (
     GetQueryExecutionOutputTypeDef,
     GetQueryResultsInputTypeDef,
     GetQueryResultsOutputTypeDef,
+    GetQueryResultStreamInputTypeDef,
+    GetQueryResultStreamOutputTypeDef,
     GetQueryRuntimeStatisticsInputTypeDef,
     GetQueryRuntimeStatisticsOutputTypeDef,
     GetResourceDashboardRequestTypeDef,
@@ -100,6 +106,8 @@ from .type_defs import (
     GetSessionResponseTypeDef,
     GetSessionStatusRequestTypeDef,
     GetSessionStatusResponseTypeDef,
+    GetSystemTableConfigurationInputTypeDef,
+    GetSystemTableConfigurationOutputTypeDef,
     GetTableMetadataInputTypeDef,
     GetTableMetadataOutputTypeDef,
     GetWorkGroupInputTypeDef,
@@ -132,6 +140,8 @@ from .type_defs import (
     ListQueryExecutionsOutputTypeDef,
     ListSessionsRequestTypeDef,
     ListSessionsResponseTypeDef,
+    ListSystemTableStatusesInputTypeDef,
+    ListSystemTableStatusesOutputTypeDef,
     ListTableMetadataInputTypeDef,
     ListTableMetadataOutputTypeDef,
     ListTagsForResourceInputTypeDef,
@@ -158,6 +168,8 @@ from .type_defs import (
     UpdateNotebookInputTypeDef,
     UpdateNotebookMetadataInputTypeDef,
     UpdatePreparedStatementInputTypeDef,
+    UpdateSystemTableConfigurationInputTypeDef,
+    UpdateSystemTableConfigurationOutputTypeDef,
     UpdateWorkGroupInputTypeDef,
 )
 
@@ -175,6 +187,7 @@ class Exceptions(BaseClientExceptions):
     InternalServerException: type[BotocoreClientError]
     InvalidRequestException: type[BotocoreClientError]
     MetadataException: type[BotocoreClientError]
+    RangeNotSatisfiableException: type[BotocoreClientError]
     ResourceNotFoundException: type[BotocoreClientError]
     SessionAlreadyExistsException: type[BotocoreClientError]
     TooManyRequestsException: type[BotocoreClientError]
@@ -320,6 +333,16 @@ class AthenaClient(AioBaseClient):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_athena/client/#create_presigned_notebook_url)
         """
 
+    async def create_system_table_configuration(
+        self, **kwargs: Unpack[CreateSystemTableConfigurationInputTypeDef]
+    ) -> CreateSystemTableConfigurationOutputTypeDef:
+        """
+        Enables system tables for the current account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/athena/client/create_system_table_configuration.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_athena/client/#create_system_table_configuration)
+        """
+
     async def create_work_group(
         self, **kwargs: Unpack[CreateWorkGroupInputTypeDef]
     ) -> dict[str, Any]:
@@ -378,6 +401,17 @@ class AthenaClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/athena/client/delete_prepared_statement.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_athena/client/#delete_prepared_statement)
+        """
+
+    async def delete_system_table_configuration(
+        self, **kwargs: Unpack[DeleteSystemTableConfigurationInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Disables system tables for the current account by deleting the account-level
+        configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/athena/client/delete_system_table_configuration.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_athena/client/#delete_system_table_configuration)
         """
 
     async def delete_work_group(
@@ -513,6 +547,17 @@ class AthenaClient(AioBaseClient):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_athena/client/#get_query_execution)
         """
 
+    async def get_query_result_stream(
+        self, **kwargs: Unpack[GetQueryResultStreamInputTypeDef]
+    ) -> GetQueryResultStreamOutputTypeDef:
+        """
+        Returns query results as a raw binary stream for a single query execution
+        specified by <code>QueryExecutionId</code>.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/athena/client/get_query_result_stream.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_athena/client/#get_query_result_stream)
+        """
+
     async def get_query_results(
         self, **kwargs: Unpack[GetQueryResultsInputTypeDef]
     ) -> GetQueryResultsOutputTypeDef:
@@ -575,6 +620,16 @@ class AthenaClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/athena/client/get_session_status.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_athena/client/#get_session_status)
+        """
+
+    async def get_system_table_configuration(
+        self, **kwargs: Unpack[GetSystemTableConfigurationInputTypeDef]
+    ) -> GetSystemTableConfigurationOutputTypeDef:
+        """
+        Returns the account-level system tables configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/athena/client/get_system_table_configuration.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_athena/client/#get_system_table_configuration)
         """
 
     async def get_table_metadata(
@@ -744,6 +799,17 @@ class AthenaClient(AioBaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/athena/client/list_sessions.html)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_athena/client/#list_sessions)
+        """
+
+    async def list_system_table_statuses(
+        self, **kwargs: Unpack[ListSystemTableStatusesInputTypeDef]
+    ) -> ListSystemTableStatusesOutputTypeDef:
+        """
+        Lists the system tables that the account-level configuration activates, along
+        with whether each is currently enabled.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/athena/client/list_system_table_statuses.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_athena/client/#list_system_table_statuses)
         """
 
     async def list_table_metadata(
@@ -922,6 +988,16 @@ class AthenaClient(AioBaseClient):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_athena/client/#update_prepared_statement)
         """
 
+    async def update_system_table_configuration(
+        self, **kwargs: Unpack[UpdateSystemTableConfigurationInputTypeDef]
+    ) -> UpdateSystemTableConfigurationOutputTypeDef:
+        """
+        Updates the account-level system tables configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/athena/client/update_system_table_configuration.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_athena/client/#update_system_table_configuration)
+        """
+
     async def update_work_group(
         self, **kwargs: Unpack[UpdateWorkGroupInputTypeDef]
     ) -> dict[str, Any]:
@@ -980,6 +1056,17 @@ class AthenaClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_query_executions"]
     ) -> ListQueryExecutionsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/athena/client/get_paginator.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_athena/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_system_table_statuses"]
+    ) -> ListSystemTableStatusesPaginator:
         """
         Create a paginator for an operation.
 

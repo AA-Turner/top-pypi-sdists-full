@@ -35,11 +35,13 @@ does so for a bare gateway 503 (``upload/model_upload.py``).
 time and retry (:func:`_send_honouring_429`: each wait capped at :data:`MAX_RETRY_WAIT_SECONDS`,
 all waits at :data:`MAX_TOTAL_WAIT_SECONDS`). Past the budget, and at once for
 every other call, the failure says the service is busy (:data:`BUSY_MESSAGE`).
+``retry_on_busy_503=True`` (a ``check-model/`` upload or link) treats a 503 that carries
+``Retry-After`` the same way; without the header a 503 is not re-sent.
 """
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Mapping, Optional, cast
+from typing import Any, Callable, Dict, Iterable, Mapping, Optional, cast
 
 import json as _json
 import platform
@@ -52,7 +54,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from tracebloc.api.responses import extract_error_message as _extract_error_message
-from tracebloc.api.retry_after import retry_after_seconds
+from tracebloc.api.retry_after import busy_message, is_busy_503, retry_after_seconds, rewind
 from tracebloc.auth.cli_profile import account_ref_or_none, cli_account_choice
 from tracebloc.auth import two_factor
 from tracebloc.config import TraceblocConfig
@@ -105,34 +107,34 @@ _DEFAULT_RETRY_WAIT_SECONDS = 1.0
 _RETRY_ON_429_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 #: What a 429 reads as once the SDK has stopped waiting, or does not wait.
-BUSY_MESSAGE = (
-    "The tracebloc service is busy right now (HTTP 429). "
-    "Please retry in a few minutes."
-)
+BUSY_MESSAGE = busy_message(429)
 
 # Indirection so tests can run the waits without sleeping.
 _sleep = time.sleep
 
 
 def _retry_after_seconds(response: requests.Response) -> float:
-    """Seconds a 429 asks us to wait; a default when ``Retry-After`` is absent or unreadable."""
+    """Seconds a busy answer asks us to wait; a default without a readable ``Retry-After``."""
     seconds = retry_after_seconds(response)
     return _DEFAULT_RETRY_WAIT_SECONDS if seconds is None else seconds
 
 
 def _send_honouring_429(
-    send: Callable[[], requests.Response], *, retry: bool
+    send: Callable[[], requests.Response], *, retry: bool,
+    retry_busy_503: bool = False, files: Iterable[Any] = (),
 ) -> requests.Response:
-    """Run ``send``; on a 429 with ``retry`` wait ``Retry-After`` and run it
-    again until the budget (:data:`MAX_TOTAL_WAIT_SECONDS`) is spent.
+    """Run ``send``; on a 429 with ``retry``, or a busy 503 with ``retry_busy_503``,
+    wait ``Retry-After``, rewind ``files`` and run it again until the budget
+    (:data:`MAX_TOTAL_WAIT_SECONDS`) is spent.
 
-    Returns the last response, which may still be a 429 for the caller's
+    Returns the last response, which may still be the busy one for the caller's
     error handling. The wait that would overrun the budget is not taken.
     """
     waited = 0.0
     while True:
         response = send()
-        if response.status_code != 429 or not retry:
+        throttled = retry and response.status_code == 429
+        if not (throttled or (retry_busy_503 and is_busy_503(response))):
             return response
         wait = min(
             max(_retry_after_seconds(response), _DEFAULT_RETRY_WAIT_SECONDS),
@@ -143,6 +145,7 @@ def _send_honouring_429(
         response.close()
         _sleep(wait)
         waited += wait
+        rewind(files)
 
 
 def _error_message(response: requests.Response) -> str:
@@ -362,6 +365,7 @@ class TraceblocClient:
         raise_on_error: bool = True,
         stream: bool = False,
         retry_on_429: bool = False,
+        retry_on_busy_503: bool = False,
     ) -> requests.Response:
         """Issue a request to the tracebloc API.
 
@@ -377,6 +381,7 @@ class TraceblocClient:
             retry_on_429: Wait out a 429's ``Retry-After`` and re-send, as
                 reads do. Pass it for a write whose body is re-sendable and
                 that the server did not process when it answered 429.
+            retry_on_busy_503: The same for a 503 that carries ``Retry-After``.
 
         Returns:
             The :class:`requests.Response`.
@@ -405,6 +410,8 @@ class TraceblocClient:
                     **extra,
                 ),
                 retry=retry_on_429 or verb in _RETRY_ON_429_METHODS,
+                retry_busy_503=retry_on_busy_503,
+                files=(files or {}).values(),
             )
         except requests.RequestException as error:
             raise APIError(

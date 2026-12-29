@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from abc import abstractmethod
 
 import numpy as np
@@ -80,11 +81,17 @@ class Problem:
         self.n_obj = n_obj
 
         # number of inequality constraints
-        self.n_ieq_constr = (
-            n_ieq_constr
-            if "n_constr" not in kwargs
-            else max(n_ieq_constr, kwargs["n_constr"])
-        )
+        if "n_constr" in kwargs:
+            warnings.warn(
+                "Problem(n_constr=...) is deprecated — use n_ieq_constr (inequality) "
+                "or n_eq_constr (equality) constraints. 'n_constr' is mapped to "
+                "n_ieq_constr for now and will be removed in 0.7.0.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            self.n_ieq_constr = max(n_ieq_constr, kwargs["n_constr"])
+        else:
+            self.n_ieq_constr = n_ieq_constr
 
         # number of equality constraints
         self.n_eq_constr = n_eq_constr
@@ -104,15 +111,9 @@ class Problem:
             self.n_var = len(vars)
 
             if self.xl is None:
-                self.xl = {
-                    name: var.lb if hasattr(var, "lb") else None
-                    for name, var in vars.items()
-                }
+                self.xl = {name: var.lb if hasattr(var, "lb") else None for name, var in vars.items()}
             if self.xu is None:
-                self.xu = {
-                    name: var.ub if hasattr(var, "ub") else None
-                    for name, var in vars.items()
-                }
+                self.xu = {name: var.ub if hasattr(var, "ub") else None for name, var in vars.items()}
 
         # the variable type (only as a type hint at this point)
         self.vtype = vtype
@@ -140,15 +141,35 @@ class Problem:
                     self.xu = np.ones(n_var) * xu
                 self.xu = self.xu.astype(float)
 
+            # validate bounds once at construction so a common mistake surfaces
+            # here with a clear message instead of as a cryptic error deep in an
+            # operator. Warn now; this becomes a hard ValueError in 0.7.0.
+            if self.xl is not None and self.xu is not None:
+                if self.xl.shape != (n_var,) or self.xu.shape != (n_var,):
+                    warnings.warn(
+                        f"Problem bounds have the wrong length: xl/xu should each have "
+                        f"n_var={n_var} entries, got xl{self.xl.shape}, xu{self.xu.shape}.",
+                        UserWarning,
+                        stacklevel=2,
+                    )
+                else:
+                    bad = np.where(self.xl > self.xu)[0]
+                    if len(bad) > 0:
+                        warnings.warn(
+                            f"Problem bounds invalid: xl > xu at variable index "
+                            f"{bad.tolist()} (xl={self.xl[bad]}, xu={self.xu[bad]}). "
+                            f"Did you swap the lower and upper bounds?",
+                            UserWarning,
+                            stacklevel=2,
+                        )
+
         # this defines if NaN values should be replaced or not
         self.replace_nan_values_by = replace_nan_values_by
 
         # attribute which are excluded from being serialized
         self.exclude_from_serialization = exclude_from_serialization
 
-    def evaluate(
-        self, X, *args, return_values_of=None, return_as_dictionary=False, **kwargs
-    ):
+    def evaluate(self, X, *args, return_values_of=None, return_as_dictionary=False, **kwargs):
 
         # if the problem does not require any kwargs they are re-initialized
         if not self.requires_kwargs:
@@ -163,12 +184,8 @@ class Problem:
 
         # make sure the array is at least 2d. store if reshaping was necessary
         if isinstance(X, np.ndarray) and X.dtype != object:
-            X, only_single_value = at_least_2d_array(
-                X, extend_as="row", return_if_reshaped=True
-            )
-            assert X.shape[1] == self.n_var, (
-                f"Input dimension {X.shape[1]} are not equal to n_var {self.n_var}!"
-            )
+            X, only_single_value = at_least_2d_array(X, extend_as="row", return_if_reshaped=True)
+            assert X.shape[1] == self.n_var, f"Input dimension {X.shape[1]} are not equal to n_var {self.n_var}!"
         else:
             only_single_value = not (isinstance(X, list) or isinstance(X, np.ndarray))
 
@@ -268,7 +285,10 @@ class Problem:
                         v = v.reshape(shape[name])
                     except Exception as e:
                         raise Exception(
-                            f"Problem Error: {name} can not be set, expected shape {shape[name]} but provided {v.shape}",
+                            f"Problem Error: {name} can not be set, expected shape "
+                            f"{shape[name]} but provided {v.shape}. Check that n_obj / "
+                            f"n_ieq_constr / n_eq_constr match what _evaluate sets for "
+                            f"'{name}'.",
                             e,
                         )
 
@@ -278,6 +298,15 @@ class Problem:
         for name in return_values_of:
             if name not in ret:
                 s = shape.get(name, N)
+                # the objective values are always required — silently returning inf
+                # hides a misdefined _evaluate, so flag it (once).
+                if name == "F":
+                    warnings.warn(
+                        "Problem._evaluate did not set out['F'] (the objective values); "
+                        "returning inf. Make sure _evaluate assigns out['F'].",
+                        UserWarning,
+                        stacklevel=2,
+                    )
                 ret[name] = np.full(s, np.inf)
 
         return ret
@@ -384,8 +413,6 @@ def __getattr__(name):
     This class was moved from pymoo.core.problem to pymoo.parallelization.
     """
     if name == "StarmapParallelization":
-        import warnings
-
         warnings.warn(
             "Importing 'StarmapParallelization' from 'pymoo.core.problem' is deprecated. "
             "Please use 'from pymoo.parallelization import StarmapParallelization' instead. "

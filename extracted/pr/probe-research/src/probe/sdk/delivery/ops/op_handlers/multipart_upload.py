@@ -10,9 +10,13 @@ from typing import Any
 from .... import errors
 from ....artifact.anchors import Anchor
 from .....foundation.durable.durable import write_text_atomic
+from ..ops import is_sent_after_close
 #: Wall clock one drain visit may spend sending parts before it saves and yields, so the
 #: rest of the queue is never more than this far behind.
 SLICE_SECONDS = 20.0
+#: The same for a big captured output, which no run waits for: a `finish()` that begins meanwhile waits this long at
+#: most, and for the parts then in flight.
+AFTER_CLOSE_SLICE_SECONDS = 5.0
 
 
 def execute_op(journal: Any, client: Any, op_path: Path, op: dict) -> dict | None:
@@ -30,11 +34,12 @@ def execute_op(journal: Any, client: Any, op_path: Path, op: dict) -> dict | Non
     if not state.get("upload_id"):
         _check_server_takes_parts(client, op)
     until = state.get("until")
+    slice_seconds = AFTER_CLOSE_SLICE_SECONDS if is_sent_after_close(op) else SLICE_SECONDS
     return advance(
         client,
         op,
         save,
-        deadline=min(time.monotonic() + SLICE_SECONDS, get_last_start()),
+        deadline=min(time.monotonic() + slice_seconds, get_last_start()),
         wait_for_verify=until != "verifying",
         should_hash_inline=is_drain_fenced(),
         journal=journal,

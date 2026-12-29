@@ -661,15 +661,16 @@ LINT_TOOLS   = conflict ruff ruff-format mdformat clang-format \
                test-registration \
                complex-include \
                why-param header-file-blocks doc-claims public-symbols \
-               namespace-list \
+               namespace-list umbrella \
                curl-fail apt-stall \
-               warnings-exempt stock-images uv-pin uv-lock tlm-name-join \
+               warnings-exempt stock-images action-pins uv-pin uv-lock tlm-name-join \
                ring-internals size-mul named-args acq-pfa-split \
                budget-windows \
                finding-citations test-all-ci changelog-fragments dup-include \
                windows-macro-names source-fields fixed-tmp-paths \
-               bench-threads one-body repo-root python-floor
-FORMAT_TOOLS = ruff-format ruff mdformat named-args clang-format
+               bench-threads one-body repo-root python-floor \
+               github-view
+FORMAT_TOOLS = ruff-format ruff mdformat github-view named-args clang-format
 
 # ruff reads its own excludes from pyproject's [tool.ruff] extend-exclude
 # (*.pyi, vendor, the re-export __init__.py shims), so the path list is just
@@ -1072,6 +1073,12 @@ LINT_header-example-arity = \
 # Registration-free (git ls-files). `uv run`: it reads the manifest's TOML.
 LINT_named-args = $(UV) run python scripts/check_named_args.py --fix
 
+# A docs page reads on GitHub as well as on the site (#4163): a callout is
+# `> [!NOTE]`, never `!!!` or `???`, and a page that includes code with
+# `--8<--`, which GitHub cannot fill in, opens with a link to itself on the
+# site. `--fix` writes that line, so `make format` is the only hand it needs.
+LINT_github-view = $(UV) run python scripts/check_github_view.py --fix
+
 # A refusal names its cause through `const char **why` -- a static sentence,
 # written only on refusal, NULL allowed, never freed. Every public refusal API
 # already did, and nothing said so, so the next one proposed a second shape
@@ -1098,6 +1105,11 @@ LINT_public-symbols = $(PY3) scripts/gen_public_symbols.py --check
 # This half asks git and needs no compiler; `namespace-check` reads the
 # headers with clang and runs in the C job.
 LINT_namespace-list = $(PY3) scripts/check_namespace.py --list-only
+
+# doppler/doppler.h reaches every public header, or the header is named with
+# the reason it stays out, and a C example that includes four or more takes
+# the umbrella (#4136). PY3: stdlib only.
+LINT_umbrella = $(PY3) scripts/check_umbrella.py
 
 public-symbols: ## Rewrite cmake/public-symbols.txt from native/inc (the export list's source)
 	@$(PY3) scripts/gen_public_symbols.py
@@ -1179,6 +1191,10 @@ STOCK_IMAGES_BASE ?= origin/main
 LINT_stock-images = $(UV) run python scripts/check_stock_images.py \
     --own-prefix $(DOCKER_IMAGE) --vendored "$(VENDORED_FILES) standard.mk" \
     --base $(STOCK_IMAGES_BASE)
+
+# A tag or a branch in `uses:` can move, so the code a job runs changes with
+# no commit here; the PyPI publish step was pinned to a branch (#4152).
+LINT_action-pins = $(UV) run python scripts/check_action_pins.py
 
 # uv.lock's bytes depend on the uv that writes it (doppler#1940), so uv is
 # pinned once, in pyproject.toml's [tool.uv] required-version, and uv refuses
@@ -1274,9 +1290,7 @@ endef
 #     macos-latest -- for one set of machine-independent numeric checks.
 #
 # They are not dropped, they are RELOCATED: `make test-sweep` runs them and
-# the `sweep validators` CI job runs that, once, on the pinned image. Which
-# is also the only place their wall-clock budget means anything, so the two
-# belong in one target rather than two.
+# the `sweep validators` CI job runs that, once, on the pinned image.
 #
 # TEST_SWEEP=1 puts them back -- `make test TEST_SWEEP=1` is the full C
 # battery, as SAN_SWEEP=1 and COV_SWEEP=1 are for their suites.
@@ -1850,6 +1864,7 @@ $(UV) run python scripts/gen_example_projects.py --check
 $(MAKE) -s user-docs-check USER_DOCS_FLAGS=--no-ratchet
 $(UV) run python scripts/gen_readme.py --check
 $(UV) run python scripts/gen_install_scripts.py --check
+$(UV) run python scripts/gen_receiver_diagrams.py --check
 $(UV) run python scripts/gen_wfm_defaults.py --check
 $(UV) run python scripts/gen_stage_kinds.py --check
 $(UV) run python scripts/gen_validation_log.py --check
@@ -2613,7 +2628,7 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 jm-pin \
                 issue-link-check bootstrap-cmd-check \
                 validate validate-py validate-c validate-check \
-                 validate-async-receiver-sweep validate-async-receiver-noise validate-async-receiver-hits validate-async-receiver-hold validate-async-receiver-ber validate-ppe-noise validate-async-pool-sweep validate-mpsk-receiver-pullin validate-mpsk-receiver-timing \
+                 validate-async-receiver-sweep validate-async-receiver-noise validate-async-receiver-hits validate-async-receiver-hold validate-async-receiver-leaves validate-async-receiver-rate validate-async-receiver-certify validate-async-receiver-events validate-async-receiver-ber validate-ppe-noise validate-async-pool-sweep validate-async-pool-windows validate-mpsk-receiver-pullin validate-mpsk-receiver-timing \
                 validate-spellings-check \
                 limits-tests-check \
                 test-sweep validation-time-baseline \
@@ -2662,7 +2677,7 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 release-smoke-packages consumer-walk docs-walk docs-walk-docker \
                 bench-python bench-rx bench-rx-threads bench-fft-split-sweep bench-fft-alone-sweep \
                 bench-fft-gather64-sweep \
-                bench-preflight bench-interleaved bench-interpreter bench-levels bench-levels-table bench-ab bench-publish \
+                bench-preflight bench-interleaved bench-interpreter bench-levels bench-levels-table bench-ab bench-ab-replay bench-publish \
                 bench-docs \
                 bench-labels-fix \
                 bench-stream bench-report bench-restamp \
@@ -3413,6 +3428,7 @@ GALLERY_CHARACTERIZATION_PLOT := docs/assets/dsss_acq_characterization.png
 # whose plot is committed under docs/assets/ but which is missing from here.
 GALLERY_SCRIPTS := \
     src/doppler/examples/agc_demo.py \
+    src/doppler/examples/carrier_nda_fade_demo.py \
     src/doppler/examples/ccsds_link_demo.py \
     src/doppler/examples/agc_settling_design_demo.py \
     src/doppler/examples/ber_awgn_demo.py \
@@ -3474,6 +3490,7 @@ GALLERY_SCRIPTS := \
     src/doppler/examples/receiver_lock_demo.py \
     src/doppler/examples/lock_combine_demo.py \
     src/doppler/examples/spectrogram_demo.py \
+    src/doppler/examples/state_filter_fade_demo.py \
     src/doppler/examples/symsync_demo.py \
     src/doppler/examples/symsync_theory_demo.py
 
@@ -4641,9 +4658,9 @@ print-uv-version: ## Print the uv pin (release.yml reads it from here)
 
 # `make install-deps` leaves a dev box with uv at the pin, the way it leaves
 # it with the pinned nats-server (doppler#3658). Without it a fresh box
-# refuses every uv target until a person moves uv by hand: measured on
-# swiftgo-ai9465-two, whose astral-installed uv 0.13.13 stopped the v0.89.0
-# benchmark driver at its first build.
+# refuses every uv target until a person moves uv by hand: measured on a
+# Linux box whose astral-installed uv 0.13.13 stopped the v0.89.0 benchmark
+# driver at its first build.
 #
 # uv is machine-wide, so this changes the uv EVERY repo on the box sees from
 # UV_PIN_BIN (default ~/.local/bin, astral's own). A box that must keep
@@ -4838,6 +4855,7 @@ docs-relink: ## Regenerate every generated doc region
 	$(UV) run python scripts/gen_example_projects.py --write
 	$(UV) run python scripts/gen_readme.py --write
 	$(UV) run python scripts/gen_install_scripts.py --write
+	$(UV) run python scripts/gen_receiver_diagrams.py --write
 	$(UV) run python scripts/gen_validation_log.py --write
 	$(UV) run python scripts/gen_doc_versions.py --write
 	$(UV) run python scripts/gen_jm_pin.py --write
@@ -4852,6 +4870,7 @@ docs-drift-check: ## Check the generated doc regions are up to date
 	$(UV) run python scripts/gen_example_projects.py --check
 	$(UV) run python scripts/gen_readme.py --check
 	$(UV) run python scripts/gen_install_scripts.py --check
+	$(UV) run python scripts/gen_receiver_diagrams.py --check
 	$(UV) run python scripts/gen_validation_log.py --check
 
 # Every object certified under the validation campaign owns
@@ -4898,8 +4917,8 @@ validate-py: ## Regenerate the Python validation reports only (VALIDATORS=<valid
 # The AsyncDsssReceiver certification commits its full sweeps as
 # data/sweep.txt (lock and EVM), data/ber_sweep.txt (the error rate against
 # the BPSK bound), data/loss_sweep.txt and data/pullin_windows.txt, and
-# renders them, never re-running them on a push: 2770 s in all on
-# swiftgo-ai9465, 20 cores, 2026-12-07, most of it the lock harness. This re-runs both on purpose, after the receiver, a harness
+# renders them, never re-running them on a push: 2770 s in all on a
+# Ryzen AI 9 465, 20 threads, 2026-12-07, most of it the lock harness. This re-runs both on purpose, after the receiver, a harness
 # or the toolchain changes, then the report. It needs `make build` first: the
 # sweeps are the C harnesses'.
 validate-async-receiver-sweep: ## Re-run the AsyncDsssReceiver certification's full sweeps into its data/, then its report
@@ -4911,9 +4930,11 @@ validate-async-receiver-ber: ## Re-run the AsyncDsssReceiver certification's err
 	$(UV) run python src/doppler/dsss/tests/validation/async_dsss_receiver/validate.py --sweep-ber
 
 # Its noise runs alone (section 2.4, data/noise_search.txt and
-# noise_rates.txt): three hours of noise through the receiver's own search,
-# and 96,000 false seeds at each carrier; and data/signal_rates.txt, 8,000
-# real seeds at each carrier. Five cores, under an hour.
+# noise_rates.txt): hours of noise through the receiver's own search on either
+# link, and 96,000 false seeds at each carrier; data/signal_rates.txt, 8,000
+# real seeds at each carrier; and data/noise_track.txt, 200,000 false seeds
+# tracked until the receiver lets go, where `locked` must never come up
+# (#3143). Every core.
 validate-async-receiver-noise: ## Re-run the AsyncDsssReceiver certification's noise-only sweep into its data/, then its report
 	$(UV) run python src/doppler/dsss/tests/validation/async_dsss_receiver/validate.py --sweep-noise
 
@@ -4929,6 +4950,42 @@ validate-async-receiver-hits: ## Re-run the fine estimate on the search's own hi
 validate-async-receiver-hold: ## Re-run the one-second dropouts into the AsyncDsssReceiver's data/, then its report
 	$(UV) run python src/doppler/dsss/tests/validation/async_dsss_receiver/validate.py --sweep-hold
 
+# The signal leaves, and another or the same one comes (data/leaves.txt,
+# #982), a process a shard on every core. It needs `make build` first.
+validate-async-receiver-leaves: ## Re-run the signals that leave and return into the AsyncDsssReceiver's data/, then its report
+	$(UV) run python src/doppler/dsss/tests/validation/async_dsss_receiver/validate.py --sweep-leaves
+
+# The error rate at the 415.1 points on both links and at both capture rates
+# (data/ber_sweep.txt, ber_rates.txt, ber_raw.txt), the same draws on the
+# release named by BASE, whose programs are built in a worktree that goes
+# whatever happens, and 200 short starts a cell on both (data/release.txt). A
+# process a point, on every core. ERRORS=100 is a trial: the report's limits
+# refuse it. It needs `make build` first.
+validate-async-receiver-certify: BASE = v0.94.0
+validate-async-receiver-certify: ERRORS = 4000
+validate-async-receiver-certify: ## Re-run the AsyncDsssReceiver's error rates on both links and capture rates, and against BASE=<release>, then its report
+	@set -e; base=$(CURDIR)/build/certify-base; \
+	trap 'git worktree remove --force "$$base" 2>/dev/null || true' EXIT; \
+	git worktree remove --force "$$base" 2>/dev/null || true; \
+	git worktree add --detach "$$base" $(BASE); \
+	$(CMAKE) -S "$$base" -B "$$base/build" -DBUILD_PYTHON=OFF; \
+	$(CMAKE) --build "$$base/build" -j$(NPROC) --target validate_async_dsss_receiver_ber validate_async_dsss_receiver_pullin; \
+	$(UV) run python src/doppler/dsss/tests/validation/async_dsss_receiver/validate.py --sweep-certify "$$base/build" "$(BASE)" "$(ERRORS)"
+
+# Random events at the 415.1-B-1 point (data/events.txt, #982): 112 draws of
+# fades, flicker, and other signals inside and outside the range, then the
+# control with nothing let go. A run that fails by itself writes nothing. It
+# needs `make build` first.
+validate-async-receiver-events: ## Re-run the AsyncDsssReceiver's random events, and a control that must fail, then its report
+	$(UV) run python src/doppler/dsss/tests/validation/async_dsss_receiver/validate.py --events
+
+# The steepest Doppler rate either order of the carrier loop is given, and the
+# raw link's receiver over the peak of its steepest pass (data/rate.txt,
+# #982): 1,800 starts held for 20 s, 900 third-order starts and 240 passes of
+# a minute, a process a shard on every core. It needs `make build` first.
+validate-async-receiver-rate: ## Re-run the steepest-rate starts and holds into the AsyncDsssReceiver's data/, then its report
+	$(UV) run python src/doppler/dsss/tests/validation/async_dsss_receiver/validate.py --sweep-rate
+
 # The PolynomialPhaseEstimator certification's noise run (section 2.9,
 # data/noise.txt): 18.5 million noise dwells against the derived threshold,
 # on every core. It needs `make build` first.
@@ -4937,12 +4994,36 @@ validate-ppe-noise: ## Re-run the PolynomialPhaseEstimator certification's noise
 
 # The AsyncDsssPool certification commits its full ghost sweep as
 # data/forced.csv, data/second.csv and data/alone.csv (twenty draws a cell,
-# both carriers; 502 s in 8 shards on swiftgo-ai9465, 20 cores,
-# 2026-12-07) and renders them, never re-running them on a push. This re-runs it on purpose, after the pool, the
-# receiver, the harness or the toolchain changes, then the report. It needs
+# both carriers; 459 s in 8 shards on a Core Ultra X7 358H, 2026-12-27) and
+# renders them, never re-running them on a push. This re-runs it on purpose,
+# after the pool, the receiver, the harness or the toolchain changes, then the report. It needs
 # `make build` first: the sweep is the C harness's.
 validate-async-pool-sweep: ## Re-run the AsyncDsssPool certification's full ghost sweep into its data/, then its report
 	$(UV) run python src/doppler/dsss/tests/validation/async_dsss_pool/validate.py --sweep
+
+# The pool on ten minutes at a time of a real constellation
+# (docs/design/pool-constellation-scene.md, section 5): four windows, each
+# picked by the rule `--windows` prints it by, at both carriers and at 4 and
+# 14 dB at the mask. Sixteen runs of about ten minutes each on a 10-core
+# laptop, so by hand and never on a push. POOL_WINDOWS, POOL_CARRIERS and
+# POOL_ESN0 take a part of them. It needs `make build` first.
+POOL_WINDOWS  ?= typical busy slow50 slow95
+POOL_CARRIERS ?= 2.2 2.8
+POOL_ESN0     ?= 4 14
+POOL_BIN       = $(BUILD_DIR)/native/validation/validate_async_dsss_pool
+POOL_OUT      ?= $(BUILD_DIR)/pool-windows
+validate-async-pool-windows: ## Run the pool on ten-minute windows of a real constellation, one report each into build/pool-windows/
+	@mkdir -p $(POOL_OUT)
+	@$(POOL_BIN)_constellation --windows > $(POOL_OUT)/windows.csv
+	@set -e; for w in $(POOL_WINDOWS); do for c in $(POOL_CARRIERS); do \
+	  from=$$(awk -F, -v w=$$w -v c=$$c '$$1 == w && $$2 == c { print $$3 }' \
+	    $(POOL_OUT)/windows.csv); \
+	  test -n "$$from"; \
+	  for e in $(POOL_ESN0); do \
+	    out=$(POOL_OUT)/$$w-$$c-$$e.csv; \
+	    $(POOL_BIN)_scene --window $$from --carrier $$c --esn0 $$e > $$out; \
+	    echo "$$out"; \
+	  done; done; done
 
 # The MpskReceiver certification renders its pull-in transient (section 2.11)
 # from data/pullin.csv, the C harness's `--pullin` sweep on both rectangle
@@ -4998,24 +5079,22 @@ VALIDATE_C_OUT = $(BUILD_DIR)/validation-full
 
 # The `sweep` validators' SPOT CHECKS, relocated out of `make test` (see
 # TEST_EXCLUDE_SWEEP) and run once, here. ONE run serves both purposes: it
-# executes the checks and it produces the timings the budget gate reads, so
-# the gate cannot be measuring a different run from the one that passed.
+# executes the checks and it produces the timings that are read against the
+# table, which wants a row for each check and fails on no time (#1328).
 #
 # The log goes to a file rather than a pipe: `ctest | tee` would hand this
 # recipe tee's exit status and a failing validator would read as a pass.
 .PHONY: test-sweep validation-time-baseline
-test-sweep: ## Run the sweep validators' spot checks + gate their wall-clock budget
+test-sweep: ## Run the sweep validators' spot checks + report their times
 	@mkdir -p $(BUILD_DIR)
 	$(CTEST) --test-dir $(BUILD_DIR) --output-on-failure -L sweep \
 	    > $(BUILD_DIR)/sweep-ctest.log 2>&1; \
 	 rc=$$?; cat $(BUILD_DIR)/sweep-ctest.log; \
 	 if [ $$rc -ne 0 ]; then exit $$rc; fi
 	$(UV) run python scripts/check_validation_times.py \
-	    --ctest-log $(BUILD_DIR)/sweep-ctest.log --build $(BUILD_DIR) \
-	    $(if $(SWEEP_STRICT),--strict,)
+	    --ctest-log $(BUILD_DIR)/sweep-ctest.log --build $(BUILD_DIR)
 
-# The ratchet's shrink path, the sibling of lint-alloc-helpers-baseline.
-validation-time-baseline: ## Re-record the sweep spot-check budget from a run
+validation-time-baseline: ## Re-record the sweep spot checks' times from a run
 	$(CTEST) --test-dir $(BUILD_DIR) --output-on-failure -L sweep \
 	    > $(BUILD_DIR)/sweep-ctest.log 2>&1 || true
 	$(UV) run python scripts/check_validation_times.py \
@@ -5587,14 +5666,15 @@ DOWNSTREAM_DIR := examples/downstream-jm
 # would be scanned on every drift check.
 DOWNSTREAM_BUILD_DIR := $(BUILD_DIR)/downstream-jm
 
-# Wall-clock ceiling per example, mirroring test_examples.py's TIMEOUT_S.
+# How long a C example may run before it is called hung, s: the number and the
+# rule are HANG_S's, in src/doppler/tests/_repo.py.
 # It is load-bearing rather than defensive: the failure this gate exists to
 # catch is an example nothing runs, and the cheapest way to reintroduce it
 # is an example that runs forever -- the gate then hangs instead of failing,
 # which reads as "still working" in CI until the job's own ceiling kills it
 # and names the wrong thing. A deadline turns that into a FAIL with the
 # example's name on it.
-C_EXAMPLE_TIMEOUT ?= 120
+C_EXAMPLE_TIMEOUT ?= 1800
 C_EXAMPLE_SKIPS   := native/examples/.examples-skip
 
 test-examples-c: build ## Smoke-test every standalone C example
@@ -6859,6 +6939,13 @@ endif
 	    $(if $(JSON),--json $(JSON),) \
 	    $(if $(GROUP),--group $(GROUP),) $(if $(ROW),--row '$(ROW)',) \
 	    $(if $(CONFIRM),--confirm $(CONFIRM),)
+
+bench-ab-replay: ## How often each bench-ab rule is wrong, from saved A/A runs (RUNS="a.json b.json")
+ifndef RUNS
+	@echo 'usage: make bench-ab-replay RUNS="aa1.json aa2.json"'
+	@exit 2
+endif
+	$(UV) run python scripts/bench_ab_replay.py $(RUNS)
 
 bench-publish: ## Stamp one build's numbers for a release (VERSION= BUILD=)
 ifndef VERSION

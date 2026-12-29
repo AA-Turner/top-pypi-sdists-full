@@ -94,6 +94,7 @@ from bitfab.graders import (
     GraderVerdictSource,
     GraderVerdictUpdate,
 )
+from bitfab.invariants import Invariant, InvariantsClient
 from bitfab.labels import (
     HumanLabelOutcome,
     LabelAction,
@@ -372,6 +373,8 @@ __all__ = [
     "HumanLabelUpdate",
     "HumanVerdictOutcome",
     "HumanVerdictUpdate",
+    "Invariant",
+    "InvariantsClient",
     "Justification",
     "JustificationSpan",
     "LabelAction",

@@ -167,10 +167,12 @@ STATE_WORDS = {
 #: A client's `NOT_CHECKED` reason while its own question to the repository is still open.
 CHECK_PENDING = "not checked yet"
 
+#: A way out that commits nothing, as `make_agent_fix` finds it in a fix.
+_IF_ELSEWHERE = ". If git has it elsewhere, run "
 #: The states that warn until fixed, each with what fixes it. `{here}` records the code again from its folder, `{named}`
 #: names a commit that is somewhere else.
 _FIXES = {
-    NOT_TRACKED: "commit and push the code, then run {here} in its folder. If git has it elsewhere, run {named}",
+    NOT_TRACKED: "commit and push the code, then run {here} in its folder" + _IF_ELSEWHERE + "{named}",
     NOT_PUSHED: "push the commit, then run {here} in that folder",
     GIT_UNREADABLE: "make git work there, then run {here} in that folder. If git has the code elsewhere, run {named}",
     DIFFERS: "commit and push the code that ran, then run {named} with that commit",
@@ -189,11 +191,12 @@ _FIX_HELD = (
     "`probe run allow-file {run} {path} --skip`"
 )
 #: The same where other changes are missing too.
-_FIX_HELD_AND_OTHERS = "commit and push the other changes, then run {here} in that folder. Then, " + _FIX_HELD
+_THEN_HELD = ". Then, "
+_FIX_HELD_AND_OTHERS = "commit and push the other changes, then run {here} in that folder" + _THEN_HELD + _FIX_HELD
 #: `NOT_TRACKED` with a reason. No `git add .`: it would add a `.env` git was never told to ignore.
 _ADD_FILES = (
-    '`git add` the code files, `git commit -m "add code"` and `git push`, then run {here} in that folder. If git has it '
-    "elsewhere, run {named}"
+    '`git add` the code files, `git commit -m "add code"` and `git push`, then run {here} in that folder'
+    + _IF_ELSEWHERE + "{named}"
 )
 #: In a `CHANGES_NOT_SAVED` reason: a file git never had, so often data nobody wants in it.
 NEW_FILE_OVER_1_MB = "new file over 1 MB"
@@ -217,8 +220,10 @@ GIT_TIMEOUT = "timeout"
 #: A changed file's `not_saved`: it was read later than the run's start, and its time says that it may have changed since.
 CHANGED_AFTER_START = "changed after the start"
 #: The folder holds other code by now: recording it as it is would say that this ran.
-_FIX_CHANGED_AFTER_START = "put back the code that ran, commit and push it, then run {here} in that folder"
-_FIX_NEW_LARGE_FILE = "commit and push the changes, or list the data in `.probeignore`, then run {here} in that folder"
+_PUT_BACK = "put back the code that ran, "
+_FIX_CHANGED_AFTER_START = _PUT_BACK + "commit and push it, then run {here} in that folder"
+_OR_IGNORE = ", or list the data in `.probeignore`"
+_FIX_NEW_LARGE_FILE = f"commit and push the changes{_OR_IGNORE}, then run {{here}} in that folder"
 #: The same for a commit named by hand: there may be no folder to run anything in.
 _FIXES_BY_HAND = {
     NOT_PUSHED: "push the commit, then run {named} again",
@@ -227,6 +232,12 @@ _FIXES_BY_HAND = {
 #: The same where the run has a commit, so what git could not read is a submodule: no commit named here says what it was.
 _FIX_UNREADABLE_SUBMODULE = "make git work there, then run {here} in that folder"
 WARNING_STATES = frozenset(_FIXES)
+#: `make_agent_fix`: a fix that commits or pushes. "If you may not", never "If not": a fix can end with an "If" of its own.
+_ASKS_AGENT = "if you may commit and push here, "
+_IF_AGENT_MAY = _ASKS_AGENT + "{fix}. If you may not, tell the researcher"
+_PUSHES = re.compile(r"\bpush\b")
+#: A name in a `probe` command is no instruction: a run or a file may be called `push`.
+_PROBE_COMMAND = re.compile(r"`probe [^`]*`")
 #: The longest named command a fix spells out; a longer one says URL and SHA.
 _MAX_NAMED_CHARS = 200
 _PLAIN_REMOTE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._~%+@:/-]*")
@@ -597,6 +608,35 @@ def describe_code_fix(
     return fix.replace("{here}", f"`{command}`").replace("{named}", f"`{command} {words or '--repo URL --commit SHA'}`") if fix else None
 
 
+def make_agent_fix(fix: str) -> str:
+    """`describe_code_fix`'s answer as an agent is told it: one that commits or pushes only where the agent may. What
+    commits nothing is outside that condition: a held file's commands and `.probeignore` before it, the commit git has
+    elsewhere after it. One told so already stays as it is."""
+    instructions = _PROBE_COMMAND.sub("", fix)
+    if _ASKS_AGENT in instructions or not _PUSHES.search(instructions):
+        return fix
+    changes, _, held = fix.partition(_THEN_HELD)
+    changes, or_else, named = changes.partition(_IF_ELSEWHERE)
+    if held and changes.startswith(_PUT_BACK):
+        changes, held = changes.removeprefix(_PUT_BACK), f"{_PUT_BACK}then {held}"
+    ignore = "list the data in `.probeignore`, or " if _OR_IGNORE in changes else ""
+    may = _IF_AGENT_MAY.format(fix=changes.replace(f"{_OR_IGNORE}, then", "; then", 1))  # both ways out end with the save
+    return (held + _THEN_HELD if held else "") + ignore + may + or_else + named
+
+
+def make_agent_record(record: Any) -> Any:
+    """A run, its check or its reproduction record as the server answers it, with its `code_state.fix` as an agent is told
+    it (`make_agent_fix`). The server's own answer stays in the words the dashboard shows a person."""
+    if not isinstance(record, dict):
+        return record
+    if isinstance(record.get("run"), dict):
+        return {**record, "run": make_agent_record(record["run"])}
+    state = record.get("code_state")
+    if not isinstance(state, dict) or not isinstance(state.get("fix"), str):
+        return record
+    return {**record, "code_state": {**state, "fix": make_agent_fix(state["fix"])}}
+
+
 def _has_late_file(code: Mapping[str, Any] | None) -> bool:
     return any(CHANGED_AFTER_START in str(file["not_saved"]) for file in list_files_left_out(code))
 
@@ -623,9 +663,9 @@ def _build_held_fix(run_ref: str, reason: str | None, code: Mapping[str, Any] | 
     path = _quote_path(held[0].get("path")) if len(held) == 1 else None
     fix = _FIX_HELD if is_all else _FIX_HELD_AND_OTHERS
     if NEW_FILE_OVER_1_MB in said:
-        fix = fix.replace("the other changes,", "the other changes, or list the data in `.probeignore`,")
+        fix = fix.replace("the other changes,", f"the other changes{_OR_IGNORE},")
     if _has_late_file(code):
-        fix = "put back the code that ran, " + fix
+        fix = _PUT_BACK + fix
     return fix.replace("{file}", "the file" if len(held) == 1 else "a file").replace("{run}", run_ref).replace("{path}", path or "PATH")
 
 

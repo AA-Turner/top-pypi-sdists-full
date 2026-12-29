@@ -475,6 +475,7 @@ class DrainPass(_DrainPassParts):
             self._needs_newer_sdk(op, lane)
             or self._is_close_held(op, lane)
             or self._is_close_behind_an_upload(op, lane)
+            or self._is_behind_a_close(op, lane)
         ):
             return True
         self.journal._scan_forget(path.name)  # attempted: read it fresh next pass
@@ -551,6 +552,7 @@ class DrainPass(_DrainPassParts):
         report = self.report
         journal._ensure()
         before, marks = _read_generation(journal), _read_queue_marks(journal)
+        journal.failed_run_finder.read_new_letters(journal.status_file)
         recounted = journal._count_queue(self.known)  # fills `known`, so a recount under the lock parses only new ops
         with file_lock(journal.append_lock):
             # Merged with what is on disk NOW, under the append lock: a `probe login` during

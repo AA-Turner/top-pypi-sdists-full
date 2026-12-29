@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from shipmill import status as shipmill_status
+from shipmill.commands import status
+from shipmill.commands.status import Row
 from shipmill.domain.gate.watch_row import WatchRow
-from shipmill.github import OpenMilestone
-from shipmill.status import Row
+from shipmill.domain.release.hub_items import OpenMilestone
 
 from .conftest import Repos, at_day
 from .test_milestone_rollover_status import CLOSE, CREATE, MISSING, RELEASED
@@ -36,13 +36,13 @@ MISSING_ITEM = {
 
 
 def test_s068_9_the_watch_lists_the_released_and_missing_rows_from_shipmill_milestones(
-    repos: Repos, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    repos: Repos, tmp_path: Path
 ) -> None:
     repo, _ = repos.after(tmp_path, stable_released)
     repo.github.open = [OpenMilestone(3, "1.1.0", 0)]
     on_github(repo)
     ws = watch_state()
-    released, missing = ws.milestone_rows(milestones(repo, at_day(6), capsys, "--json"))
+    released, missing = ws.milestone_rows(milestones(repo, at_day(6), "--json"))
     assert released.json() == {
         "state": "MILESTONE_RELEASED",
         "subject": "1.1.0",
@@ -86,8 +86,8 @@ def test_s068_9_status_says_the_close_waits_and_lists_the_create_on_its_mileston
         Row("MILESTONE_RELEASED", "1.1.0", "d", False, fix=CLOSE),
         Row("MILESTONE_MISSING", "1.1.1", "d", False, fix=CREATE),
     ]
-    assert "MILESTONE_RELEASED" in shipmill_status.YOURS_ROWS  # the verdict waits on the close
-    assert "MILESTONE_MISSING" not in shipmill_status.YOURS_ROWS  # the create is no reason for it
+    assert "MILESTONE_RELEASED" in status.YOURS_ROWS  # the verdict waits on the close
+    assert "MILESTONE_MISSING" not in status.YOURS_ROWS  # the create is no reason for it
     shown = lines(facts(*parsed))
     assert "  milestone      MILESTONE_RELEASED 1.1.0: d" in shown
     assert "  milestone      MILESTONE_MISSING 1.1.1: d" not in shown  # the label is on the first only

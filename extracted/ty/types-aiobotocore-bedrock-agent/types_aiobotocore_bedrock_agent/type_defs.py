@@ -46,6 +46,7 @@ from .literals import (
     EmbeddingDataTypeType,
     EmbeddingModelTypeType,
     EnabledOrDisabledStateType,
+    FieldTypeType,
     FlowConnectionTypeType,
     FlowNodeInputCategoryType,
     FlowNodeIODataTypeType,
@@ -82,9 +83,11 @@ from .literals import (
     RetrievalInstructionFieldNameType,
     RetrievalInstructionLastTransitionStatusType,
     RetrievalInstructionStatusType,
+    SearchableStatusType,
     SharePointAuthTypeType,
     SortOrderType,
     TypeType,
+    UserContextModeForRetrievalType,
     VpcConfigurationStatusType,
     VpcProtocolType,
     VpcResolutionModeType,
@@ -397,6 +400,7 @@ __all__ = (
     "MetadataAttributeValueTypeDef",
     "MetadataConfigurationForRerankingOutputTypeDef",
     "MetadataConfigurationForRerankingTypeDef",
+    "MetadataConfigurationTypeDef",
     "MismatchedNodeInputTypeFlowValidationDetailsTypeDef",
     "MismatchedNodeOutputTypeFlowValidationDetailsTypeDef",
     "MissingConnectionConfigurationFlowValidationDetailsTypeDef",
@@ -560,6 +564,7 @@ __all__ = (
     "TransformationFunctionTypeDef",
     "TransformationLambdaConfigurationTypeDef",
     "TransformationTypeDef",
+    "TrustedIdentitySourceTypeDef",
     "UnfulfilledNodeInputFlowValidationDetailsTypeDef",
     "UnknownConnectionConditionFlowValidationDetailsTypeDef",
     "UnknownConnectionSourceFlowValidationDetailsTypeDef",
@@ -774,6 +779,11 @@ class CreateFlowVersionRequestTypeDef(TypedDict):
     flowIdentifier: str
     description: NotRequired[str]
     clientToken: NotRequired[str]
+
+
+class TrustedIdentitySourceTypeDef(TypedDict):
+    identityStoreArn: NotRequired[str]
+    identityProviderArn: NotRequired[str]
 
 
 class CreatePromptVersionRequestTypeDef(TypedDict):
@@ -1392,6 +1402,16 @@ class KnowledgeBaseSummaryTypeDef(TypedDict):
     status: KnowledgeBaseStatusType
     updatedAt: datetime
     description: NotRequired[str]
+
+
+MetadataConfigurationTypeDef = TypedDict(
+    "MetadataConfigurationTypeDef",
+    {
+        "name": str,
+        "type": FieldTypeType,
+        "searchability": SearchableStatusType,
+    },
+)
 
 
 class PaginatorConfigTypeDef(TypedDict):
@@ -3835,6 +3855,9 @@ class KnowledgeBaseTypeDef(TypedDict):
     description: NotRequired[str]
     storageConfiguration: NotRequired[StorageConfigurationTypeDef]
     failureReasons: NotRequired[list[str]]
+    metadataConfigurations: NotRequired[list[MetadataConfigurationTypeDef]]
+    userContextModeForRetrieval: NotRequired[UserContextModeForRetrievalType]
+    trustedIdentitySources: NotRequired[list[TrustedIdentitySourceTypeDef]]
 
 
 KnowledgeBaseConfigurationUnionTypeDef = Union[
@@ -3936,6 +3959,8 @@ class CreateKnowledgeBaseRequestTypeDef(TypedDict):
     clientToken: NotRequired[str]
     description: NotRequired[str]
     storageConfiguration: NotRequired[StorageConfigurationTypeDef]
+    userContextModeForRetrieval: NotRequired[UserContextModeForRetrievalType]
+    trustedIdentitySources: NotRequired[Sequence[TrustedIdentitySourceTypeDef]]
     tags: NotRequired[Mapping[str, str]]
 
 
@@ -3946,6 +3971,9 @@ class UpdateKnowledgeBaseRequestTypeDef(TypedDict):
     knowledgeBaseConfiguration: KnowledgeBaseConfigurationUnionTypeDef
     description: NotRequired[str]
     storageConfiguration: NotRequired[StorageConfigurationTypeDef]
+    metadataConfigurations: NotRequired[Sequence[MetadataConfigurationTypeDef]]
+    userContextModeForRetrieval: NotRequired[UserContextModeForRetrievalType]
+    trustedIdentitySources: NotRequired[Sequence[TrustedIdentitySourceTypeDef]]
 
 
 class PromptFlowNodeConfigurationOutputTypeDef(TypedDict):

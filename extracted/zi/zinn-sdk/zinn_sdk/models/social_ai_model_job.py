@@ -24,6 +24,11 @@ class SocialAiModelJob:
         use_credits_when_key_fails (bool):
         selected (None | SocialAiModelOffer):
         options (list[SocialAiModelOffer]):
+        google_review_model (None | str): The model that writes reply suggestions for Google reviews when credits pay,
+            if it
+            is not the selected one: on credits a review only goes to an AI provider with a
+            confirmed no-training setting. `null` when the selected model answers them itself;
+            an empty string when our default model does. Always `null` for `hashtags` and `image`.
     """
 
     job: SocialAiModelJobJob
@@ -31,6 +36,7 @@ class SocialAiModelJob:
     use_credits_when_key_fails: bool
     selected: None | SocialAiModelOffer
     options: list[SocialAiModelOffer]
+    google_review_model: None | str
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -53,6 +59,9 @@ class SocialAiModelJob:
             options_item = options_item_data.to_dict()
             options.append(options_item)
 
+        google_review_model: None | str
+        google_review_model = self.google_review_model
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -62,6 +71,7 @@ class SocialAiModelJob:
                 "use_credits_when_key_fails": use_credits_when_key_fails,
                 "selected": selected,
                 "options": options,
+                "google_review_model": google_review_model,
             }
         )
 
@@ -100,12 +110,20 @@ class SocialAiModelJob:
 
             options.append(options_item)
 
+        def _parse_google_review_model(data: object) -> None | str:
+            if data is None:
+                return data
+            return cast(None | str, data)
+
+        google_review_model = _parse_google_review_model(d.pop("google_review_model"))
+
         social_ai_model_job = cls(
             job=job,
             choice=choice,
             use_credits_when_key_fails=use_credits_when_key_fails,
             selected=selected,
             options=options,
+            google_review_model=google_review_model,
         )
 
         social_ai_model_job.additional_properties = d

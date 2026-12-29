@@ -68,6 +68,9 @@ class UptimeMonitorDetail:
             Destinations are re-checked when an alert is sent: one deleted, unverified or muted since is not sent to.
             `email` false skips the member e-mail (never the in-app copy) only while at least one listed destination is
             healthy; if none is when the alert is sent, the e-mail goes out after all.
+        site_deleted (bool | Unset): True when we stopped this monitor because its site was deleted. Its history is
+            kept, it is left out of reports and status pages, and it resumes if the site is restored. Setting `enabled` to
+            true watches the address again without the site.
         site_id (None | Unset | UUID): Set only when the address happens to be one of this organisation's own sites.
             Navigation only — the monitor works identically without it, and must, because the product exists to watch
             addresses we do not host.
@@ -119,6 +122,7 @@ class UptimeMonitorDetail:
     fast_checks: bool | Unset = UNSET
     escalation: None | Unset | UptimeEscalation = UNSET
     alerts: UptimeAlertRouting | Unset = UNSET
+    site_deleted: bool | Unset = UNSET
     site_id: None | Unset | UUID = UNSET
     last_result_at: datetime.datetime | None | Unset = UNSET
     last_up_at: datetime.datetime | None | Unset = UNSET
@@ -211,6 +215,8 @@ class UptimeMonitorDetail:
         alerts: dict[str, Any] | Unset = UNSET
         if not isinstance(self.alerts, Unset):
             alerts = self.alerts.to_dict()
+
+        site_deleted = self.site_deleted
 
         site_id: None | str | Unset
         if isinstance(self.site_id, Unset):
@@ -354,6 +360,8 @@ class UptimeMonitorDetail:
             field_dict["escalation"] = escalation
         if alerts is not UNSET:
             field_dict["alerts"] = alerts
+        if site_deleted is not UNSET:
+            field_dict["site_deleted"] = site_deleted
         if site_id is not UNSET:
             field_dict["site_id"] = site_id
         if last_result_at is not UNSET:
@@ -497,6 +505,8 @@ class UptimeMonitorDetail:
             alerts = UNSET
         else:
             alerts = UptimeAlertRouting.from_dict(_alerts)
+
+        site_deleted = d.pop("site_deleted", UNSET)
 
         def _parse_site_id(data: object) -> None | Unset | UUID:
             if data is None:
@@ -718,6 +728,7 @@ class UptimeMonitorDetail:
             fast_checks=fast_checks,
             escalation=escalation,
             alerts=alerts,
+            site_deleted=site_deleted,
             site_id=site_id,
             last_result_at=last_result_at,
             last_up_at=last_up_at,

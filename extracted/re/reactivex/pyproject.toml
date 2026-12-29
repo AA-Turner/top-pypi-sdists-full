@@ -1,6 +1,6 @@
 [project]
 name = "reactivex"
-version = "6.1.2"
+version = "6.2.0"
 description = "ReactiveX (Rx) for Python"
 authors = [{ name = "Dag Brattli", email = "dag@brattli.net" }]
 requires-python = ">= 3.11, < 4.0"
@@ -35,14 +35,25 @@ test = [
     "pytest>=8.4.1,<10",
     "coverage>=6.3.2,<8",
     "pytest-xdist>=3.8.0,<4",
-    "ruff>=0.17.7,<1",
-    "pyrefly==1.5.2",
+    "ruff>=0.17.8,<1",
+    "pyrefly==1.5.3",
     "coveralls>=4.0.2,<5",
     "pre-commit>=4.3.0,<5",
 ]
+# The build backend, locked so that uv.lock pins it by hash. Editable installs need editables.
+build = [
+    "hatchling>=1.33.0,<2",
+    "editables>=0.5,<1",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
 
 [tool.uv]
-default-groups = ["test"]
+default-groups = ["test", "build"]
+# Build with the locked "build" group instead of resolving hatchling afresh each time.
+no-build-isolation-package = ["reactivex"]
 
 [tool.hatch.build.targets.sdist]
 include = [
@@ -55,10 +66,6 @@ include = [
     "reactivex",
     "reactivex/py.typed",
 ]
-
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
 
 [tool.ruff]
 line-length = 88

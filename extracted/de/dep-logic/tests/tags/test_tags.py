@@ -105,6 +105,21 @@ def test_check_wheel_tags():
     ]
 
 
+def test_musllinux_wheel_compatibility():
+    env = EnvSpec.from_spec("==3.12", "alpine", "cpython")
+    current = env.wheel_compatibility("demo-1.0-cp312-cp312-musllinux_1_2_x86_64.whl")
+    older = env.wheel_compatibility("demo-1.0-cp312-cp312-musllinux_1_1_x86_64.whl")
+    oldest = env.wheel_compatibility("demo-1.0-cp312-cp312-musllinux_1_0_x86_64.whl")
+
+    assert current is not None
+    assert older is not None
+    assert oldest is not None
+    assert current > older > oldest
+    assert (
+        env.wheel_compatibility("demo-1.0-cp312-cp312-musllinux_1_3_x86_64.whl") is None
+    )
+
+
 @pytest.mark.parametrize(
     "left,right,expected",
     [
@@ -149,6 +164,16 @@ def test_check_wheel_tags():
             EnvCompatibility.INCOMPATIBLE,
         ),
         (
+            EnvSpec.from_spec(">=3.9", "mingw_x86_64"),
+            EnvSpec.from_spec("==3.12.*", "linux_x86_64"),
+            EnvCompatibility.INCOMPATIBLE,
+        ),
+        (
+            EnvSpec.from_spec(">=3.9", "mingw_x86_64"),
+            EnvSpec.from_spec("==3.12.*", "mingw_x86_64"),
+            EnvCompatibility.LOWER_OR_EQUAL,
+        ),
+        (
             EnvSpec.from_spec(">=3.9", "macos_x86_64", "cpython"),
             EnvSpec.from_spec("<3.10", "macos_10_9_x86_64", "cpython"),
             EnvCompatibility.HIGHER,
@@ -164,14 +189,22 @@ def test_env_spec_comparison(left, right, expected):
     assert left.compare(right) == expected
 
 
-@pytest.mark.parametrize("release,arch", [("7.6", "x86_64"), ("7.5", "aarch64")])
-def test_openbsd_env_spec_roundtrip(release, arch):
-    platform = f"openbsd_{release}_{arch}"
+@pytest.mark.parametrize(
+    "platform,tag",
+    [
+        ("openbsd_7.6_x86_64", "openbsd_7_6_x86_64"),
+        ("openbsd_7.5_aarch64", "openbsd_7_5_aarch64"),
+        ("freebsd_14.1-RELEASE_x86_64", "freebsd_14_1_release_x86_64"),
+        ("netbsd_10.0_aarch64", "netbsd_10_0_aarch64"),
+        ("dragonfly_6.4_x86_64", "dragonfly_6_4_x86_64"),
+        ("haiku_1.0_x86_64", "haiku_1_0_x86_64"),
+    ],
+)
+def test_bsd_and_haiku_env_spec_roundtrip(platform, tag):
     original = EnvSpec.from_spec(">=3.10", platform=platform, implementation="cpython")
     assert original.platform is not None
-    assert original.platform.compatible_tags == [
-        f"openbsd_{release.replace('.', '_')}_{arch}"
-    ]
+    assert original.platform.compatible_tags == [tag]
+    assert original.wheel_compatibility(f"foo-1.0-py3-none-{tag}.whl") is not None
 
     serialized: dict[str, Any] = original.as_dict()
     assert serialized == {

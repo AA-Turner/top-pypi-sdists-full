@@ -19,11 +19,16 @@ on:
 # instrumented: CPython (from the container image), libqpdf and pikepdf._core
 # (both built here). See "ThreadSanitizer" in docs/references/debugging.md for
 # how to run the same thing locally.
+#
+# The JBIG2 decoder, which is written in Rust, is not instrumented: that needs a
+# nightly toolchain. Apart from its small C interface it is safe Rust, which
+# rules out data races, so what needs checking is how _core calls it, and _core
+# is instrumented.
 
 jobs:
   tsan:
     name: free-threaded CPython 3.14 with TSan
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     container:
       # A free-threaded CPython built with --with-thread-sanitizer, and the
@@ -45,12 +50,15 @@ jobs:
       CXXFLAGS: -fsanitize=thread -g
       LDFLAGS: -fsanitize=thread
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install build dependencies
         run: |
           apt-get update
-          apt-get install -y cmake libjpeg-dev wget
+          apt-get install -y cmake curl libjpeg-dev wget
+
+      - name: Install Rust
+        run: bash build-scripts/posix-install-rust.bash
 
       # The image manages its interpreter with pyenv, and pyenv honors the
       # .python-version file in this repository, which names a version the
@@ -84,7 +92,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .qpdf-cache
-          key: qpdf-tsan-${{ steps.compiler.outputs.id }}-${{ hashFiles('pyproject.toml', '.github/workflows/tsan.yml', 'build-scripts/posix-*.bash') }}
+          key: qpdf-tsan-${{ steps.compiler.outputs.id }}-${{ hashFiles('pyproject.toml', '.github/workflows/tsan.yml', 'build-scripts/posix-*.bash', 'build-scripts/qpdf.sha256') }}
 
       - name: Build qpdf with TSan
         run: |
@@ -102,11 +110,13 @@ jobs:
       # build, and scikit-build-core strips on install unless told not to;
       # either would leave TSan reporting bare addresses for pikepdf's frames.
       # A regular (non-editable) install is used, so the tests import the
-      # installed package rather than the source tree.
+      # installed package rather than the source tree. PIKEPDF_RUST=ON makes the
+      # build fail, rather than leave the JBIG2 decoder out, if Rust is missing.
       - name: Build and install pikepdf with TSan
         run: |
           python -m pip install --upgrade pip  # need pip>=25.1 for PEP 735 --group
           SKBUILD_CMAKE_BUILD_TYPE=RelWithDebInfo SKBUILD_INSTALL_STRIP=false \
+            SKBUILD_CMAKE_DEFINE=PIKEPDF_RUST=ON \
             python -m pip install --group test .
           cd / && python -c "import pikepdf, sys; print(pikepdf.__version__, pikepdf.__libqpdf_version__, 'GIL enabled:', sys._is_gil_enabled())"
 

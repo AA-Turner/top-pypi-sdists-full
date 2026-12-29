@@ -57,6 +57,7 @@ ListInvoicesProcessorTypeRequestBody = Literal[
     "stripe",
     "revenuecat",
     "quartz",
+    "aws",
 ]
 
 
@@ -137,6 +138,7 @@ ListInvoicesListProcessorType = Union[
         "stripe",
         "revenuecat",
         "quartz",
+        "aws",
     ],
     UnrecognizedStr,
 ]

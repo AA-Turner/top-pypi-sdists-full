@@ -118,6 +118,7 @@ if typing.TYPE_CHECKING:
     from .delete_webhook_endpoint_response_body import DeleteWebhookEndpointResponseBody
     from .destination_metadata import DestinationMetadata
     from .destination_metadata_destination import DestinationMetadataDestination
+    from .discord_info import DiscordInfo
     from .email_activity import EmailActivity
     from .email_activity_message import EmailActivityMessage
     from .email_event import EmailEvent
@@ -492,6 +493,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "DeleteWebhookEndpointResponseBody": ".delete_webhook_endpoint_response_body",
     "DestinationMetadata": ".destination_metadata",
     "DestinationMetadataDestination": ".destination_metadata_destination",
+    "DiscordInfo": ".discord_info",
     "EmailActivity": ".email_activity",
     "EmailActivityMessage": ".email_activity_message",
     "EmailEvent": ".email_event",
@@ -890,6 +892,7 @@ __all__ = [
     "DeleteWebhookEndpointResponseBody",
     "DestinationMetadata",
     "DestinationMetadataDestination",
+    "DiscordInfo",
     "EmailActivity",
     "EmailActivityMessage",
     "EmailEvent",

@@ -148,6 +148,7 @@ CONNECTION_KEYS = frozenset({'base_url', 'site', 'account', 'gateway', 'server',
                              # a tool call carrying its own share/root would walk straight out of the
                              # folder the owner configured, which is the whole authority of those cards.
                              'share', 'root', 'port', 'hostkey', 'private_key',
+                             'max_cost', 'task_budget',      # ...and what an Agent tools card lets a call and a task spend: his numbers, never the caller's
                              'vault',       # ...and an Obsidian card's folder: a call naming its own read any folder's notes as that card
 
                              '_card',       # a tracker's whole card, secret and all (trackers.connection) - only ever the saved one
@@ -975,7 +976,8 @@ def _lazy(module, fn):
 # check(cfg) -> the fields as they will go, each thing it names by NAME with its id (the card says the name, the write runs on the id). It
 # raises ValueError where the write cannot happen as asked (a vendor the books do not have): the agent is answered with that, and no card
 # stands. A check that cannot reach its system says nothing either way - the card stands as asked. A new write executor adds its own here
-CHECKS = {t: _lazy('quickbooks', 'check') for t in ('quickbooks_bill', 'quickbooks_expense')}
+CHECKS = {**{t: _lazy('quickbooks', 'check') for t in ('quickbooks_bill', 'quickbooks_expense')}, **{apiwrites.rtype(t): apiwrites.checker(t) for t in apiwrites.types()},
+          **{f'{p}_call': agentmarket.check(p) for p in agentmarket.PROVIDERS}}
 def checked(store, p: dict) -> dict:
     "`p` (a run_tool proposal) as its system's own check reads it; `p` itself where its type declares none or the system cannot be read now."
     if not (fn := CHECKS.get(str(p.get('type') or ''))): return p
@@ -1109,7 +1111,7 @@ REGISTRY = {'sqlite': run_sqlite, 'mssql': run_mssql, 'database': run_database,
             # the strategy screen: conditions in config, only the matches out (markets.py)
             'markets_screen': _lazy('markets', 'run_markets_screen'),
             # the semantic layer over the ERP: a number that was PROVED, and the check that keeps it proved
-            'metric': run_metric, 'metric_check': run_metric_check,
+            'metric': run_metric, 'metric_check': run_metric_check, 'connection': _lazy('channels', 'run_connection'),
             'rss': run_rss, 'digest': run_digest, 'evening_inbox': run_evening_inbox,
             'automate': run_automate, 'assistant': run_assistant, 'taskuary': run_taskuary,
             # a dashboard's own reads: Taskuary's tables as rows, and the dashboard itself (its sources, run and kept - dashboards.py)
@@ -1202,7 +1204,7 @@ def _connector(store, typ, connector_id=None, with_secret=False):
 def runs_on(c: dict, typ: str) -> bool:
     "Is `c` a card executor type `typ` runs on: its own, or - for an MCP call - a vendor's MCP server Taskuary holds the sign-in to (remotemcp)."
     from .remotemcp import MCPS
-    return (c or {}).get('Type') == typ or typ == 'mcp' and (c or {}).get('Type') in MCPS
+    return typ == 'connection' or (c or {}).get('Type') == typ or typ == 'mcp' and (c or {}).get('Type') in MCPS
 
 
 def mcp_connection(store, connector_id=None) -> dict:
@@ -1211,20 +1213,32 @@ def mcp_connection(store, connector_id=None) -> dict:
     return remotemcp.connection(store, connector_id) if connector_id else {}
 
 
+def tool_choices(store, t: str, tid=None) -> list:
+    """The cards an agent's call to tool `t` may run on: on, a tool, and its task's to use (workstreams.may_use) - its own profile's first (the
+    owner, 2026-12-28: "first use the one from same profile of course"), then the untagged ones."""
+    from .store import roles_of
+    from .workstreams import may_use, own_first
+    live = [c for c in store.connectors_by_type(card_of(t)) if c.get('Active') and 'tool' in roles_of(c)]
+    if len(live) < 2 or not tid: return live
+    return own_first(store, tid, [c for c in live if may_use(store, tid, c['ConnectorId'])]) or live
+
+
 def tool_card(store, t: str, connector_id=None, tid=None):
     """THE card an agent's call to tool `t` runs on: the one it names (None when that number is no card), else the one of its type that
     is on and a tool - never the first row, which read one company's books as another's, or refused "not an agent tool" beside the
     card that is one. With none such, the first of the type, for the refusal that says why; ValueError naming them when several are.
     `tid`: the task whose agent calls - of several, the ones its task may use (workstreams.may_use): a card for each profile is no choice."""
-    from .store import roles_of
-    from .workstreams import may_use
+    from .workstreams import of_task, tagger
     if connector_id not in (None, ''): return store.get_connector(int(connector_id))
-    rows = store.connectors_by_type(card_of(t))
-    live = [c for c in rows if c.get('Active') and 'tool' in roles_of(c)]
-    if len(live) > 1: live = [c for c in live if may_use(store, tid, c['ConnectorId'])] or live
+    rows, live = store.connectors_by_type(card_of(t)), tool_choices(store, t, tid)
+    if len(live) > 1 and tid and (mine := of_task(store, int(tid))):
+        tag = tagger(store); live = [c for c in live if tag(c['ConnectorId']) == mine] or live
     if len(live) > 1:
-        raise ValueError(f'{len(live)} {card_of(t)} connections are agent tools - say which with connector_id: '
-                         + ', '.join(f"{c.get('Name') or c['Type']} ({c['ConnectorId']})" for c in live))
+        # ...its way on names the field it lacked: the example call it was answered with lacked it too, so a copy of it was refused again
+        from .agenttools import refusal
+        from .docsync import choices
+        raise ValueError(refusal(f'{len(live)} {card_of(t)} connections are agent tools, and the call named none',
+                                 f'make the same call with connector_id: {choices(live)}'))
     return live[0] if live else (rows[0] if rows else None)
 
 
@@ -1492,7 +1506,7 @@ CONNECTION_OF = {**{t: _zoho_connection for t in ('zoho_monthly_invoices', 'zoho
 # run_due_reports runs these FIRST for that reason, so keep the two uses of this list together.
 # What any call reads with no card: Taskuary's own certified figures (semantic.py), facts every agent is told to fetch with run_system
 OWN_RECORDS = ('metric', 'metric_check')
-STORE_BACKED = ('onedrive_save', 'taskuary', 'taskuary_data', 'dashboard', 'digest', 'evening_inbox', 'automate', 'assistant', 'agent', 'calendar', 'kb_search', 'kb_reindex', 'kb_add',
+STORE_BACKED = ('connection', 'onedrive_save', 'taskuary', 'taskuary_data', 'dashboard', 'digest', 'evening_inbox', 'automate', 'assistant', 'agent', 'calendar', 'kb_search', 'kb_reindex', 'kb_add',
                 'metric', 'metric_check', 'handbook_search', 'handbook_write', 'handbook_vote',
                 'hub_search', 'hub_write', 'hub_vote', 'hub_comment', 'hub_page', 'hub_verify', 'image_generate',
                 # Google Drive and OneDrive read with the app's own sign-ins, which the store holds (apireads._token)
@@ -1518,6 +1532,7 @@ def gate(store, cfg: dict, *, routine_step=False) -> None:
 
 
 def resolve_cfg(store, cfg: dict) -> dict:
+    cfg = {k: v for k, v in cfg.items() if k not in ('checked', '_removes')}      # ...what a card showed is its press's alone to say (proposals._run)
     if cfg.get('type') in STORE_BACKED:
         return {**cfg, 'store': store}   # their data IS the store (the agent's: its profile; the calendar's: the cards; the knowledge base: its index)
     conn = CONNECTION_OF.get(cfg.get('type'))
@@ -2600,11 +2615,12 @@ class Said(ValueError):
     with the way on."""
     def __init__(self, t: str, e: Exception):
         from .agenttools import call_of, refusal
+        from .connectorops import by_site
         from .docsync import system_call
         # ...with the call its manual shows (the replay, 2026-12-09: refused three times in one turn on the words "call it again made right" alone)
         super().__init__(refusal(f"{t} did not run it. It said: {' '.join(str(e).split()) or type(e).__name__}",
                                  "where its words name what is wrong with the call, call it again made right - its manual's "
-                                 f"{call_of('run_system', system_call(t))} - else go on without it and tell the owner what it said"))
+                                 f"{call_of('run_system', system_call(t))} - else {by_site(card_of(t)) or 'go on without it and tell the owner what it said'}"))
 def ran(t: str, cfg: dict):
     "Executor `t` run on `cfg`: what it gave - and what it raised that is no refusal of Taskuary's own, as what the system said (Said)."
     try: return REGISTRY[t](cfg)

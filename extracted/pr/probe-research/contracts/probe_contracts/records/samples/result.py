@@ -1,6 +1,6 @@
 """SampleResult: what happened in one attempt (passed, failed or error), derived by the server (`derive_result`, the
 one pass/fail rule), and why it broke; and why a failed one failed, as one line (`derive_failure_reason`): the run's own reason, else one derived from the
-facts a sample carries. That rule's SQL twin is `app/runs/samples/store/failure_reason/`; a parity test holds them
+facts a sample carries; and what broke it, as one code (`derive_break_code`). Those rules' SQL twin is `app/runs/samples/store/failure_reason/`; a parity test holds them
 equal."""
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ import re
 from typing import Protocol
 
 from ...compat import StrEnum
+from .outcome import FAULT_DROPS
 
 #: `Plan.reward_max`'s wire value when no producer sent one, kept for clients older than `Plan.pass_mark` (D16). Never
 #: a pass mark: no stated mark means no pass/fail.
@@ -39,6 +40,27 @@ class SampleErrorReason(StrEnum):
     CANCELED = "canceled"  # someone asked (a live sample's cancel command): the attempt ended `canceled`
     PROBE_PROXY = "probe_proxy"  # the Probe rollout proxy its model calls went through stopped under it
     #: A sibling was aborted (a cancel), so the framework drops the whole group (Miles' filter): this one ended dropped.
+    GROUP_HAS_ABORTED = "group_has_aborted"
+    UNKNOWN = "unknown"
+
+
+class BreakCode(StrEnum):
+    """Why an episode broke (D11): a closed list, how a length limit was hit, a drop, then every `SampleErrorReason`."""
+
+    CONTEXT = "context"
+    OUTPUT_LIMIT = "output_limit"
+    LENGTH = "length"
+    DROPPED = "dropped"
+    ENGINE_ABORT = "engine_abort"
+    SANDBOX = "sandbox"
+    VERIFIER = "verifier"
+    REWARD_FUNCTION = "reward_fn"
+    TIMEOUT = "timeout"
+    OOM = "oom"
+    NETWORK = "network"
+    TOOL_BACKEND = "tool_backend"
+    CANCELED = "canceled"
+    PROBE_PROXY = "probe_proxy"
     GROUP_HAS_ABORTED = "group_has_aborted"
     UNKNOWN = "unknown"
 
@@ -118,12 +140,17 @@ BROKE_PHRASES = {
     SampleErrorReason.UNKNOWN: "Broke (unknown cause)",
 }
 NO_REASON = "No reason recorded"
+BREAK_WORDS: dict[BreakCode, str] = {
+    **{BreakCode(kind.value): words for kind, words in LENGTH_PHRASES.items()}, BreakCode.DROPPED: "Dropped",
+    **{BreakCode(reason.value): words for reason, words in BROKE_PHRASES.items()}}  # fmt: skip
 #: The Failures tab's bucket past the top 8.
 OTHER_REASONS = "Other"
 FAILED_RESULTS = (SampleResult.FAILED, SampleResult.ERROR)
 #: The leading identifier of an error message (`litellm.ContextWindowExceededError: ...`).
 ERROR_TYPE_PATTERN = r"^\s*([A-Za-z_][A-Za-z0-9_.]*)"
 _ERROR_TYPE = re.compile(ERROR_TYPE_PATTERN)
+_ERROR_REASONS = frozenset(reason.value for reason in SampleErrorReason)
+_LENGTH_CODES = frozenset(BreakCode(kind.value) for kind in LENGTH_PHRASES)
 
 
 def cut_failure_reason(value: object) -> object:
@@ -138,6 +165,24 @@ def get_error_type(message: str | None) -> str:
     return found.group(1).rsplit(".", 1)[-1][:MAX_ERROR_TYPE_CHARS] if found else ""
 
 
+def derive_break_code(*, failure_reason: str | None, finish_reason: str | None, error_type: str | None,
+                      drop_reason: str | None, error_reason: str | None) -> BreakCode | None:  # fmt: skip
+    """What broke a rollout, first match wins, whatever its result (a pass mark can change it later); None when the run
+    gave its own reason (an ordinary wrong answer) or nothing broke. A drop counts only when it is a fault (`FAULT_DROPS`):
+    a graded try left out of training ran normally."""
+    if failure_reason:
+        return None
+    if finish_reason == "length":
+        kind = next((kind for prefix, kind in LENGTH_ERROR_PREFIXES if (error_type or "").startswith(prefix)),
+                    FailureKind.LENGTH)  # fmt: skip
+        return BreakCode(kind.value)
+    if drop_reason in FAULT_DROPS:
+        return BreakCode.DROPPED
+    if error_reason:
+        return BreakCode(error_reason) if error_reason in _ERROR_REASONS else BreakCode.UNKNOWN
+    return None
+
+
 def derive_failure_reason(*, result: str | None, failure_reason: str | None, finish_reason: str | None,
                           error_type: str | None, drop_reason: str | None,
                           error_reason: str | None) -> tuple[str, FailureKind] | None:  # fmt: skip
@@ -146,15 +191,13 @@ def derive_failure_reason(*, result: str | None, failure_reason: str | None, fin
         return None
     if failure_reason:
         return failure_reason, FailureKind.SENT
-    if finish_reason == "length":
-        kind = next((kind for prefix, kind in LENGTH_ERROR_PREFIXES if (error_type or "").startswith(prefix)),
-                    FailureKind.LENGTH)  # fmt: skip
-        return LENGTH_PHRASES[kind], kind
-    if drop_reason:
+    code = derive_break_code(failure_reason=None, finish_reason=finish_reason, error_type=error_type,
+                             drop_reason=drop_reason, error_reason=error_reason)  # fmt: skip
+    if code in _LENGTH_CODES:
+        return BREAK_WORDS[code], FailureKind(code.value)
+    if drop_reason:  # a drop for no fault is still why it reads failed
         return f"{DROPPED_PREFIX}{drop_reason}", FailureKind.DROPPED
-    if error_reason:
-        return BROKE_PHRASES.get(error_reason, BROKE_PHRASES[SampleErrorReason.UNKNOWN]), FailureKind.BROKE  # type: ignore[call-overload]
-    return NO_REASON, FailureKind.NONE
+    return (NO_REASON, FailureKind.NONE) if code is None else (BREAK_WORDS[code], FailureKind.BROKE)
 
 
 class FailedSample(Protocol):

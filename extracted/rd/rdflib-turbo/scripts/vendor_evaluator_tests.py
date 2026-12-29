@@ -28,6 +28,18 @@ GUARDS = (
     "inference_construct_tests::inference_construct_empty_valid_graph_is_not_a_query_form_error",
     "inference_construct_tests::inference_construct_propagates_source_and_externalization_errors",
     "inference_construct_tests::inference_construct_preserves_strict_row_order_constants_and_generated_node_policy",
+    "order_tests::booleans_are_ordered_false_before_true",
+    "order_tests::comparisons_with_nan_are_false_and_not_errors",
+    "order_tests::ordering_and_extremes_put_booleans_before_numbers_and_strings",
+    "order_tests::ordering_of_mixed_types_is_a_total_order",
+    "order_tests::the_direct_comparison_of_two_literals_gives_the_general_order",
+    "order_tests::numbers_beyond_the_fixed_size_types_compare_and_calculate_by_value",
+    "order_tests::extremes_and_samples_keep_the_term",
+    "order_tests::group_concat_joins_the_text_of_every_value",
+    "order_tests::aggregates_leave_out_missing_values_but_no_errors",
+    "order_tests::tagged_texts_are_conditions_and_terms_without_order_are_errors",
+    "order_tests::a_substring_can_start_or_end_beyond_the_fixed_size_integers",
+    "order_tests::constructors_accept_what_rdflib_accepts",
     "construct_cache::tests::compact_result_identities_halve_actual_requested_key_storage",
     "construct_cache::tests::construct_cache_preserves_all_positions_and_clear_reuse",
     "construct_cache::tests::wide_result_identities_never_alias_small_keys_in_any_position",
@@ -47,6 +59,9 @@ EXACT_GUARD = "tests::custom_function_exact_terms_opt_in"
 RDF12_GUARD = "construct_tests::construct_quoted_triples_keep_nested_and_directional_identity"
 # bounded: the fixed critical regression inventory, independent of input RDF size.
 GENERALIZED_RDF12_GUARD = "dataset::generalized_query_tests::generalized_quoted_roles_and_directional_literals_remain_borrowed"
+PLAN_CACHE_GUARD = (
+    "plan_cache::tests::a_plan_keeps_what_minus_does_not_share_and_is_not_reused_without_it"
+)
 INFERENCE_RDF12_GUARD = "inference_construct_tests::inference_construct_retains_quoted_roles_and_propagates_nested_template_errors"
 ALL_GUARDS = (
     *GUARDS,
@@ -56,6 +71,7 @@ ALL_GUARDS = (
     RDF12_GUARD,
     GENERALIZED_RDF12_GUARD,
     INFERENCE_RDF12_GUARD,
+    PLAN_CACHE_GUARD,
 )
 
 
@@ -70,13 +86,14 @@ def run(root):
             ),
         ),
         (
-            "exact-term-builtins,rdf-set-union,sparql-12",
+            "cached-query-plans,exact-term-builtins,rdf-set-union,sparql-12",
             (
                 EXACT_GUARD,
                 UNION_ERROR_GUARD,
                 RDF12_GUARD,
                 GENERALIZED_RDF12_GUARD,
                 INFERENCE_RDF12_GUARD,
+                PLAN_CACHE_GUARD,
             ),
         ),
     )

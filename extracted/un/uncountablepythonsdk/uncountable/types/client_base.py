@@ -2466,7 +2466,7 @@ class ClientMethods(ABC):
         output_data: list[set_recipe_outputs_t.RecipeOutputValue],
         _request_options: client_config_t.RequestOptions | None = None,
     ) -> set_recipe_outputs_t.Data:
-        """Sets output measurement values for experiments. Supports numeric, text, categorical, curve, color, and recipe-as-output types. Fails if both a numeric and string value are provided. Experiment number must be 1 or greater. Use `resolve_output_conditions` to obtain a condition ID when setting conditioned outputs. Supports configurable null behavior (do nothing, ensure output exists, or remove the output row).
+        """Sets output measurement values for experiments. Supports numeric, text, categorical, curve, color, and recipe-as-output types. Fails if both a numeric and string value are provided. Experiment number must be 1 or greater. Use `resolve_output_conditions` to obtain a condition ID when setting conditioned outputs. Supports configurable null behavior (do nothing, ensure output exists, or remove recipe output rows). For `remove`, deletes every replicate of the recipe, output, and condition named by `recipe_id`, `output_id`, and `condition_id`; `experiment_num` does not limit the removal. Fails when no row exists for that output and condition.
 
         :param output_data: The outputs to set. Must be at most 100 entries long
         """

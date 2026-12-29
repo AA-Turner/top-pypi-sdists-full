@@ -68,9 +68,10 @@ def _can_write(path: Path) -> bool:
     """Whether a file can be created in ``path`` or its nearest existing folder (creating no
     folders on the way). `Journal.usable` minus the lock, which capture state does not need."""
     probe_dir = path
-    while not probe_dir.exists() and probe_dir.parent != probe_dir:
-        probe_dir = probe_dir.parent
     try:
+        # Inside: `exists` raises for a folder this process may not look into (before Python 3.14).
+        while not probe_dir.exists() and probe_dir.parent != probe_dir:
+            probe_dir = probe_dir.parent
         with tempfile.TemporaryFile(dir=probe_dir, prefix=".probe-usable-"):
             pass
     except OSError:

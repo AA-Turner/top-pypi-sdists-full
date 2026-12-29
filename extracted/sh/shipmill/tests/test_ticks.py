@@ -2,6 +2,7 @@
 doctor's schedule check"""
 
 import datetime as dt
+import json
 import re
 import subprocess
 import sys
@@ -11,16 +12,18 @@ from typing import Any
 
 import pytest
 
-from shipmill.cli import main
-from shipmill.config import CONFIG_PATH
-from shipmill.doctor import CALLER, doctor
-from shipmill.errors import ReleaseError
-from shipmill.init import init_caller
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.release.caller import CALLER
 from shipmill.policy import Policy
-from shipmill.schedule import Window
-from shipmill.ticks import HOURLY, Tick, Ticks, crons, missing, needed
+from shipmill.policy.schedule import Window
+from shipmill.policy.table import CONFIG_PATH
+from shipmill.policy.ticks import HOURLY, Tick, Ticks, crons, missing, needed
 
 from .conftest import POLICY, Repo
+from .connecting import init_caller, main
+from .doctoring import doctor
+from .moved_commands import text
+from .release_commands import release as released
 
 # a Friday, sixteen days before Europe/Kyiv leaves summer time
 TODAY = dt.date(2026, 10, 9)
@@ -179,7 +182,7 @@ def test_s015_8_init_caller_writes_only_the_release_workflow_from_the_policy(rep
 
 def test_s015_8_init_caller_refuses_an_existing_release_workflow_without_force(repo: Repo) -> None:
     repo.write(str(CALLER), "hand-written\n")
-    with pytest.raises(ReleaseError, match=re.escape(f"{CALLER} exists; pass --force to overwrite")):
+    with pytest.raises(ShipmillError, match=re.escape(f"{CALLER} exists; pass --force to overwrite")):
         main(["--repo", str(repo.root), "init", "--caller"])
     assert repo.read(str(CALLER)) == "hand-written\n"
     assert main(["--repo", str(repo.root), "init", "--caller", "--force"]) == 0
@@ -191,13 +194,13 @@ def test_s015_8_init_caller_exits_2_without_a_policy(repo: Repo) -> None:
     argv = [sys.executable, "-m", "shipmill", "--repo", str(repo.root), "init", "--caller"]
     out = subprocess.run(argv, capture_output=True, text=True, check=False)
     assert out.returncode == 2
-    assert "no release policy at" in out.stderr
+    assert "no settings at" in out.stdout
     assert not (repo.root / CALLER).exists() and not (repo.root / CONFIG_PATH).exists()
 
 
 def test_s015_8_init_caller_refuses_a_policy_that_does_not_load_with_its_error(repo: Repo) -> None:
     _policy(repo, '[lanes.rc]\nschedule = ["Mon-Fri 7am UTC"]\n')
-    with pytest.raises(ReleaseError, match="a window is '<days> HH:MM <zone>'"):
+    with pytest.raises(ShipmillError, match="a window is '<days> HH:MM <zone>'"):
         main(["--repo", str(repo.root), "init", "--caller"])
     assert not (repo.root / CALLER).exists()
 
@@ -207,7 +210,7 @@ def test_s015_8_init_caller_exits_2_with_operate_or_no_fragments(repo: Repo, fla
     argv = [sys.executable, "-m", "shipmill", "--repo", str(repo.root), "init", "--caller", flag]
     out = subprocess.run(argv, capture_output=True, text=True, check=False)
     assert out.returncode == 2
-    assert f"drop {flag}" in out.stderr
+    assert f"drop {flag}" in out.stdout
     assert sorted(p.name for p in (repo.root / ".github").iterdir()) == ["shipmill.toml"]
 
 
@@ -328,7 +331,7 @@ def test_856_a_release_command_refuses_naming_the_table_releases_off_leaves_out(
     argv = [sys.executable, "-m", "shipmill", "--repo", str(repo.root), "settle-minutes"]
     out = subprocess.run(argv, capture_output=True, text=True, check=False)
     assert (out.returncode, out.stdout) == (0, "0\n"), out.stderr
-    assert main(["--repo", str(repo.root), "plan", "--event", "push"], repo.github) == 0
+    assert json.loads(text(released(repo, "plan", "--event", "push")))["action"] == "skip"
 
 
 def test_crons_reads_quoted_and_bare_lines_with_comments() -> None:

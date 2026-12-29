@@ -13,8 +13,8 @@ from tomlrt._array import AoT, Array
 from tomlrt._comment_text import _split_preamble
 from tomlrt._container import Container, Table, _reorder_dict_storage
 from tomlrt._layout_ops import (
+    _advance_body_tail,
     _bind_aot,
-    _clone_entry_slots,
     extract_subtree_slots,
     owned_slots,
 )
@@ -175,11 +175,12 @@ def _apply_kv(
         assert decoded is not None
         if name in target:
             raise key_conflict(target[name], slot.host_path + path, error, at=at)
+        host._body_tail = slot  # noqa: SLF001
     else:
         assert name not in target
-        assert host._body_tail is None or host._body_tail._order < slot._order  # noqa: SLF001
         decoded = _decode_value(slot.value, target._layout_root, target, name)  # noqa: SLF001
-    host._body_tail = slot  # noqa: SLF001
+        # A copy can land above keys that its host already has.
+        _advance_body_tail(host, slot)
     target._bindings[name] = slot  # noqa: SLF001
     dict.__setitem__(target, name, decoded)
 
@@ -280,13 +281,7 @@ def populate_extracted_document(doc: Document, src_table: Container) -> None:
 
 def populate_cloned_document(doc: Document, source: Document) -> None:
     """Clone a whole document's CST and its already-separated file envelope."""
-    slots, _head = _clone_entry_slots(
-        owned_slots(source),
-        head_is_aot=False,
-        src_depth=0,
-        target_prefix=(),
-        dst_newline=None,
-    )
+    slots = [slot.clone() for slot in owned_slots(source)]
     stitch_run(None, slots, None)
     _assemble_document(
         doc,

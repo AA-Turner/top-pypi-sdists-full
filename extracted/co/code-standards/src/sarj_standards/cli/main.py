@@ -136,6 +136,7 @@ class _Args:
     commits: str | None = None
     policy_dest: str | None = None
     private_refs_file: str | None = None  # sarj-noqa: SARJ541 -- Independent options for separate CLI commands.
+    text_files: list[str] = field(default_factory=list)
     quiet: bool = False
     roots: list[Path] = field(default_factory=list)
     include_text: Path | None = None
@@ -1621,7 +1622,7 @@ def _select_pull_request_check(args: _Args, root: Path, scope: _CheckScope, base
         args.files = [
             path for path in _safe_staged_paths(root, changed_names) if runner.accepts_hook_path(Path(path), root=root)
         ]
-        scope.type_peers = _type_peers(policy, args.files) if args.typescript else ()
+        scope.type_peers = _pull_request_peers(policy, changed_names, args.files, base=base, typescript=args.typescript)
     except (OSError, subprocess.SubprocessError) as exc:
         if args.output_format != "text":
             return _emit_analysis_report(
@@ -1633,6 +1634,29 @@ def _select_pull_request_check(args: _Args, root: Path, scope: _CheckScope, base
         return 2
     scope.pull_request_scoped = True
     return None
+
+
+def _pull_request_peers(
+    policy: Policy,
+    changed_names: Sequence[str],
+    selected_files: Sequence[str],
+    *,
+    base: str,
+    typescript: bool,
+) -> tuple[str, ...]:
+    from sarj_standards.libs.linting import (  # ruff: ignore[import-outside-top-level] -- only PR checks need source routing.
+        python_nominal_peers,
+    )
+
+    typescript_peers = _type_peers(policy, selected_files) if typescript else ()
+    python_peers = python_nominal_peers.nominal_peers(
+        policy,
+        changed_names,
+        selected_files,
+        base=base,
+        git_environment=_git_environment(),
+    )
+    return tuple(dict.fromkeys((*typescript_peers, *python_peers)))
 
 
 _BRAND = re.compile(rb"""\.\s*brand\s*<\s*(['"])([^'"\r\n]+)\1\s*>\s*\(""")
@@ -5123,6 +5147,10 @@ def build_app(handler: Callable[[_Args], int] = _dispatch) -> typer.Typer:
             str | None,
             typer.Option("--private-refs-file", help="private-reference TOML outside the scanned repository"),
         ] = None,
+        text_files: Annotated[
+            list[str] | None,
+            typer.Option("--text-file", help="extra text file to scan for private references"),
+        ] = None,
         quiet: Annotated[bool, typer.Option("--quiet", help="hide finding details")] = False,
     ) -> int:
         return handler(
@@ -5134,6 +5162,7 @@ def build_app(handler: Callable[[_Args], int] = _dispatch) -> typer.Typer:
                 commits=commits if commits is not None else None,
                 policy_dest=policy_dest if policy_dest is not None else None,
                 private_refs_file=private_refs_file if private_refs_file is not None else None,
+                text_files=list(text_files) if text_files is not None else [],
                 quiet=quiet,
             )
         )
@@ -5634,6 +5663,7 @@ def _run_repo_check(args: _Args) -> int:
         commits=args.commits,
         policy_root=_resolve_dest(args.policy_dest) if args.policy_dest else None,
         private_refs_path=Path(args.private_refs_file).resolve() if args.private_refs_file else None,
+        text_files=tuple(Path(item) for item in args.text_files),
     )
     if args.quiet:
         print("repository policy failed" if findings else "repository policy ✓")

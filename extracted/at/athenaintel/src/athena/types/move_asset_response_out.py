@@ -4,6 +4,7 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
+from .ended_shares_out import EndedSharesOut
 
 
 class MoveAssetResponseOut(UniversalBaseModel):
@@ -24,6 +25,11 @@ class MoveAssetResponseOut(UniversalBaseModel):
     parent_folder_id: typing.Optional[str] = pydantic.Field(default=None)
     """
     ID of the new parent folder, or null for workspace root
+    """
+
+    shares_ended: typing.Optional[EndedSharesOut] = pydantic.Field(default=None)
+    """
+    What a move into a shared drive ended, of the asset and everything in it: the drive's members open it there, and it can be shared again from the drive. Null when the move ended no share
     """
 
     title: str = pydantic.Field()

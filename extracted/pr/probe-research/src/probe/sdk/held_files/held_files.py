@@ -57,6 +57,8 @@ class HeldFile:
     is_unread: bool = False
     #: How long the unfinished scan ran.
     seconds: float | None = None
+    #: What held a code file is in the lines its change removes, or may be: not in the file as it is now alone.
+    is_in_removed: bool = False
 
     @property
     def reason(self) -> str:
@@ -75,6 +77,7 @@ class HeldFile:
             **({"sha256": self.sha256} if self.sha256 else {}),
             **({"size": self.size} if self.size is not None else {}),
             **({"seconds": round(self.seconds, 2)} if self.seconds is not None else {}),
+            **({"in_removed": True} if self.is_in_removed else {}),
             **self.members.to_record(),
         }
 

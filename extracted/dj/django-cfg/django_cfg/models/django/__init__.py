@@ -5,14 +5,14 @@ Django integrations and extensions.
 """
 
 from .analytics import AnalyticsConfig
-from .chat import AttachmentsConfig, ChatConfig, ChatHandoffConfig, ChatProviderConfig, ChatSpendConfig, ChatSpendRate, ChatVisitorSpendConfig
+from .chat import AttachmentsConfig, ChatConfig, ChatDictationConfig, ChatHandoffConfig, ChatProviderConfig, ChatSpendConfig, ChatSpendRate, ChatVisitorSpendConfig
 from .knowledge import KnowledgeBindingConfig, KnowledgeConfig, KnowledgeEmbeddingConfig
 from .axes import AxesConfig
 from .constance import ConstanceConfig, ConstanceField
 from .currency import CurrencyConfig
 from .django_rq import DjangoRQConfig, RQQueueConfig
 from .environment import EnvironmentConfig
-from .geo import GeoConfig
+from .geo import GeoConfig, GeoNames, Nominatim, OwnPlace, Photon, PublicNominatim
 from .indexnow import IndexNowConfig, IndexNowSite
 from .openapi import OpenAPIClientConfig
 from .payments import PaymentsConfig
@@ -28,6 +28,11 @@ __all__ = [
     "RQHealthConfig",
     "QueueHealthThresholds",
     "GeoConfig",
+    "GeoNames",
+    "Nominatim",
+    "OwnPlace",
+    "Photon",
+    "PublicNominatim",
     "IndexNowConfig", "IndexNowSite",
     "OpenAPIClientConfig",
     "PaymentsConfig",

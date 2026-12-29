@@ -14,7 +14,7 @@ import io
 import json
 import sys
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import IntEnum
@@ -29,13 +29,11 @@ from shipmill.domain.gate import merge_verdict, patch
 from shipmill.domain.gate.check_entries import base_checks, newest_checks
 from shipmill.domain.gate.fork_first import FORK_FIRST, First, ready
 from shipmill.domain.gate.incident import is_revert, lands_through
-from shipmill.domain.gate.listing import GateVerdict, VerdictRead, Verdicts
 from shipmill.domain.gate.merge_verdict import MAINTAINER_ONLY, READY, VERDICT_NAMES, Gate, GateError, moment
 from shipmill.domain.gate.review_facts import PullCommit
 from shipmill.domain.gate.spec_text import APPROVED_STATUSES, SPEC_PATH, spec_status
 from shipmill.domain.gate.verdict_inputs import INPUTS, Inputs, unkeyed
 from shipmill.domain.gate.zone_reads import WindowRead, ZoneFound
-from shipmill.domain.grammar import SHA
 from shipmill.domain.items import item_text
 from shipmill.domain.items.closing import title_closes
 from shipmill.domain.items.label import Labels
@@ -45,7 +43,7 @@ from shipmill.domain.items.verdict import StoredVerdict, VerdictKey, VerdictStor
 from shipmill.domain.items.window import queued
 from shipmill.domain.marks import question_family
 from shipmill.domain.marks.codec import Marker
-from shipmill.forge import gh_call, item_facts
+from shipmill.forge import item_facts
 from shipmill.forge.check_reads import rollup_entries
 from shipmill.forge.gate_base import BaseRead, base_head, behind
 from shipmill.forge.gate_files import added_specs, all_files, changed_paths, modified_specs
@@ -69,6 +67,7 @@ from shipmill.forge.maintainers import Maintainers, gate_permission
 from shipmill.host.disk import mounts
 from shipmill.host.merge_base import Base, Bases, git, quiet
 from shipmill.host.origin_head import kept_folder
+from shipmill.host.plugin_pin import running_cli, shipmill_cli, verdict_rules
 from shipmill.host.pull_ci import runs_pr_ci
 from shipmill.host.same_change import (
     HeadChange,
@@ -104,7 +103,6 @@ from shipmill.ops.verdict_key import BaseTip, Rules, key_tool, stored_verdict, v
 from shipmill.policy.autonomy import HOLD_LABEL, Autonomy
 from shipmill.policy.direction import edits as direction_edits
 from shipmill.store import cache
-from shipmill.store.plugin_pin import running_cli, shipmill_cli, verdict_rules
 
 NAME = "script pr-gate"
 HELP = "whether each pull request may merge: its verdict, why, and what clears it"
@@ -432,7 +430,7 @@ class Pull:
         # the agent marker on a line of its own makes it an agent's, whoever opened it (spec 055, D-62);
         # --agent names the ones judged, not a fork read beside them (D-219)
         handed = run.asked.agent and number in run.asked.prs
-        self.agent = handed or self.own or item_text.by_agent(self.body)
+        self.agent = handed or gate_review.by_agent(self.author, self.bot, item_text.by_agent(self.body))
 
     def early(self, read_at: datetime, reads: PassReads) -> Early:
         """The judgment up to the review. A draft's files and zones aren't read (D-67)"""
@@ -717,11 +715,17 @@ class Pull:
         return replace(gate, base_red=found.red, base_repairs=found.repairs, base_pending=found.pending)
 
     def review(self) -> str:
-        """Why an agent's code has no review record covering its head (spec 055), "" when none is owed"""
-        return "" if not self.agent or docs_only(self.data, self.number, self.repo) else self.unreviewed()
+        """Why an agent's code has no review record covering its head (spec 055), "" when none is owed: the
+        step `shipmill state watch` asks too (gate_review.owed, #2857)"""
+        docs = functools.partial(docs_only, self.data, self.number, self.repo)
+        return gate_review.owed(self.agent, docs, self.at_head(), functools.partial(reviews_of, self.number, self.repo))
 
     def unreviewed(self, approvals: bool = True) -> str:
-        """Why no review on record covers the head: one covers the head it names and, in a checkout of the
+        """Why no review on record covers the head"""
+        return self.at_head().missing(reviews_of(self.number, self.repo), approvals)
+
+    def at_head(self) -> gate_review.HeadReview:
+        """Its head as its reviews are read against: one covers the head it names and, in a checkout of the
         repo, a head whose own change is the same"""
 
         @functools.cache
@@ -733,8 +737,7 @@ class Pull:
         def commits() -> tuple[PullCommit, ...]:
             return once(self.run.commits, (self.number, self.head), lambda: pull_commits(self.number, self.repo))
 
-        at_head = gate_review.HeadReview(self.number, self.head, self.bot, covers, commits)
-        return at_head.missing(reviews_of(self.number, self.repo), approvals)
+        return gate_review.HeadReview(self.number, self.head, self.bot, covers, commits)
 
 
 def asks(gate: Gate) -> bool:
@@ -813,40 +816,6 @@ def read(asked: Asked, place: Place | None = None) -> PrGate:
     finally:
         PAUSE.reset(pause)
         EXECUTE.reset(execute)
-
-
-def listing_verdicts(
-    repo: str, env: Callable[[], Mapping[str, str] | None], judge: Callable[[Asked, Place], PrGate] = read
-) -> VerdictRead:
-    """S-141-5, S-173-20: the listing's verdicts of `gate --dry-run --walk`, read in this process, never with
-    park or wait, so nothing is written to GitHub, and with no pull request's facts kept (S-158-8). Every command
-    it starts runs with env's, the tick's read identity, and nothing is said on stderr. What the gate can't judge,
-    and a gh that fails, leaves every verdict unread, its first line the error, as when the tick ran it in a child"""
-
-    def verdicts(numbers: Sequence[int], checkout: Path, bot: str | None) -> Verdicts:
-        asked = Asked(tuple(numbers), repo, str(checkout), bot, cache=False)
-        place = env() or None  # what the tick can't sign in as fails the tick, as its other reads do
-        try:
-            with gh_call.environment(place):
-                found = judge(asked, Place(notes=io.StringIO()))
-        except ShipmillError as exc:
-            return Verdicts({}, unread(2, ops.reported(exc).refusals[0].message))
-        except OSError as exc:
-            return Verdicts({}, unread(1, f"{type(exc).__name__}: {exc}"))
-        return Verdicts({one.number: verdict_of(one) for one in found.prs})
-
-    return verdicts
-
-
-def unread(code: int, said: str) -> str:
-    """Why the listing has no verdict: the exit code `script pr-gate` gives for it and the first line it says"""
-    return f"pr_gate.py exited {code}: {next(iter(said.strip().splitlines()), 'it named no reason')}"
-
-
-def verdict_of(found: PullVerdict) -> GateVerdict:
-    """A pull request's verdict as the listing keeps it, its head None when it isn't a full SHA"""
-    head = found.head.lower()
-    return GateVerdict(found.verdict, head if SHA.fullmatch(head) else None, found.lines)
 
 
 def _read(asked: Asked, place: Place) -> PrGate:

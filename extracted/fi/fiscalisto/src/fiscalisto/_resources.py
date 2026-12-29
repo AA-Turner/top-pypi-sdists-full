@@ -63,6 +63,7 @@ if TYPE_CHECKING:
         AttendanceSite,
         AttendanceSiteList,
         AutomaticJournalEntry,
+        AutomationUsage,
         BacktestRuleParams,
         Balance,
         BankImport,
@@ -427,6 +428,7 @@ if TYPE_CHECKING:
         GetSatAnnualPreloadParams,
         GetSatCatalogParams,
         GetSatDeclarationCalendarParams,
+        GetSatIncomeParams,
         GetSatInvoiceSummaryParams,
         GetSatRiskCheckParams,
         GetScheduleSettingsParams,
@@ -828,6 +830,7 @@ if TYPE_CHECKING:
         SatDownload,
         SatFindingCounterparty,
         SatFindingList,
+        SatIncome,
         SatInvoice,
         SatInvoicePayment,
         SatInvoiceSummary,
@@ -1131,6 +1134,25 @@ class AccountResource:
         """
         result: ApiUsage = self._client.request(
             "GET", "/v1/usage", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def automation_usage(
+        self,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> AutomationUsage:
+        """Consultar la simulación de automatizaciones
+
+        Consulte el mes de la empresa titular sin descontar timbres. Use una llave con lectura de Cuenta sin límite de emisores. Quien la creó debe administrar el plan y tener acceso a todos los RFC y sucursales. En pruebas, sin plan de pago propio o en una cuenta API independiente, simulation es null. En producción cuenta para la cuota de solicitudes.
+
+        GET /v1/usage/automations
+        https://fiscalisto.com/docs/api/referencia/cuenta/get-automation-usage
+        """
+        result: AutomationUsage = self._client.request(
+            "GET", "/v1/usage/automations", timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -15095,9 +15117,9 @@ class SatDownloadsResource:
         max_retries: int | None = None,
         expand: Sequence[str] | None = None,
     ) -> SatDownload:
-        """Pedirle al SAT las facturas de un emisor
+        """Pedirle al SAT las facturas o retenciones de un emisor
 
-        La descarga masiva del SAT: las facturas que el emisor recibió (o emitió) en un periodo de hasta un año, con su XML. Contesta 202 de inmediato; el SAT tarda de minutos a horas y al terminar llega sat_download.completed (o sat_download.failed) y las facturas quedan en GET /v1/sat_invoices. En producción necesita la e.firma guardada del emisor; en pruebas no se le pregunta al SAT: la descarga trae facturas de ejemplo al instante. En producción usa 1 timbre por cada 100 CFDI que trae (al menos 1). Si el SAT rechaza la solicitud inicial, se devuelven el timbre y la descarga del límite diario. Si la acepta, conserva el cargo aunque falle al prepararla, salvo que no quepa completa en su espacio para CFDI o pase del máximo del SAT (200,000 por solicitud): entonces no se descarga nada, se devuelven los timbres y error_code dice por qué.
+        La descarga masiva del SAT: las facturas que el emisor recibió (o emitió) en un periodo de hasta un año, con su XML, o sus constancias de retenciones con document retentions. Contesta 202 de inmediato; el SAT tarda de minutos a horas y al terminar llega sat_download.completed (o sat_download.failed). Las facturas quedan en GET /v1/sat_invoices y las constancias en GET /v1/sat_retentions. En producción necesita la e.firma guardada del emisor; en pruebas no se le pregunta al SAT: la descarga trae comprobantes de ejemplo al instante. En producción usa 1 timbre por cada 100 CFDI que trae (al menos 1). Si el SAT rechaza la solicitud inicial, se devuelven el timbre y la descarga del límite diario. Si la acepta, conserva el cargo aunque falle al prepararla, salvo que no quepa completa en su espacio para CFDI o pase del máximo del SAT (200,000 por solicitud): entonces no se descarga nada, se devuelven los timbres y error_code dice por qué.
 
         POST /v1/sat_downloads
         https://fiscalisto.com/docs/api/referencia/descargas-del-sat/create-sat-download
@@ -15154,7 +15176,7 @@ class SatDownloadsResource:
     ) -> SatDownload:
         """Ver una descarga del SAT
 
-        Consulte el periodo, estado y número de facturas nuevas con el id de la lista, también para descargas de la aplicación. Solo las solicitudes por API generan los eventos sat_download.completed y sat_download.failed.
+        Consulte el periodo, estado y número de comprobantes nuevos con el id de la lista, también para descargas de la aplicación. Solo las solicitudes por API generan los eventos sat_download.completed y sat_download.failed.
 
         GET /v1/sat_downloads/{id}
         https://fiscalisto.com/docs/api/referencia/descargas-del-sat/get-sat-download
@@ -16376,6 +16398,26 @@ class SatDeclarationsResource:
         """
         result: SatAnnualPreload = self._client.request(
             "GET", "/v1/sat_declarations/annual_preload", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def income(
+        self,
+        params: GetSatIncomeParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SatIncome:
+        """Ver los ingresos de una persona moral según el SAT
+
+        Lo que el SAT suma de los CFDI de ingreso que el emisor emitió, mes por mes, de su visor de ingresos: subtotal, descuentos y cuántos están vigentes y cancelados. Solo las cifras del SAT, sin compararlas con las facturas guardadas. Se lee con la e.firma en una consulta (POST /v1/sat_declarations/refresh), a lo más una vez cada 5 días; no usa timbres. Hoy el SAT lo ofrece al régimen general de personas morales (601): status dice si hay cifras. Un emisor persona física recibe parameter_invalid.
+
+        GET /v1/sat_declarations/income
+        https://fiscalisto.com/docs/api/referencia/declaraciones-del-sat/get-sat-income
+        """
+        result: SatIncome = self._client.request(
+            "GET", "/v1/sat_declarations/income", query=params, timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 

@@ -37,6 +37,7 @@ use std::collections::hash_map::Entry;
 use std::hash::BuildHasher;
 use std::mem::ManuallyDrop;
 use std::ops::ControlFlow;
+use std::slice::Iter;
 
 use jiter::JsonValue;
 use pyo3::intern;
@@ -51,7 +52,7 @@ use valgebra_core::{
     Violation,
 };
 
-use crate::build::{declares_of_kind, is_builtin_scalar};
+use crate::build::declares_of_kind;
 use crate::check::ctx::{Ctx, Entered, MAX_RECURSION_DEPTH, MAX_WALK_DEPTH, WalkMode};
 use crate::check::index::{Tagged, TaggedPlan};
 use crate::check::memo::{Answer, Room};
@@ -60,7 +61,8 @@ use crate::codes::{
     Code, INSTANCE_TYPE, MUTATED_DURING_VALIDATION, PREDICATE_ERROR, RECURSION_LIMIT,
     RECURSION_LOOP, UNEXPECTED_MATCH, UNION_ERROR, UNRESOLVED_RECURSION,
 };
-use crate::input::Value;
+use crate::constant::is_builtin_scalar;
+use crate::input::{Exact, Value};
 use crate::oracle::special_lookup;
 
 mod record;
@@ -73,8 +75,8 @@ use record::{
     Decided, check_attr_record, check_keyed_map_apart, keyed_map_explain, keyed_map_matches,
 };
 use scalar::{
-    admit, check_literal, check_refine, homogeneous_scalar, is_of_its_kind, scalar_admits,
-    scalar_member, scalar_of,
+    admit, at_the_predicates, check_literal, check_refine, exact_of, homogeneous_scalar,
+    is_of_its_kind, predicates_hold, refused_by_predicate, scalar_admits, scalar_member, scalar_of,
 };
 use sequence::{check_frozenset, check_seq, check_set};
 use tags::read_the_tags;
@@ -1055,7 +1057,7 @@ fn listed_union_decides(members: &[Schema], value: &Value<'_, '_>, ctx: Ctx<'_>)
     if !ctx.room_for(plan.levels) {
         return None;
     }
-    let decided = plan.decide_object(object);
+    let decided = plan.decide_one(object);
     #[cfg(test)]
     if decided.is_some() {
         taken::note(taken::Reading::ListedUnion);
@@ -1079,45 +1081,67 @@ fn may_hold_a_table(members: &[Schema]) -> bool {
 /// admits.
 ///
 /// A walk that explains, or that settles a complement's inner walk, reads the
-/// branches in [`union_by_mode`].
+/// branches in [`union_by_mode`]. The two halves are functions of their own, since the
+/// lookup of one is a call the registers are saved for and the scan of the other makes
+/// none before it decides.
+#[inline]
 fn check_union(members: &[Schema], value: &Value<'_, '_>, frame: &mut Frame<'_, '_>) -> bool {
+    if matches!(members.first(), Some(Schema::Literal(_))) {
+        literal_union(members, value, frame)
+    } else {
+        union_past_literals(members, value, frame)
+    }
+}
+
+/// [`check_union`] of a union that begins with a literal.
+///
+/// An all-literal union decides an exact `int` or `str` by a single set lookup. Only
+/// the membership decision uses it: the explain walk, and every value type the plan does
+/// not cover, fall through to the linear scan, which stays the one source of truth for
+/// behavior. A plan is built only for a union whose every member is a literal, so a union
+/// whose first member is not one has none, and is not looked up. It answers for the branch
+/// walks, so it needs the levels a branch would open: at the walk's bound the scan reports
+/// the bound, as the explaining walk does. A parsed value's lookup is a call of its own
+/// ([`decided_by_a_table`]): made where an object's is, it is a call the table's pointer
+/// lives across, and a list of Python records with a literal field reads three
+/// instructions a record more where the walk keeps it on the stack.
+#[inline]
+fn literal_union(members: &[Schema], value: &Value<'_, '_>, frame: &mut Frame<'_, '_>) -> bool {
+    let ctx = frame.ctx;
+    if ctx.mode != WalkMode::Fast {
+        return union_by_mode(members, value, frame);
+    }
+    let Value::Py(object) = value else {
+        return decided_by_a_table(members, value, frame);
+    };
+    if let Some(plan) = ctx.index.unions.get(&(members.as_ptr() as usize))
+        && ctx.room_for(plan.levels)
+        && let Some(decided) = plan.decide_one(object)
+    {
+        return decided;
+    }
+    scanned(members, value, frame)
+}
+
+/// [`check_union`] of a union that begins with no literal: read by its table where the
+/// validator holds one a union beginning as this one does may answer from, and by the scan.
+///
+/// The table is asked where this walk ends ([`decided_by_a_table`]) and not by a call it
+/// goes on from: the scan is inlined into every walk, and what it carries costs the walks
+/// that meet no such union.
+#[inline]
+fn union_past_literals(
+    members: &[Schema],
+    value: &Value<'_, '_>,
+    frame: &mut Frame<'_, '_>,
+) -> bool {
     let ctx = frame.ctx;
     // One comparison and one call for the two walks that are not the plain
     // fast one, so the fast walk's scan below pays nothing for either.
     if ctx.mode != WalkMode::Fast {
         return union_by_mode(members, value, frame);
     }
-    // Fast path for an all-literal union: an exact int or str value is decided by
-    // a single set lookup, and so is a parsed string or machine integer. Only the
-    // membership decision uses it; the explain walk above, and every value type
-    // the plan does not cover, fall through to the linear scan, which stays the
-    // one source of truth for behavior. A plan is built only for a union whose
-    // every member is a literal, so a union whose first member is not one has
-    // none, and is not looked up. It answers for the branch walks, so it needs
-    // the levels a branch would open: at the walk's bound the scan below reports
-    // the bound, as the explaining walk does. A parsed value's lookup is a call
-    // of its own: made where an object's is, it is a call the table's pointer
-    // lives across, and a list of Python records with a literal field reads
-    // three instructions a record more where the walk keeps it on the stack.
-    if matches!(members.first(), Some(Schema::Literal(_))) {
-        if let Value::Py(object) = value {
-            if let Some(plan) = ctx.index.unions.get(&(members.as_ptr() as usize))
-                && ctx.room_for(plan.levels)
-                && let Some(decided) = plan.decide_object(object)
-            {
-                return decided;
-            }
-        } else if let Value::Json(_, json) = value
-            && let Some(decided) = parsed_union_decides(members, json, ctx)
-        {
-            return decided;
-        }
-    // Any other union a table answers begins with a record, with a rule or a meet that
-    // may narrow one ([`in_its_records`]), with a pattern, or with `None` before a
-    // literal. The validator is asked first whether it holds such a table, and the
-    // reading is out of line ([`tabled_member`]), since this scan is inlined into every
-    // walk and what it carries costs the walks that never meet one.
-    } else if ctx.index.tables_past_literals
+    if ctx.index.tables_past_literals
         && matches!(
             members,
             [
@@ -1125,36 +1149,110 @@ fn check_union(members: &[Schema], value: &Value<'_, '_>, frame: &mut Frame<'_, 
                 ..
             ] | [Schema::NoneType, Schema::Literal(_), ..]
         )
-        && let Some(admitted) = tabled_member(members, value, frame)
     {
-        return admitted;
+        return decided_by_a_table(members, value, frame);
     }
-    // A value is a member iff it matches at least one branch. A scalar branch is
-    // its type test, asked without the walk around it, and any other is walked
-    // in this frame: the walk here is a fast one, which writes neither of the
-    // frame's buffers, so a frame of its own per branch would be two buffers
-    // built and dropped for nothing. A branch walked after one that entered a
-    // definition is walked again ([`member_again`]): the definitions entered
-    // are read where the first branch is walked, so a union of scalars, and
-    // one walking a single branch, reads them once at most. Until then the
-    // reading is `usize::MAX`, which no walk's reaches: its count would have
-    // to pass every address the process has.
-    let room = ctx.room_to_descend();
-    let unread = usize::MAX;
-    let mut entered = unread;
-    members
-        .iter()
-        .any(|m| match scalar_member(m, value, ctx, room) {
-            Some(admitted) => admitted,
-            // A class enters no definition, so its walk leaves the reading as it is.
-            None if matches!(m, Schema::Instance(_)) => class_branch(m, value, frame),
-            None if entered == unread => {
-                entered = ctx.state.memo.entered();
-                member(m, value, frame)
-            }
-            None if ctx.state.memo.entered() == entered => member(m, value, frame),
-            None => member_again(members.as_ptr() as usize, m, value, frame),
-        })
+    scanned(members, value, frame)
+}
+
+/// [`check_union`] of a union that may hold a table of its constants, read there where
+/// the table settles `value` and by the scan where it does not.
+///
+/// A union of literals comes here for a parsed string or machine integer: that lookup made
+/// where an object's is, it is a call the table's pointer lives across, and a list of
+/// Python records with a literal field reads three instructions a record more where the
+/// walk keeps it on the stack. Any other union a table answers begins with a record, with
+/// a rule or a meet that may narrow one (`in_its_records`), with a pattern, or with
+/// `None` before a literal, in a validator that holds such a table ([`tabled_member`]).
+#[inline(never)]
+fn decided_by_a_table(
+    members: &[Schema],
+    value: &Value<'_, '_>,
+    frame: &mut Frame<'_, '_>,
+) -> bool {
+    #[cfg(test)]
+    taken::note(taken::Reading::TableAsked);
+    let decided = if let (Some(Schema::Literal(_)), Value::Json(_, json)) = (members.first(), value)
+    {
+        parsed_union_decides(members, json, frame.ctx)
+    } else {
+        tabled_member(members, value, frame)
+    };
+    decided.unwrap_or_else(|| scanned(members, value, frame))
+}
+
+/// The branches of a union of `members` read in turn, in a fast walk.
+///
+/// The scalars a union begins with, where its normal form puts them, are asked first: a
+/// type test runs no code, so the signal the walk above read has not moved since. From the
+/// first branch a walk decides on, [`a_walked_branch_admits`] reads the rest. Whether the
+/// value is an object or a parsed one is asked once: asked a branch, it held what tells a
+/// parsed scalar across the loop an object takes.
+#[inline]
+fn scanned(members: &[Schema], value: &Value<'_, '_>, frame: &mut Frame<'_, '_>) -> bool {
+    let node = members.as_ptr() as usize;
+    let begins_with_a_scalar = members.first().and_then(scalar_of).is_some();
+    if !begins_with_a_scalar || !frame.ctx.room_to_descend() {
+        return a_walked_branch_admits(members.iter(), node, value, frame);
+    }
+    let past_the_scalars = match value {
+        Value::Py(object) => past_the_scalars(members, &Value::Py(object)),
+        Value::Json(py, json) => past_the_scalars(members, &Value::Json(*py, json)),
+    };
+    match past_the_scalars {
+        None => true,
+        Some(left) if left.as_slice().is_empty() => false,
+        Some(left) => a_walked_branch_admits(left, node, value, frame),
+    }
+}
+
+/// `None` where one of the scalars `members` begins with admits `value`, and the branches
+/// past them where none does.
+#[inline]
+fn past_the_scalars<'s>(members: &'s [Schema], value: &Value<'_, '_>) -> Option<Iter<'s, Schema>> {
+    let mut branches = members.iter();
+    loop {
+        let left = branches.clone();
+        let Some(kind) = branches.next().and_then(scalar_of) else {
+            return Some(left);
+        };
+        if scalar_admits(kind, value) {
+            return None;
+        }
+    }
+}
+
+/// [`scanned`] from the first branch a walk decides on: `branches`, the last of the union
+/// whose buffer is at `node`.
+///
+/// Each is walked in this frame: the walk here is a fast one, which writes neither of the
+/// frame's buffers, so a frame of its own per branch would be two buffers built and dropped
+/// for nothing. A branch walked after one that entered a definition is walked again
+/// ([`member_again`]): the definitions entered are read where the first branch is walked, so
+/// a union of scalars reads them nowhere. A class enters none.
+///
+/// Out of line, since what is kept across a branch's walk would be spilled in every walk
+/// the scan is inlined into, the ones that hold no union among them.
+#[inline(never)]
+fn a_walked_branch_admits(
+    mut branches: Iter<'_, Schema>,
+    node: usize,
+    value: &Value<'_, '_>,
+    frame: &mut Frame<'_, '_>,
+) -> bool {
+    #[cfg(test)]
+    taken::note(taken::Reading::BranchesWalked);
+    let ctx = frame.ctx;
+    let entered = ctx.state.memo.entered();
+    branches.any(|branch| {
+        if matches!(branch, Schema::Instance(_)) {
+            class_branch(branch, value, frame)
+        } else if ctx.state.memo.entered() == entered {
+            member(branch, value, frame)
+        } else {
+            member_again(node, branch, value, frame)
+        }
+    })
 }
 
 /// A union's `branch` that is a class, asked of `value`: an instance the class made is told
@@ -1387,7 +1485,7 @@ fn explain_union(members: &[Schema], value: &Value<'_, '_>, frame: &mut Frame<'_
 }
 
 /// What a union's branches answered before any is walked for a report.
-struct Asked {
+struct Asked<'s> {
     /// Where the walk stood in the definitions it had entered before any of them was
     /// asked, which arms each walk after one that entered another ([`again`]).
     entered: usize,
@@ -1396,11 +1494,11 @@ struct Asked {
     branches: usize,
     /// A bit for each of those a walk decides: every other refused.
     walked: u64,
-    /// The record the value's tag names, which refused it, and where its pass stopped.
-    named: Option<(usize, Option<Decided>)>,
+    /// The branch the value's tag names, and how it refused the value.
+    named: Option<(usize, Refused<'s>)>,
 }
 
-impl Asked {
+impl Asked<'_> {
     /// No branch asked yet.
     fn nothing(ctx: Ctx<'_>) -> Self {
         Self {
@@ -1491,7 +1589,7 @@ fn explain_past_one_test(
 /// Whether what a union reports of a refused `value` is what `alone`, the one branch of
 /// `members` left to a walk, reports of it, or the union's own label: the union's tags tell
 /// nothing ([`read_the_tags`]), and the branch's failure is not one the label holds
-/// ([`is_told_by_the_union`]), which is decided before it is explained.
+/// ([`fails_where_it_stands`]), which is decided before it is explained.
 ///
 /// A value that is no dict has no tag. Of a dict, the one record of a union is reported
 /// whatever its tag says; a meet beside it may hold another, which its class refused.
@@ -1542,10 +1640,10 @@ fn keep_the_report(branch: Vec<Violation>, frame: &mut Frame<'_, '_>) {
 /// failure the value's tags or the union's label may tell. Out of line: a value admitted
 /// before it pays nothing for the frame a report needs.
 #[inline(never)]
-fn explain_the_walked(
-    members: &[Schema],
+fn explain_the_walked<'s>(
+    members: &'s [Schema],
     value: &Value<'_, '_>,
-    asked: &mut Asked,
+    asked: &mut Asked<'s>,
     frame: &mut Frame<'_, '_>,
 ) -> bool {
     #[cfg(test)]
@@ -1624,18 +1722,29 @@ fn explain_the_walked(
             // A branch the tag is outside of, whatever else it holds.
             _ if told.is_some_and(|told| told != at) && refused_there & (1 << at) != 0 => continue,
             _ if told == Some(at) && outside.is_some() => outside.take().unwrap_or_default(),
-            Refused::Pending(branch_schema) => {
+            // Told by the union's own error, unless the tag names the branch.
+            Refused::Named(..) if told != Some(at) => continue,
+            Refused::Named(_, Some(rule)) => {
                 let mut branch = Vec::new();
-                let matched = {
-                    let mut probing = Frame::new(&mut *frame.path, &mut branch, ctx);
-                    again(node, entered, ctx, || {
-                        member(branch_schema, value, &mut probing)
-                    })
-                };
-                // The branch left alone admits the value, or the value moved
-                // between the two walks and the second admits it.
-                if matched {
-                    return true;
+                let mut explaining = Frame::new(&mut *frame.path, &mut branch, ctx);
+                refused_by_predicate(rule, value, &mut explaining);
+                branch
+            }
+            Refused::Alone(branch_schema)
+            | Refused::Pending(branch_schema)
+            | Refused::Named(branch_schema, None) => {
+                let mut branch = Vec::new();
+                let mut explaining = Frame::new(&mut *frame.path, &mut branch, ctx);
+                if again(node, entered, ctx, || {
+                    member(branch_schema, value, &mut explaining)
+                }) {
+                    // The branch left alone is decided by this walk. Any other has refused
+                    // the value, which answers two ways where this walk admits it, as a
+                    // record's does ([`record_explained`]).
+                    if matches!(walked, Refused::Alone(_)) {
+                        return true;
+                    }
+                    mutated(value, &mut explaining);
                 }
                 branch
             }
@@ -1745,14 +1854,14 @@ fn refused_naming(expected: String, value: &Value<'_, '_>, frame: &mut Frame<'_,
 /// every level it explained, so a refused chain would cost the square of its
 /// depth.
 ///
-/// A branch the union's own error tells of ([`is_told_by_the_union`]) is explained only
-/// where its walk stopped: a predicate that refuses is called once and one that raises
-/// twice, the second time for what it raised. No level lies below such a branch, so the
-/// only one is decided first as well.
+/// A branch the union's own error tells of ([`Refused::Named`]) is not explained: a
+/// predicate asked of `value` itself is called once where it refuses, and one that raises
+/// twice, the second time for what it raised. No level lies below a branch of tests of the
+/// value ([`fails_where_it_stands`]), so the only one is decided first as well.
 fn refused_branches<'s>(
     members: &'s [Schema],
     value: &Value<'_, '_>,
-    asked: &mut Asked,
+    asked: &mut Asked<'s>,
     ctx: Ctx<'_>,
 ) -> Option<Vec<(usize, Refused<'s>)>> {
     const _: () = assert!(CLOSEST_BRANCH_PROBE_LIMIT <= u64::BITS as usize);
@@ -1769,14 +1878,15 @@ fn refused_branches<'s>(
             None => walked |= 1 << position,
         }
     }
+    let is_a_dict = matches!(value, Value::Py(object) if object.is_instance_of::<PyDict>());
     // One bit: one branch a walk decides, and none past the probe.
     let first = walked.trailing_zeros() as usize;
     if walked.is_power_of_two()
         && probed.len() == members.len()
         && let Some(alone) = probed.get(first)
-        && !is_told_by_the_union(alone, value)
+        && (is_a_dict || !fails_where_it_stands(alone, &mut { CLOSEST_BRANCH_PROBE_LIMIT }))
     {
-        return Some(vec![(first, Refused::Pending(alone))]);
+        return Some(vec![(first, Refused::Alone(alone))]);
     }
     let mut refused = Vec::new();
     for (position, branch_schema) in members.iter().enumerate() {
@@ -1798,54 +1908,137 @@ fn refused_branches<'s>(
         if walked & (1 << position) == 0 {
             continue;
         }
-        // The level `member` would open for the record, held for its deciding
-        // pass alone; where none is free the record is walked whole, and
-        // reports the bound.
-        if let Schema::KeyedMap { fields, defaults } = branch_schema
-            && let Some(_level) = ctx.descend()
-        {
-            // The record the tag named was decided first, and is not again.
-            let kept = named.take_if(|(at, _)| *at == position);
-            let decided = if let Some((_, Some(kept))) = kept {
-                kept
-            } else {
-                let mut decided = Decided::default();
-                if again(node, entered, ctx, || {
-                    keyed_map_matches(
-                        fields,
-                        defaults,
-                        value,
-                        &mut Unwritten::default().frame(ctx),
-                        Some(&mut decided),
-                    )
-                }) {
-                    return None;
-                }
-                decided
-            };
-            refused.push((position, Refused::Record(fields, defaults, decided)));
-            continue;
+        // The branch the tag named was decided first, and is not again.
+        let branch = if let Some((_, kept)) = named.take_if(|(at, _)| *at == position) {
+            kept
+        } else {
+            refused_branch(branch_schema, value, node, entered, ctx)?
+        };
+        // A dict's are kept, since a report reads which of them may hold its tags
+        // ([`read_the_tags`]), and `~{"v": str}` may.
+        if is_a_dict || !matches!(branch, Refused::Named(..)) {
+            refused.push((position, branch));
         }
-        // So was the branch it named where a rule or a meet narrows its record.
-        if named.take_if(|(at, _)| *at == position).is_none() {
-            // The cell keeps any earlier stop, for a complement above to read.
-            let stopped = &ctx.state.signals.stopped;
-            let earlier = stopped.take();
-            let admits = again(node, entered, ctx, || {
-                member(branch_schema, value, &mut Unwritten::default().frame(ctx))
-            });
-            let met = stopped.get();
-            stopped.set(earlier.or(met));
-            if admits {
-                return None;
-            }
-            if met.is_none() && is_told_by_the_union(branch_schema, value) {
-                continue;
-            }
-        }
-        refused.push((position, Refused::Pending(branch_schema)));
     }
     Some(refused)
+}
+
+/// Decide `branch` of a union, one a walk decides, and tell how it refused `value` for the
+/// report to read, or `None` where it admits it.
+///
+/// A record is decided by its own deciding pass, which keeps where it stopped, in the level
+/// [`member`] would open for it, held for the pass alone; where none is free it is walked
+/// whole, and reports the bound. Any other is walked on the fast path, and is one the
+/// union's error tells ([`Refused::Named`]) only where its walk did not stop, since a stop
+/// is what a report names in the union's place.
+#[expect(
+    clippy::inline_always,
+    reason = "measured: a call a branch from the scan reads 3.6% more instructions on a \
+              value a union of two lists admits, and 1.2% more on a tagged record's"
+)]
+#[inline(always)]
+fn refused_branch<'s>(
+    branch: &'s Schema,
+    value: &Value<'_, '_>,
+    node: usize,
+    entered: usize,
+    ctx: Ctx<'_>,
+) -> Option<Refused<'s>> {
+    let mut unwritten = Unwritten::default();
+    let mut frame = unwritten.frame(ctx);
+    if let Schema::KeyedMap { fields, defaults } = branch
+        && let Some(_level) = ctx.descend()
+    {
+        let mut decided = Decided::default();
+        let admits = again(node, entered, ctx, || {
+            keyed_map_matches(fields, defaults, value, &mut frame, Some(&mut decided))
+        });
+        return (!admits).then_some(Refused::Record(fields, defaults, decided));
+    }
+    // The cell keeps any earlier stop, for a complement above to read.
+    let stopped = &ctx.state.signals.stopped;
+    let earlier = stopped.take();
+    let decided = again(node, entered, ctx, || {
+        decided_to_a_rule(branch, value, &mut frame)
+    });
+    let met = stopped.get();
+    stopped.set(earlier.or(met));
+    let rule = match decided {
+        ControlFlow::Continue(true) => return None,
+        ControlFlow::Continue(false) => None,
+        ControlFlow::Break(rule) => Some(rule),
+    };
+    let is_named = met.is_none()
+        && (rule.is_some() || fails_where_it_stands(branch, &mut { CLOSEST_BRANCH_PROBE_LIMIT }));
+    Some(if is_named {
+        Refused::Named(branch, rule)
+    } else {
+        Refused::Pending(branch)
+    })
+}
+
+/// Whether `branch` admits `value`, as [`member`] decides it on the fast path, or a break
+/// with the predicate that refused it, asked of `value` itself ([`ruled`]). A branch that
+/// asks none pays the one test.
+#[inline]
+fn decided_to_a_rule(
+    branch: &Schema,
+    value: &Value<'_, '_>,
+    frame: &mut Frame<'_, '_>,
+) -> ControlFlow<PredIx, bool> {
+    if branch.asks_a_predicate() {
+        ruled(branch, value, frame)
+    } else {
+        ControlFlow::Continue(member(branch, value, frame))
+    }
+}
+
+/// [`decided_to_a_rule`] of a branch that asks a predicate of `value`.
+///
+/// A refinement is its base narrowed by its constraints [JV20, §3.2] and a meet is in each
+/// of its members, and both ask a predicate of the value after everything else they hold
+/// ([`Schema::asks_a_predicate`]). So where one refuses, the rest has admitted the value,
+/// and what a walk that explains the branch would report is that refusal alone, at `value`:
+/// the report reads it here, and neither the predicate nor what stands before it is asked
+/// again. A predicate on a part of the value refuses the part, and tells nothing here. After a
+/// signal the base refuses, so no predicate is asked past one.
+#[inline(never)]
+fn ruled(
+    branch: &Schema,
+    value: &Value<'_, '_>,
+    frame: &mut Frame<'_, '_>,
+) -> ControlFlow<PredIx, bool> {
+    let ctx = frame.ctx;
+    if let Value::Py(object) = value
+        && let Some(_level) = ctx.descend()
+    {
+        match branch {
+            Schema::Refine { base, constraints } => {
+                let (rest, predicates) = at_the_predicates(constraints);
+                let admits = if rest.is_empty() {
+                    decided_to_a_rule(base, value, frame)?
+                } else {
+                    check_refine(base, rest, value, frame)
+                };
+                if !admits {
+                    return ControlFlow::Continue(false);
+                }
+                return predicates_hold(predicates, object, frame);
+            }
+            Schema::Intersection(members) => {
+                let node = members.as_ptr() as usize;
+                let entered = ctx.state.memo.entered();
+                for part in members.iter() {
+                    if !again(node, entered, ctx, || decided_to_a_rule(part, value, frame))? {
+                        return ControlFlow::Continue(false);
+                    }
+                }
+                return ControlFlow::Continue(true);
+            }
+            _ => {}
+        }
+    }
+    ControlFlow::Continue(member(branch, value, frame))
 }
 
 /// The deciding pass of the record a tagged union's tag names, read by its
@@ -1867,49 +2060,28 @@ fn refused_branches<'s>(
 /// each record before the one that admits it and kept each refusal in a
 /// table. Out of line, so the scan keeps its layout.
 #[inline(never)]
-fn named_record_decided(
+fn named_record_decided<'s>(
     plan: &TaggedPlan,
-    members: &[Schema],
+    members: &'s [Schema],
     value: &Value<'_, '_>,
     node: usize,
     entered: usize,
     ctx: Ctx<'_>,
-) -> ControlFlow<(), Option<(usize, Option<Decided>)>> {
+) -> ControlFlow<(), Option<(usize, Refused<'s>)>> {
     let Some(Tagged::Branch(position)) = tagged_branch(plan, value, ctx) else {
         return ControlFlow::Continue(None);
     };
     let Some(branch) = members.get(position) else {
         return ControlFlow::Continue(None);
     };
-    let Schema::KeyedMap { fields, defaults } = branch else {
-        if again(node, entered, ctx, || {
-            member(branch, value, &mut Unwritten::default().frame(ctx))
-        }) {
-            return ControlFlow::Break(());
-        }
-        return ControlFlow::Continue(Some((position, None)));
-    };
-    // The level the record's own walk opens, held for its deciding pass, as
-    // the scan holds it; with none free the scan walks the record and reports
-    // the bound.
-    let Some(_level) = ctx.descend() else {
-        return ControlFlow::Continue(None);
-    };
     #[cfg(test)]
-    taken::note(taken::Reading::NamedRecord);
-    let mut decided = Decided::default();
-    if again(node, entered, ctx, || {
-        keyed_map_matches(
-            fields,
-            defaults,
-            value,
-            &mut Unwritten::default().frame(ctx),
-            Some(&mut decided),
-        )
-    }) {
-        return ControlFlow::Break(());
+    if matches!(branch, Schema::KeyedMap { .. }) {
+        taken::note(taken::Reading::NamedRecord);
     }
-    ControlFlow::Continue(Some((position, Some(decided))))
+    match refused_branch(branch, value, node, entered, ctx) {
+        Some(refused) => ControlFlow::Continue(Some((position, refused))),
+        None => ControlFlow::Break(()),
+    }
 }
 
 /// Which of a union's refused record branches is explained where the value's tags
@@ -1927,7 +2099,7 @@ fn chosen_record(refused: &[(usize, Refused<'_>)]) -> Option<usize> {
         .iter()
         .filter_map(|(at, walked)| match walked {
             Refused::Record(_, _, decided) => Some((decided.progress(), Reverse(*at))),
-            Refused::Pending(_) => None,
+            Refused::Alone(_) | Refused::Pending(_) | Refused::Named(..) => None,
         })
         .max()
         .map(|(_, Reverse(at))| at)
@@ -1935,9 +2107,15 @@ fn chosen_record(refused: &[(usize, Refused<'_>)]) -> Option<usize> {
 
 /// A union branch that did not admit the value, as the report reads it.
 enum Refused<'s> {
-    /// Decided on the fast path, to be walked in the caller's mode for what it
-    /// reports -- or the one branch a walk decides, which that walk decides.
+    /// The one branch a walk decides, which the walk that explains it decides.
+    Alone(&'s Schema),
+    /// Refused on the fast path, to be walked in the caller's mode for what it
+    /// reports.
     Pending(&'s Schema),
+    /// Refused where the union stands, which the union's own error tells: by the predicate
+    /// of its own given, or by a branch no failure of which lies inside the value
+    /// ([`fails_where_it_stands`]).
+    Named(&'s Schema, Option<PredIx>),
     /// A record whose deciding pass refused the value, with where that pass
     /// stopped: explained once the union is refused.
     Record(&'s [Field], &'s [MapClause], Decided),
@@ -2082,16 +2260,6 @@ fn is_one_test(schema: &Schema) -> bool {
         Schema::Refine { base, .. } => scalar_of(base).is_some() && !tested.asks_a_predicate(),
         _ => scalar_of(tested).is_some(),
     }
-}
-
-/// Whether `branch`'s refusal of `value`, where its walk did not stop, is one the union's own
-/// error tells whole: the branch fails where the union does, and names itself there.
-///
-/// Not of a dict: a report reads which branches may hold its tags off the refusals kept
-/// ([`read_the_tags`]), and `~{"v": str}` may.
-fn is_told_by_the_union(branch: &Schema, value: &Value<'_, '_>) -> bool {
-    let is_a_dict = matches!(value, Value::Py(object) if object.is_instance_of::<PyDict>());
-    !is_a_dict && fails_where_it_stands(branch, &mut { CLOSEST_BRANCH_PROBE_LIMIT })
 }
 
 /// Whether every failure of `schema`'s walk lies where the walk began: a scalar kind, a
@@ -2424,20 +2592,28 @@ fn is_exactly_a(obj: &Bound<'_, PyAny>, class: &Bound<'_, PyAny>) -> bool {
 /// so their walks are answered from the memo only where nothing is, which is
 /// where every kept walk began: a report kept after some failures stopped at
 /// fewer than one begun before them needs.
+///
+/// A scalar whose definition alone reads it is walked where it is met: the walk
+/// enters no reference below its own, so it reaches what its reference does,
+/// and the walk of a container meets it as often as the body names one.
 #[cold]
 #[inline(never)]
 fn remembered_ref(id: DefIx, value: &Value<'_, '_>, frame: &mut Frame<'_, '_>) -> bool {
     let ctx = frame.ctx;
     let memo = &ctx.state.memo;
+    let room = Room {
+        levels: ctx.state.depth.get(),
+        unfolded: ctx.state.guard.borrow().height(),
+    };
+    if exact_scalar(value).is_some() && ctx.index.memo.alone(id).is_some() {
+        note_reach(ctx, own_reach(id, room, ctx));
+        return check_ref(id, value, frame);
+    }
     if ctx.mode.may_stop() && !frame.out.is_empty() {
         note_reach(ctx, BOUNDS);
         return check_ref(id, value, frame);
     }
     let key = (value.id(), id.get());
-    let room = Room {
-        levels: ctx.state.depth.get(),
-        unfolded: ctx.state.guard.borrow().height(),
-    };
     let found = if ctx.mode.explains() {
         let (path, out) = (&*frame.path, &mut *frame.out);
         ctx.state
@@ -2525,6 +2701,27 @@ fn remembered_ref(id: DefIx, value: &Value<'_, '_>, frame: &mut Frame<'_, '_>) -
     admitted
 }
 
+/// The exact builtin type of a scalar, a parsed one's as `json.loads` builds it:
+/// `None` for a value with parts another walk could be asked of, and for any
+/// other type.
+#[inline]
+fn exact_scalar(value: &Value<'_, '_>) -> Option<Exact> {
+    match value {
+        // A list and a dict are what the trail and the memo are for, so they are
+        // told first.
+        Value::Py(held) if held.is_exact_instance_of::<PyList>() => None,
+        Value::Py(held) => exact_of(held).filter(|exact| *exact != Exact::Dict),
+        Value::Json(_, node) => match node {
+            JsonValue::Array(_) | JsonValue::Object(_) => None,
+            JsonValue::Null => Some(Exact::None),
+            JsonValue::Bool(_) => Some(Exact::Bool),
+            JsonValue::Int(_) | JsonValue::BigInt(_) => Some(Exact::Int),
+            JsonValue::Float(_) => Some(Exact::Float),
+            JsonValue::Str(_) => Some(Exact::Str),
+        },
+    }
+}
+
 /// The definition walked at the value, with the stop cell cleared for it and
 /// put back after: its answer, the stop it met, and the reach of the walk
 /// around it, which the caller puts back once it reads this walk's own.
@@ -2545,7 +2742,7 @@ fn walked_reaching(
     ctx.state
         .keep(|kept| outer = std::mem::replace(&mut kept.reached, own));
     let earlier = ctx.state.signals.stopped.take();
-    let admitted = check_ref(id, value, frame);
+    let admitted = walked_on_the_trail(id, value, frame);
     let met = ctx.state.signals.stopped.get();
     ctx.state.signals.stopped.set(earlier.or(met));
     (admitted, met, outer)
@@ -2570,9 +2767,8 @@ fn own_reach(id: DefIx, room: Room, ctx: Ctx<'_>) -> Room {
 /// trail: what [`remembered_ref`] notes where it walks the reference, since a
 /// scalar's walk enters no reference below it.
 ///
-/// A reading reads a tree of scalars, which reaches no code the walk calls,
-/// so wherever a memo arms -- a validator whose definitions the plan holds --
-/// the tree is remembered, and its reference is walked by [`remembered_ref`].
+/// Wherever a memo arms, in a validator whose definitions the plan holds, a
+/// reference no reading answers is walked by [`remembered_ref`].
 pub(super) fn note_scalar_reach(id: DefIx, (levels, unfolded): (usize, usize), ctx: Ctx<'_>) {
     note_reach(ctx, own_reach(id, Room { levels, unfolded }, ctx));
 }
@@ -2679,7 +2875,44 @@ fn refused_on_the_trail(
 /// refused as cyclic rather than walked forever. Each of the three refusals
 /// below leaves the trail as it found it: two are refused before a level is
 /// opened, and the third closes the level it opened.
+///
+/// A scalar holds no value, itself included, so where its definition alone
+/// reads it ([`MemoPlan::alone`](super::memo::MemoPlan::alone)) no walk below
+/// reads the trail, and below the bound none is entered: a trail is read whole
+/// for each pair entered, so a value as deep as the trail is long would pay
+/// its depth at every scalar. And where its type tells the answer
+/// ([`Body::told`](super::memo::Body::told)) and the levels its walk opens are
+/// free, there is no walk to make: the refusal alone is walked where it is
+/// reported.
 fn check_ref(id: DefIx, value: &Value<'_, '_>, frame: &mut Frame<'_, '_>) -> bool {
+    let ctx = frame.ctx;
+    if let Some(exact) = exact_scalar(value)
+        && let Some(body) = ctx.index.memo.alone(id)
+        && ctx.state.guard.borrow().height() < MAX_RECURSION_DEPTH
+    {
+        if let Some(admitted) = body.told(exact)
+            && (admitted || !ctx.mode.explains())
+            && ctx.state.depth.get() + body.levels <= MAX_WALK_DEPTH
+        {
+            #[cfg(test)]
+            taken::note(taken::Reading::ScalarTold);
+            return admitted;
+        }
+        if let Some(def) = ctx.defs.get(id.get()) {
+            return member(def, value, frame);
+        }
+    }
+    walked_on_the_trail(id, value, frame)
+}
+
+/// [`check_ref`] of a value the trail is read for: any but a scalar its definition alone
+/// reads. [`remembered_ref`] tells the two apart before it reads the memo, so it walks here.
+#[inline(always)]
+#[expect(
+    clippy::inline_always,
+    reason = "two callers, each out of line: a call here would save the registers twice a level"
+)]
+fn walked_on_the_trail(id: DefIx, value: &Value<'_, '_>, frame: &mut Frame<'_, '_>) -> bool {
     let ctx = frame.ctx;
     let key = (value.id(), id.get());
     let entered = ctx.state.guard.borrow_mut().enter(key);

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: lesscpy
-Version: 0.16.0
+Version: 0.16.1
 Summary: Python LESS compiler
 Author-email: Jóhann T Maríusson <jtm@robot.is>, Sascha Peilicke <sascha@peilicke.de>
 License-Expression: MIT

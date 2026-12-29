@@ -4,10 +4,10 @@ build-backend = "uv_build"
 
 [project]
 name = "nixtla"
-version = "0.9.0"
+version = "0.9.1"
 description = "Python SDK for Nixtla API (TimeGPT)"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 keywords = [
     "time-series",
     "forecasting",
@@ -18,7 +18,6 @@ classifiers = [
     "Intended Audience :: Developers",
     "Natural Language :: English",
     "License :: OSI Approved :: Apache Software License",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -27,9 +26,10 @@ dependencies = [
     "annotated-types",
     "httpx[zstd]",
     "narwhals>=2.11.0",
-    "orjson",
+    "numpy>=2",
+    "meteorjson>=3.13,<4",
     "pandas<3.0.0",
-    "pyarrow>=14.0.0,<24.0.0",
+    "pyarrow>=14.0.1,<27.0.0",
     "pydantic>=1.10",
     "tenacity",
     "tqdm",
@@ -52,7 +52,6 @@ dev = [
     "ipywidgets",
     "jupyterlab>=4.6.2",
     "neuralforecast",
-    "numpy<2",
     "plotly",
     "polars",
     "pre-commit",
@@ -68,6 +67,7 @@ dev = [
     "pytest-rerunfailures",
     "mlforecast",
     "lightgbm",
+    "meteorjson[orjson]>=3.13,<4",
     "utilsforecast[plotting]",
     "holidays",
     "pandas_market_calendars",
@@ -78,7 +78,7 @@ distributed = [
     "fugue[dask,ray,spark]>=0.9.6",
     "dask",
     "pandas<2.3",
-    "ray<=2.56.1",
+    "ray<=2.57.0",
 ]
 plotting = ["utilsforecast[plotting]"]
 date_extras = [
@@ -86,7 +86,7 @@ date_extras = [
     "pandas_market_calendars",
 ]
 snowflake = [
-    "snowflake-snowpark-python",
+    "snowflake-snowpark-python>=1.53.0",
     "fire",
     "rich",
 ]
@@ -97,15 +97,20 @@ Documentation = "https://nixtlaverse.nixtla.io/"
 Repository = "https://github.com/Nixtla/nixtla/"
 
 [tool.uv]
+exclude-dependencies = ["orjson"]
 required-version = ">=0.12.10"
+override-dependencies = ["filelock>=4.3.0"]
 constraint-dependencies = [
-    "aiohttp>=3.14.3",
+    "aiohttp>=3.14.5",
     "bleach>=6.4.0",
     "cryptography>=50.0.0",
     "jupyter-server>=2.20.0",
+    "mistune>=3.3.4",
     "msgpack>=1.2.1",
+    "numba>=0.68.1",
     "pyjwt>=2.13.0",
-    "setuptools>=83.0.0",
+    "setuptools>=84.1.0",
+    "snowflake-connector-python>=4.8.1",
     "tornado>=6.5.8",
 ]
 

@@ -92,7 +92,9 @@ def sync_detailed(
     were shown; the engine recomputes the text and refuses a mismatch (409 `textChanged`). Records the
     signer, organisation, time, IP address, browser and both hashes. A member of several organisations
     names one with `org_id` (or `X-Zinn-Org`). Audited as `marketplace.deal_room.nda_signed`. Signing
-    again returns the existing signature.
+    again returns the existing signature. New business here has moved to Zinn Hub®: `422` with detail
+    code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`, with no
+    address, for a branded reseller's client).
 
     Args:
         listing_id (UUID):
@@ -130,7 +132,9 @@ def sync(
     were shown; the engine recomputes the text and refuses a mismatch (409 `textChanged`). Records the
     signer, organisation, time, IP address, browser and both hashes. A member of several organisations
     names one with `org_id` (or `X-Zinn-Org`). Audited as `marketplace.deal_room.nda_signed`. Signing
-    again returns the existing signature.
+    again returns the existing signature. New business here has moved to Zinn Hub®: `422` with detail
+    code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`, with no
+    address, for a branded reseller's client).
 
     Args:
         listing_id (UUID):
@@ -163,7 +167,9 @@ async def asyncio_detailed(
     were shown; the engine recomputes the text and refuses a mismatch (409 `textChanged`). Records the
     signer, organisation, time, IP address, browser and both hashes. A member of several organisations
     names one with `org_id` (or `X-Zinn-Org`). Audited as `marketplace.deal_room.nda_signed`. Signing
-    again returns the existing signature.
+    again returns the existing signature. New business here has moved to Zinn Hub®: `422` with detail
+    code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`, with no
+    address, for a branded reseller's client).
 
     Args:
         listing_id (UUID):
@@ -199,7 +205,9 @@ async def asyncio(
     were shown; the engine recomputes the text and refuses a mismatch (409 `textChanged`). Records the
     signer, organisation, time, IP address, browser and both hashes. A member of several organisations
     names one with `org_id` (or `X-Zinn-Org`). Audited as `marketplace.deal_room.nda_signed`. Signing
-    again returns the existing signature.
+    again returns the existing signature. New business here has moved to Zinn Hub®: `422` with detail
+    code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`, with no
+    address, for a branded reseller's client).
 
     Args:
         listing_id (UUID):

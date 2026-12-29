@@ -23,7 +23,7 @@ __attribute__((used))
 #endif
 #endif
 const jm_any_fn jm_bound_symbols_async_dsss_receiver[] = {
-    (jm_any_fn)dp_async_dsss_receiver_create,
+    (jm_any_fn)dp_async_dsss_receiver_create_why,
     (jm_any_fn)dp_async_dsss_receiver_create_ccsds415,
     (jm_any_fn)dp_async_dsss_receiver_destroy,
     (jm_any_fn)dp_async_dsss_receiver_reset,
@@ -60,8 +60,6 @@ const jm_any_fn jm_bound_symbols_async_dsss_receiver[] = {
     (jm_any_fn)dp_async_dsss_receiver_get_chip_phase,
     (jm_any_fn)dp_async_dsss_receiver_get_code_rate,
     (jm_any_fn)dp_async_dsss_receiver_get_lock,
-    (jm_any_fn)dp_async_dsss_receiver_get_norm_freq,
-    (jm_any_fn)dp_async_dsss_receiver_get_nco_freq,
     (jm_any_fn)dp_async_dsss_receiver_get_locked,
     (jm_any_fn)dp_async_dsss_receiver_get_symbol_locked,
     (jm_any_fn)dp_async_dsss_receiver_get_code_locked,

@@ -89,10 +89,10 @@ def sync_detailed(
     pool target, as the sender reads them), the mail they sent today, `send_room` (limit less sent,
     never below 0, and 0 while the pool is paused), `backlog_today` (active enrolments due before UTC
     midnight, any step, plus queued rows not yet imported whose hold ends today), `room` (`send_room`
-    less `backlog_today`, never below 0: the NEW rows the pool can still send today; when another
-    project's house sequences share the pool's boxes, at least half of `send_room` less the project's
-    OWN backlog) and the project's rows still `queued`. Read-only; the caller paces its pushes with
-    `room`.
+    less `backlog_today` without the queued rows that carry a hold reason, which cannot go today, never
+    below 0: the NEW rows the pool can still send today; when another project's house sequences share
+    the pool's boxes, at least half of `send_room` less the project's OWN backlog) and the project's
+    rows still `queued`. Read-only; the caller paces its pushes with `room`.
 
     Args:
         project (GetLeadStoreShareOutboundRoomProject):
@@ -134,10 +134,10 @@ def sync(
     pool target, as the sender reads them), the mail they sent today, `send_room` (limit less sent,
     never below 0, and 0 while the pool is paused), `backlog_today` (active enrolments due before UTC
     midnight, any step, plus queued rows not yet imported whose hold ends today), `room` (`send_room`
-    less `backlog_today`, never below 0: the NEW rows the pool can still send today; when another
-    project's house sequences share the pool's boxes, at least half of `send_room` less the project's
-    OWN backlog) and the project's rows still `queued`. Read-only; the caller paces its pushes with
-    `room`.
+    less `backlog_today` without the queued rows that carry a hold reason, which cannot go today, never
+    below 0: the NEW rows the pool can still send today; when another project's house sequences share
+    the pool's boxes, at least half of `send_room` less the project's OWN backlog) and the project's
+    rows still `queued`. Read-only; the caller paces its pushes with `room`.
 
     Args:
         project (GetLeadStoreShareOutboundRoomProject):
@@ -174,10 +174,10 @@ async def asyncio_detailed(
     pool target, as the sender reads them), the mail they sent today, `send_room` (limit less sent,
     never below 0, and 0 while the pool is paused), `backlog_today` (active enrolments due before UTC
     midnight, any step, plus queued rows not yet imported whose hold ends today), `room` (`send_room`
-    less `backlog_today`, never below 0: the NEW rows the pool can still send today; when another
-    project's house sequences share the pool's boxes, at least half of `send_room` less the project's
-    OWN backlog) and the project's rows still `queued`. Read-only; the caller paces its pushes with
-    `room`.
+    less `backlog_today` without the queued rows that carry a hold reason, which cannot go today, never
+    below 0: the NEW rows the pool can still send today; when another project's house sequences share
+    the pool's boxes, at least half of `send_room` less the project's OWN backlog) and the project's
+    rows still `queued`. Read-only; the caller paces its pushes with `room`.
 
     Args:
         project (GetLeadStoreShareOutboundRoomProject):
@@ -217,10 +217,10 @@ async def asyncio(
     pool target, as the sender reads them), the mail they sent today, `send_room` (limit less sent,
     never below 0, and 0 while the pool is paused), `backlog_today` (active enrolments due before UTC
     midnight, any step, plus queued rows not yet imported whose hold ends today), `room` (`send_room`
-    less `backlog_today`, never below 0: the NEW rows the pool can still send today; when another
-    project's house sequences share the pool's boxes, at least half of `send_room` less the project's
-    OWN backlog) and the project's rows still `queued`. Read-only; the caller paces its pushes with
-    `room`.
+    less `backlog_today` without the queued rows that carry a hold reason, which cannot go today, never
+    below 0: the NEW rows the pool can still send today; when another project's house sequences share
+    the pool's boxes, at least half of `send_room` less the project's OWN backlog) and the project's
+    rows still `queued`. Read-only; the caller paces its pushes with `room`.
 
     Args:
         project (GetLeadStoreShareOutboundRoomProject):

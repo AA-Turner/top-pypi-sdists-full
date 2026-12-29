@@ -51,10 +51,12 @@ extern "C"
  * @param refine_design_margin_db,refine_n_fft,refine_zero_pad  The refine's.
  * @param refine_sequential,refine_max_n_blocks  The refine's.
  * @param carrier_freq_hz         The carrier, Hz; 0 for none.
- * @param lost_confirm_s,reacquire  The release rule.
+ * @param fade_hold_s,reacquire  The release rule.
  * @param code_only_s             The code-only window, s.
  * @param doppler_rate            The Doppler rate bound, Hz/s.
  * @param refine                  Refine before tracking.
+ * @param why                     Set to the refusal's sentence where there is
+ *                                one; may be NULL.
  * @return The receiver, or NULL where dp_async_dsss_receiver_create()
  *         refuses.
  */
@@ -65,8 +67,8 @@ dp_async_dsss_receiver_state_t *dp__async_dsss_receiver_create_cold (
     double refine_max_error_db, size_t refine_samples_per_symbol,
     double refine_design_margin_db, size_t refine_n_fft,
     size_t refine_zero_pad, bool refine_sequential, size_t refine_max_n_blocks,
-    double carrier_freq_hz, double lost_confirm_s, bool reacquire,
-    double code_only_s, double doppler_rate, bool refine);
+    double carrier_freq_hz, double fade_hold_s, bool reacquire,
+    double code_only_s, double doppler_rate, bool refine, const char **why);
 
 /**
  * @brief Make a receiver a pooled one: while it holds nothing it is idle
@@ -149,23 +151,39 @@ int dp__async_dsss_receiver_refine_decided (
     const dp_async_dsss_receiver_state_t *state);
 
 /**
- * @brief Silence the strobe-time probe ("<prefix>.sym.t") and stop its
- *        per-symbol work, keeping it registered: a test's control.
+ * @brief Keep where each symbol's strobe sits inside its symbol: what a
+ *        measurement of the symbol timing needs. A user's symbol time is its
+ *        record's sample.
  *
- * With @p off set, the receiver runs the chain exactly as with no
- * attachment of this probe -- dp_mpsk_receiver_steps(), not the at form --
- * and emits no ".sym.t" record, while every other probe keeps its id. So a
- * test compares the other records with the probe live and silent, record
- * for record (test_async_dsss_receiver_core.c). Never set by a caller.
+ * A record's sample is the partial a symbol came out on, a quarter of a code
+ * period wide, and later than the symbol by the filters' delay. This is the
+ * strobe itself on the receiver's input, a fraction of a sample, with the
+ * delays taken out: the demodulator's place for it, carried back through the
+ * rate converter and through the code loop's own wraps.
  *
- * @param s    Must be non-NULL.
- * @param off  1 to silence, 0 to restore.
+ * Ask before the seed that starts the chain to be measured: a running chain,
+ * or one a set_state() restored, has no places and reads NaN until the next.
+ * It runs only with telemetry attached. Nothing of it is kept, allocated or
+ * serialized otherwise, and it changes no symbol and no record.
+ *
+ * @param state  Must be non-NULL.
+ * @param on     1 to keep them, 0 to stop and free.
  */
-static inline void
-dp__async_dsss_receiver_sym_t_off (dp_async_dsss_receiver_state_t *s, int off)
-{
-  s->sym_t_off = off != 0;
-}
+void dp__async_dsss_receiver_keep_strobes (
+    dp_async_dsss_receiver_state_t *state, int on);
+
+/**
+ * @brief The strobes of the last steps() call, one for each symbol it
+ *        demodulated, in order.
+ *
+ * @param state  Must be non-NULL.
+ * @param n      Receives how many.
+ * @return Input samples from that call's first one, fractional and below 0
+ *         for a symbol sent before it; NaN where it cannot be placed. Valid
+ *         until the next call. NULL when none are kept.
+ */
+const double *dp__async_dsss_receiver_get_strobes (
+    const dp_async_dsss_receiver_state_t *state, size_t *n);
 
 #ifdef __cplusplus
 }

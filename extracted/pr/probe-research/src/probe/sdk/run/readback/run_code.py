@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from ....generated.code_state import DIFF_PATH_KEY, DIFFERS, MAX_CODE_DIFF_BYTES, NOT_CHECKED, SET_BY_HAND
+from ....generated.code_state import DIFF_PATH_KEY, DIFFERS, MAX_CODE_DIFF_BYTES, NOT_CHECKED, SET_BY_HAND, make_agent_fix
 from .commit_restore import DownloadedDiff, RestoreError, has_commit_and_diff, restore_commit
 
 #: Nobody found these commits to hold the files that ran.
@@ -35,7 +35,7 @@ def restore_run_code(
 def _explain_no_commit(state: dict[str, Any] | None) -> str:
     if not state:
         return "this run has no commit on record, so its code cannot be rebuilt"
-    fix = f" If its folder still holds the same code: {state['fix']}." if state.get("fix") else ""
+    fix = f" If its folder still holds the same code: {make_agent_fix(state['fix'])}." if state.get("fix") else ""
     return f"{state.get('text')}: this run's code was not stored and cannot be rebuilt.{fix}"
 
 

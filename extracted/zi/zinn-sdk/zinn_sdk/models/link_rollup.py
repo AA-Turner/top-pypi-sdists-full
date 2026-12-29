@@ -19,8 +19,8 @@ class LinkRollup:
             links (int):
             posts (int):
             sites (int): ⚠️ **Distinct** sites across the match, not a sum of the rows' `site_count`. A sum double-counts
-                the site linking to both `skokka.com` and `blog.skokka.com`, and "from how many of my sites" is the number used
-                to judge footprint.
+                the site linking to both `example.org` and `blog.example.org`, and "from how many of my sites" is the number
+                used to judge footprint.
     """
 
     targets: int

@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
+from policyengine_core.tools._rules.include import PackageError
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -13,12 +15,17 @@ PACKAGE_FILE = "__init__.py"
 LEFT_OUT = frozenset({"__pycache__", "node_modules", "site-packages"})
 
 
-class SourceError(Exception):
+class SourceError(PackageError):
     """A folder or a file can't be read as Python source."""
 
 
 def python_files(folder: Path) -> list[Path]:
-    """Return a folder's Python files, sorted.
+    """Return a folder's Python files, sorted."""
+    return files_ending(folder, (".py",))
+
+
+def files_ending(folder: Path, endings: tuple[str, ...]) -> list[Path]:
+    """Return the files in a folder whose names end in one of a few ways, sorted.
 
     Hidden files and folders are left out, and those of installed packages.
     """
@@ -34,7 +41,7 @@ def python_files(folder: Path) -> list[Path]:
         found.extend(
             here / name
             for name in files
-            if name.endswith(".py") and not name.startswith(".")
+            if name.endswith(endings) and not name.startswith(".")
         )
     return sorted(found)
 

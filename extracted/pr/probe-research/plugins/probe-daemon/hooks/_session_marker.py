@@ -1695,9 +1695,9 @@ _COMMAND_SETS = {
         "metrics export", "metrics grouped", "metrics list", "metrics plot", "metrics points", "metrics table",
         "run bundle", "run commands", "run compare", "run config", "run edits", "run events", "run get", "run inputs",
         "run logs", "run reproduce", "run upstream",
-        "samples capture", "samples compare", "samples failures", "samples hardware", "samples list", "samples logs",
-        "samples points", "samples show", "samples stats", "samples task", "samples task-history", "samples tasks",
-        "samples tokens", "samples verdict",
+        "samples capture", "samples compare", "samples dataset-scores", "samples failures", "samples hardware",
+        "samples list", "samples logs", "samples points", "samples show", "samples stats", "samples task",
+        "samples task-history", "samples tasks", "samples tokens", "samples verdict",
         "span get", "span list",
     }),
     "pane_reads": frozenset({
@@ -3918,6 +3918,7 @@ _SPELLINGS = {
     'run token': {'word': '--run', 'fewest': 1, 'most': 1, 'flags': ['--json', '--revoke-all', '--show']},
     'run upstream': {'word': '--run', 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'samples capture': {'word': '--run', 'fewest': 1, 'most': 1, 'flags': ['--json']},
+    'samples dataset-scores': {'word': '--run', 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'samples export': {'word': '--run', 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'samples failures': {'word': '--run', 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'samples list': {'word': '--run', 'options': {'--query': '--grep'}, 'fewest': 1, 'most': 1, 'flags': ['--json']},
@@ -4343,6 +4344,7 @@ _COMMAND_WORDS = {
     'run upstream': (1, 1),
     'samples capture': (1, 1),
     'samples compare': (),
+    'samples dataset-scores': (1, 1),
     'samples export': (),
     'samples failures': (),
     'samples hardware': (1, 1),
@@ -4804,17 +4806,15 @@ PROBE_ON_TAIL = ", then type `/probe on`"
 #: over the footer as written: told to say the fix in their own words, agents left it out (filing gate, 3 of 12).
 DAEMON_DOWN_AGENT_AUTO = (
     "The Probe daemon is {reason}, so it can't file this chat's runs ({waiting}). Switch this chat to inline now "
-    "(`probe session state inline`) and file them yourself: set its project with `probe session project set "
-    "<project>` (the researcher's project, or one that fits from `probe project suggest`; create one only when none "
-    "fits). Then end your reply to the researcher with this line, as written: \"{footer}\""
+    "(`probe session state inline`) and file them yourself with `track-work` (`probe session project set <project>`). "
+    "Then end your reply to the researcher with this line, as written: \"{footer}\""
 )
 #: `DAEMON_DOWN_AGENT_AUTO` while no run waits yet (the refusal of a Probe write): nothing is filed yet, so the line
 #: says the switch and the fix, not "filed its runs".
 DAEMON_DOWN_AGENT_AUTO_NONE_WAITING = (
     "The Probe daemon is {reason}, so it can't record or file this chat ({waiting}). Switch this chat to inline now "
-    "(`probe session state inline`) and record it yourself; before a run starts, set its project with `probe "
-    "session project set <project>` (the researcher's project, or one that fits from `probe project suggest`; create one "
-    "only when none fits). Then end your reply to the researcher with this line, as written: \"{footer}\""
+    "(`probe session state inline`) and record it yourself with `track-work`. Set the project before the first run "
+    "(`probe session project set <project>`). Then end your reply to the researcher with this line, as written: \"{footer}\""
 )
 DAEMON_DOWN_AGENT_MANUAL = (
     "The Probe daemon is {reason}, so it can't file this chat's runs ({waiting}). Don't ask and don't switch: the "
@@ -5989,6 +5989,33 @@ PROBE_MESSAGES_RULE_FLOWED = "\n\n".join(
     textwrap.fill(paragraph, 77, break_long_words=False, break_on_hyphens=False)
     for paragraph in PROBE_MESSAGES_RULE.rstrip("\n").split("\n\n")
 ) + "\n"
+
+
+#: The one line of two commands a daemon chat's hook lets through (`is_inline_recovery`): the outage text's two steps,
+#: each typed `probe` or as the launcher. Nothing else fits: no option, quote with a value in it, redirection or third command.
+_TYPED_PROBE = "(?:probe|" + re.escape(AGENT_COMMAND) + ")"
+_PROJECT_REF = r"[A-Za-z0-9][A-Za-z0-9._:/-]*"
+_INLINE_RECOVERY = re.compile(
+    _TYPED_PROBE + " +session +state +inline +&& +" + _TYPED_PROBE
+    + " +session +project +set +(?:" + _PROJECT_REF + "|'" + _PROJECT_REF + "'|\"" + _PROJECT_REF + "\")")
+#: Ends the refusal of a command on one line with `session state inline`: the hook judges a whole line by the state
+#: before it ran. `{switch}`: the switch as this chat may run it.
+SWITCH_ALONE_FIRST = "Nothing on this line ran. Run `{switch}` on its own first, then the rest."
+
+
+def is_inline_recovery(command: str, session_id: str) -> bool:
+    """Is `command` exactly `probe session state inline && probe session project set <project>`, in an auto chat whose
+    Probe daemon is down? Its second command is refused by the state before the first, though each may run alone."""
+    return (_INLINE_RECOVERY.fullmatch(command.strip(" ")) is not None and is_auto_chat(session_id)
+            and get_daemon_outage(session_id) is not None)
+
+
+def get_switch_alone_text(args: "list[str]") -> "str | None":
+    """`SWITCH_ALONE_FIRST` when `args` (after `probe`) switch the chat to inline, else None."""
+    if command_words(args)[:3] != [*SWITCH_SET.split(), INLINE_WORD]:
+        return None
+    directed = " --directed" if carries_directed(args) else ""
+    return SWITCH_ALONE_FIRST.format(switch="probe " + SWITCH_SET + " " + INLINE_WORD + directed)
 def session_state(session_id: str) -> "str | None":
     """This conversation's state, or None when nobody has decided yet.
 
@@ -6781,29 +6808,38 @@ LINKS_RULE = (
 )
 #: The same words wrapped at 77 columns, as `agent_rules.POINTER_BODY`'s prose is: the pointer bodies' copy.
 LINKS_RULE_FLOWED = textwrap.fill(LINKS_RULE.rstrip("\n"), 77, break_long_words=False, break_on_hyphens=False) + "\n"
-_PAPERS_AND_PLAN_RULES = (
-    "### PAPERS:\n"
-    "\n"
-    "`probe paper find \"<question as a sentence>\"` - search papers yourself, before any web search. `--mode read "
-    "--paper-id arxiv:<id> --query \"<question>\"` returns the passages of one paper that answer it.\n"
-    "\n"
-    "### PLAN FIRST:\n"
-    "\n"
+#: Instructions for whoever looks up prior work: the reader or the inline agent.
+PRIOR_WORK_RULE = (
+    "Look up only missing team ML facts. At start, switch or resume: `probe thread list --project <slug>`. Cite attempts, answers and ongoing "
+    "work by thread number. Recheck on changes. Flag failed reads.\n"
+)
+WHY_RULE = (
+    "For why, search decisions and transcripts together: `probe decision list --about experiment:<ref>|run:<ref>` "
+    "or `--since <day> --until <next day>`.\n"
+)
+PLAN_REVIEW_RULE = (
     "Before writing code for ML research - reproducing a paper, building on a paper's or a repo's code, a new "
     "method or experiment - run the `plan-research-review` skill, unless an approved plan already covers the work.\n"
 )
+FEEDBACK_RULE = (
+    "when Probe gets in your way, send what happened and what would help without asking. Probe issues only."
+)
+FEEDBACK_COMMAND = '`probe feedback send "<text>"` - ' + FEEDBACK_RULE
+DOCTOR_RULE = (
+    "`probe doctor --send` when Probe breaks or its daemon stays down (not a wrong option or a restart it recovers "
+    "from), once per problem. Cite id in feedback."
+)
+_PAPERS_AND_PLAN_RULES = (
+    "### PAPERS:\n"
+    "\n"
+    "`probe paper find \"<question as a sentence>\"` - before web search. `--mode read "
+    "--paper-id arxiv:<id> --query \"<question>\"` finds passages in one paper.\n"
+    "\n"
+    "### PLAN FIRST:\n\n" + PLAN_REVIEW_RULE
+)
 _LINKS_AND_FEEDBACK_RULES = (
-    "### LINKS:\n"
-    "\n"
-    + LINKS_RULE
-    + "\n"
-    "### FEEDBACK:\n"
-    "\n"
-    "`probe feedback send \"<text>\"` - when Probe gets in your way, say what happened and what would have helped. "
-    "It is sent without asking the researcher.\n"
-    "\n"
-    "`probe doctor --send` - when a `probe` command fails with an error or says the daemon stopped, send the Probe "
-    "team a diagnostic report, once per problem; quote the id it prints in feedback. You have no Probe MCP tools here; that is not a failure.\n"
+    "### LINKS:\n\n" + LINKS_RULE + "\n### FEEDBACK:\n\n" + FEEDBACK_COMMAND + "\n\n" + DOCTOR_RULE
+    + " No native MCP here.\n"
 )
 #: Probe's working rules in the daemon profile: the end of `agent_rules.DAEMON_POINTER_BODY`, byte for byte.
 DAEMON_RULES = (
@@ -6826,18 +6862,8 @@ DAEMON_RULES = (
 _PROBE_MESSAGES_RULES = "### PROBE MESSAGES:\n\n" + PROBE_MESSAGES_RULE
 #: The head of the rules a hook adds to an `on (inline)` chat (`get_inline_rules`): the daemon is off and
 #: `probe ask` is refused. Its last sentence, how the agent reads, is `INLINE_READS` / `INLINE_READS_OLD_CLI`.
-INLINE_RULES_HEAD = (
-    "### INLINE MODE:\n\n"
-    "Probe is `on (inline)` for this chat: the Probe daemon is off, so `probe ask` is unavailable. "
-    "Read the team's prior work and write Probe records yourself with the `probe` CLI, by the inline recording "
-    "skills, and instrument runs with the SDK. "
-)
-#: ...and to a `read only (inline)` chat.
-INLINE_READ_ONLY_RULES_HEAD = (
-    "### INLINE MODE:\n\n"
-    "Probe is `read only (inline)` for this chat: the Probe daemon is off, so `probe ask` is unavailable. "
-    "Read the team's prior work yourself with the `probe` CLI, and record nothing new. "
-)
+INLINE_RULES_HEAD = "### INLINE MODE:\n\n`on (inline)`: use skills and CLI. `probe ask` is unavailable. "
+INLINE_READ_ONLY_RULES_HEAD = "### INLINE MODE:\n\n`read only (inline)`: record nothing new. `probe ask` is unavailable. "
 #: Working rules injected by hook when no daemon serves the chat and it is not inline (`is_daemon_mode` is
 #: False: a stored `full`, `read-only` in a chat the lean plugin did not start, or nothing stored yet): `probe ask`
 #: is refused.
@@ -6931,7 +6957,8 @@ def get_inline_rules(*, is_read_only: bool, has_bridge: bool) -> str:
     (`INLINE_READS`), else it is too old to read Probe inline (`INLINE_READS_OLD_CLI`), as `inline_notice`."""
     head = INLINE_READ_ONLY_RULES_HEAD if is_read_only else INLINE_RULES_HEAD
     reads = INLINE_READS if has_bridge else INLINE_READS_OLD_CLI
-    return head + reads + "\n\n" + _PAPERS_AND_PLAN_RULES + "\n" + _PROBE_MESSAGES_RULES + "\n" + _LINKS_AND_FEEDBACK_RULES
+    return (head + reads + "\n\n" + PRIOR_WORK_RULE + WHY_RULE + "\n" + _PAPERS_AND_PLAN_RULES
+            + "\n" + _PROBE_MESSAGES_RULES + "\n" + _LINKS_AND_FEEDBACK_RULES)
 
 
 def _get_rules_kind(session_id: str, state: "str | None") -> str:

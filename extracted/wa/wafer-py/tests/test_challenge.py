@@ -1946,7 +1946,7 @@ class TestVendorMarkersAtABlockStatus:
     def test_wafer_docs_at_a_block_status_are_no_vendor_challenge(
         self, status, cookie
     ):
-        """README.md served at 403 or 429 read as DataDome, and so did
+        """docs/guide.md served at 403 or 429 read as DataDome, and so did
         docs/ref-akamai.md at 429 with an _abck cookie. Those two also as
         they are: a document whose code samples hold vendor markup unescaped
         (ref-perimeterx.md's px-captcha mount) is that markup to a browser."""
@@ -1956,7 +1956,7 @@ class TestVendorMarkersAtABlockStatus:
         verdicts = {}
         for doc in _wafer_docs():
             pages = _doc_as_served(doc)
-            if doc.name in ("README.md", "ref-akamai.md"):
+            if doc.name in ("guide.md", "ref-akamai.md"):
                 pages["as is"] = doc.read_text()
             for shape, page in pages.items():
                 verdict = detect_challenge(status, dict(headers), page)

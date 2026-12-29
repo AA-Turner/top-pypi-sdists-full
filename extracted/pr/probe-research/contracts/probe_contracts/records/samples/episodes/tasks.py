@@ -1,8 +1,11 @@
 """The step breakdown and one page of task headers, independent of episode list pages; one part's tasks run-wide."""
 
+from uuid import UUID
+
 from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
 from ....compat import StrEnum
+from ..result import BreakCode
 
 
 class EpisodeStepSummary(BaseModel):
@@ -76,7 +79,9 @@ class EpisodeTaskPart(StrEnum):
 class EpisodeTaskSort(StrEnum):
     """A run-wide task list's order. `worst` (default): train by learning signal, lowest first, then most
     episodes; eval failed first (last validation failed, then most failed validations, then lowest pass rate).
-    `signal_steps`: train by how many steps had a learning signal, fewest first; ties run `worst` descending both ways."""
+    `signal_steps`: train by how many steps had a learning signal, fewest first; ties run `worst` descending both ways.
+    `newly_passing`: improved tasks, then first passes, each by its gain, biggest first; then the rest as
+    their part opens (train `signal_steps` descending, eval `worst`), an order that descending leaves alone."""
 
     WORST = "worst"
     NAME = "name"
@@ -84,6 +89,7 @@ class EpisodeTaskSort(StrEnum):
     RATE = "rate"
     SCORED_STEPS = "scored_steps"
     SIGNAL_STEPS = "signal_steps"
+    NEWLY_PASSING = "newly_passing"
 
 
 class EpisodeTrendAxis(StrEnum):
@@ -120,11 +126,41 @@ class EpisodeTrendPoint(BaseModel):
     failed: int
 
 
+class EpisodeTaskChange(BaseModel):
+    """A task's newest trend point against the one before it (a total is passed + failed). None unless both
+    have a verdict."""
+
+    #: The first time any try passed: a fact, not a claim that the model got better.
+    is_first_pass: bool = False
+    #: Luck alone would give a rise this big less than 1 time in 20 (one-sided Fisher).
+    is_improved: bool = False
+    from_passed: int
+    from_total: int
+    to_passed: int
+    to_total: int
+
+
+class EpisodeResume(BaseModel):
+    """The run was stopped and started again: `step` is the new attempt's first."""
+
+    step: int
+    #: `step`'s place on the 1-based epoch axis: its epoch - 0.5 + the share of that epoch's steps already done. A resume
+    #: at the first step of epoch 2 is 1.5. A step is in the one epoch most of its tries are in (a tie: the earlier).
+    #: None without data passes.
+    epoch_position: float | None = None
+    #: Tasks first seen from here on; None unless the stored tries prove it.
+    new_tasks: int | None = None
+
+
 class EpisodeTaskTotal(EpisodeOutcomeCounts):
-    """One task over the whole run, one part: what its row shows."""
+    """One task over the whole run, one part: what its row shows. A task that ran in two datasets is two rows."""
 
     key: str
     name: str
+    #: The same in every run: the hash of `key` alone. A sample's `task_id` also hashes its scenario.
+    stable_id: UUID
+    #: The dataset its tries named; omitted when none did.
+    dataset_name: str | None = None
     #: The group of tasks it belongs to (`Task.family`), when the task named one.
     family: str | None = None
     #: Episodes' mean rewards, summed and counted (a mean is `reward_sum / reward_count`, never a mean of means).
@@ -141,6 +177,19 @@ class EpisodeTaskTotal(EpisodeOutcomeCounts):
     last: EpisodeTaskLast | None = None
     #: The newest points, oldest first, at most 32.
     trend: list[EpisodeTrendPoint] = Field(default_factory=list)
+    #: Episodes that broke, by `BreakCode`; None: not counted yet, never "none broke".
+    breaks: dict[str, int] | None = None
+    #: Of the episodes in `breaks`, how many `failed` counts too: wrong answers are `failed - failed_breaks`. None
+    #: whenever `breaks` is.
+    failed_breaks: int | None = None
+    change: EpisodeTaskChange | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_no_dataset(self, handler: SerializerFunctionWrapHandler):
+        body = handler(self)
+        if self.dataset_name is None:
+            body.pop("dataset_name", None)
+        return body
 
 
 class EpisodeLatestOutcomes(BaseModel):
@@ -164,6 +213,14 @@ class EpisodePartFacts(BaseModel):
     latest_epoch: EpisodeLatestOutcomes | None = None
     #: Some task named a `family`.
     has_families: bool = False
+    #: Some task has a dataset name.
+    has_datasets: bool = False
+    #: Some task key is the SDK's hash of its prompt, so editing the prompt starts a new task.
+    has_prompt_keys: bool = False
+    #: Why its episodes broke, most common first; None: not counted yet.
+    break_codes: list[BreakCode] | None = None
+    #: Where the run was resumed, oldest first.
+    resumes: list[EpisodeResume] = Field(default_factory=list)
 
 
 class EpisodeTaskTotals(BaseModel):

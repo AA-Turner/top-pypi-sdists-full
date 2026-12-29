@@ -17,8 +17,8 @@ import pytest
 
 from shipmill import cli as shipmill_cli
 from shipmill import script_commands
+from shipmill.domain.errors import ShipmillError
 from shipmill.domain.gate.prompt import StateScripts
-from shipmill.errors import ReleaseError
 from shipmill.script_commands import COMMANDS, SCRIPT, exit_code
 
 from .in_process import main_in_process
@@ -141,14 +141,14 @@ def test_s148_1_a_group_without_a_known_name_lists_its_commands() -> None:
         assert unknown.returncode == 2 and "no command 'nope'" in unknown.stderr
     # cli.run() prints a ReleaseError as `shipmill: <message>` and exits 2 (test_downstream_policy's
     # process case covers that wrapper); in process the refusal is the error main raises
-    with pytest.raises(ReleaseError, match="script comes first"):
+    with pytest.raises(ShipmillError, match="script comes first"):
         shipmill_cli.main(["--repo", ".", "script", "specs"])
 
 
 def test_s148_1_shipmill_help_shows_the_group() -> None:
-    shown = command("--help").stdout
-    assert re.search(r"^  script  ", shown, re.MULTILINE)
-    assert re.search(r"^    script  +run another skill script", shown, re.MULTILINE)
+    ran = subprocess.run([sys.executable, "-m", "shipmill", "--help"], capture_output=True, text=True)
+    assert ran.returncode == 0
+    assert re.search(r"^  script specs check  +\S", ran.stdout, re.MULTILINE)
 
 
 # -- S-148-2: every script runs with the package -------------------------------------------------

@@ -52,6 +52,9 @@ class Brand:
                 Zinn® support (a client reaches their provider, never us); a surface keyed on `is_white_label` alone would take
                 our own help away from the reseller too. Voice, support routing and help links follow this flag; a reseller
                 without white-label shows the platform identity.
+            provider_takes_tickets (bool): `true` only for a white-label reseller's client whose reseller answers tickets in
+                its own support desk. Tickets that client opens go to the reseller, so the panel offers the ticket form;
+                otherwise the panel shows the reseller's own support link.
             developer_tools (bool): Whether this panel shows the developer tools (API keys, the API console and the command-
                 line tool). Always `true`, except for a white-label reseller's client whose reseller has not switched
                 `client_developer_tools` on (off by default).
@@ -111,6 +114,7 @@ class Brand:
     is_white_label: bool
     is_client_of_reseller: bool
     is_client_of_branded_reseller: bool
+    provider_takes_tickets: bool
     developer_tools: bool
     locales: list[str]
     default_locale: str
@@ -155,6 +159,8 @@ class Brand:
         is_client_of_reseller = self.is_client_of_reseller
 
         is_client_of_branded_reseller = self.is_client_of_branded_reseller
+
+        provider_takes_tickets = self.provider_takes_tickets
 
         developer_tools = self.developer_tools
 
@@ -216,6 +222,7 @@ class Brand:
                 "is_white_label": is_white_label,
                 "is_client_of_reseller": is_client_of_reseller,
                 "is_client_of_branded_reseller": is_client_of_branded_reseller,
+                "provider_takes_tickets": provider_takes_tickets,
                 "developer_tools": developer_tools,
                 "locales": locales,
                 "default_locale": default_locale,
@@ -269,6 +276,8 @@ class Brand:
         is_client_of_reseller = d.pop("is_client_of_reseller")
 
         is_client_of_branded_reseller = d.pop("is_client_of_branded_reseller")
+
+        provider_takes_tickets = d.pop("provider_takes_tickets")
 
         developer_tools = d.pop("developer_tools")
 
@@ -327,6 +336,7 @@ class Brand:
             is_white_label=is_white_label,
             is_client_of_reseller=is_client_of_reseller,
             is_client_of_branded_reseller=is_client_of_branded_reseller,
+            provider_takes_tickets=provider_takes_tickets,
             developer_tools=developer_tools,
             locales=locales,
             default_locale=default_locale,

@@ -4,11 +4,20 @@ Formats for another language raise `UncalculableError` rather than guess.
 """
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
 
-from excel_mcp.calc.dateparts import LAST_SERIAL, day_of_week, month_day_year
+from excel_mcp.calc.dateparts import (
+    LAST_SERIAL,
+    calendar_shift,
+    day_of_week,
+    is_serial,
+    month_day_year,
+    serial_clock,
+    serial_day,
+)
 from excel_mcp.calc.values import VALUE, FormulaError, UncalculableError
 
 Item = tuple[str, str]  # (kind, text): lit, num, den, exp, general, date, elapsed
@@ -21,7 +30,7 @@ _DATE_WORD = re.compile(
 )
 _HAS_DATE = re.compile(r"(?i:[ydhsm]|AM/PM|A/P)|e|§")
 _TIME_RANK = {"h": 3, "m": 2, "s": 1}
-_LITERALS = set("$-+/():!^&'~{}<>= ")
+_LITERALS = set("$-+/():!^&'~{}<>=]`| ")
 _SYSTEM_FORMATS = {"F800": "d mmmm, yyyy", "F400": "h:mm:ss AM/PM"}
 _MONTHS = [
     "January", "February", "March", "April", "May", "June", "July", "August",
@@ -139,7 +148,12 @@ def _items(text: str) -> list[Item]:
             kind = "lit" if dated and character in ",/%" else "num"
             items.append((kind, character))
             index += 1
-        elif character in _LITERALS or character.isspace() or _plain_letter(character):
+        elif (
+            character in _LITERALS
+            or character.isspace()
+            or _plain_letter(character)
+            or _plain_symbol(character)
+        ):
             items.append(("lit", character))
             index += 1
         elif character in "bBgG":
@@ -154,6 +168,12 @@ def _plain_letter(character: str) -> bool:
     return character.isalpha() and character.lower() not in "bgne"
 
 
+def _plain_symbol(character: str) -> bool:
+    """Currency signs, dashes, arrows and the like, which Excel shows as they are. It refuses or
+    changes a few rare ones, such as circled letters that stand for a date code."""
+    return not character.isascii() and unicodedata.category(character)[0] in "PS"
+
+
 def format_value(value: float | str, fmt: str) -> str:
     """The text of TEXT(value, fmt)."""
     if isinstance(value, str):
@@ -166,7 +186,7 @@ def format_value(value: float | str, fmt: str) -> str:
     negative = value < 0 and minus
     if kinds & {"date", "elapsed"}:
         lone = _lone_elapsed(section.items)
-        if value < 0 and not lone:
+        if value < 0 and not lone and not calendar_shift():  # 1904 shows a minus sign
             raise FormulaError(VALUE)
         _check_elapsed(section.items)
         return section.prefix + _date(value, section.items, lone, negative=value < 0)
@@ -496,12 +516,16 @@ def _time_rank(items: list[Item], index: int) -> int:
 def _date(value: float, items: list[Item], lone: bool = False, *, negative: bool = False) -> str:
     decimals = _subsecond_digits(items)
     units = 10**decimals
-    total = _half_up(Fraction(Decimal(f"{abs(value):.15g}")) * 86400 * units)
+    if decimals:
+        total = _half_up(Fraction(Decimal(f"{abs(value):.15g}")) * 86400 * units)
+    else:
+        hour, minute, second = serial_clock(abs(value))
+        total = ((serial_day(abs(value)) * 24 + hour) * 60 + minute) * 60 + second
     days, seconds = divmod(total, 86400 * units)
-    if days > LAST_SERIAL and not lone:
+    if not is_serial(days) and not lone:
         raise FormulaError(VALUE)
     if lone:
-        days %= LAST_SERIAL + 1
+        days %= LAST_SERIAL - calendar_shift() + 1
     hour, rest = divmod(seconds, 3600 * units)
     minute, rest = divmod(rest, 60 * units)
     second, subsecond = divmod(rest, units)

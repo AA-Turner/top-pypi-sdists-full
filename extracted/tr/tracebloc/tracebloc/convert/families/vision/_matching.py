@@ -13,7 +13,6 @@ import importlib
 import inspect
 import json
 import keyword
-import pickle
 import struct
 import warnings
 from pathlib import Path
@@ -53,7 +52,7 @@ def _torch_load(path: Path) -> Any:
     try:
         with torch.serialization.safe_globals(safe_globals()):
             return torch.load(path, map_location="cpu", weights_only=True)
-    except (pickle.UnpicklingError, RuntimeError, ValueError, OSError):
+    except Exception:  # noqa: BLE001 - torch reads a file that is no checkpoint with any error
         return None
 
 

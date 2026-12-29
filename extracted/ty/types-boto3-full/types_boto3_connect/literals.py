@@ -26,6 +26,8 @@ __all__ = (
     "AIAgentTypeType",
     "AccessTypeType",
     "ActionTypeType",
+    "AfterContactWorkHandlingType",
+    "AfterContactWorkModeType",
     "AgentAvailabilityTimerType",
     "AgentStatusStateType",
     "AgentStatusTypeType",
@@ -369,6 +371,8 @@ ActionTypeType = Literal[
     "SUBMIT_AUTO_EVALUATION",
     "UPDATE_CASE",
 ]
+AfterContactWorkHandlingType = Literal["DISABLED", "ENABLED"]
+AfterContactWorkModeType = Literal["OFF", "ON", "ON_DEMAND"]
 AgentAvailabilityTimerType = Literal["TIME_SINCE_LAST_ACTIVITY", "TIME_SINCE_LAST_INBOUND"]
 AgentStatusStateType = Literal["DISABLED", "ENABLED"]
 AgentStatusTypeType = Literal["CUSTOM", "OFFLINE", "ROUTABLE"]
@@ -1733,6 +1737,7 @@ ServiceName = Literal[
     "kinesisanalytics",
     "kinesisanalyticsv2",
     "kinesisvideo",
+    "kiro-admin",
     "kms",
     "lakeformation",
     "lambda",
@@ -1750,7 +1755,6 @@ ServiceName = Literal[
     "lightsail",
     "location",
     "logs",
-    "lookoutequipment",
     "m2",
     "machinelearning",
     "macie2",
@@ -1833,7 +1837,6 @@ ServiceName = Literal[
     "polly",
     "pricing",
     "pricing-plan-manager",
-    "proton",
     "qapps",
     "qbusiness",
     "qconnect",

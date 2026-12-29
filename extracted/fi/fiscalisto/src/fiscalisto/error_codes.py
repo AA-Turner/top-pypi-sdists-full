@@ -389,6 +389,9 @@ class ErrorCode:
     OPPORTUNITY_INVALID: Final = "opportunity_invalid"
     """La oportunidad no se pudo guardar así: su etapa ya no existe, falta el motivo de una venta perdida, quien la atiende no puede hacerlo en ese RFC y sucursal, o está descartada. El mensaje dice por qué."""
 
+    ORDER_BALANCE_EXHAUSTED: Final = "order_balance_exhausted"
+    """Faltan operaciones para guardar órdenes de compra o pedidos de venta. Consulte order_balance en GET /v1/usage. Espere a la renovación mensual o pida a un administrador que recargue el saldo. Los timbres se cuentan aparte."""
+
     ORG_CHART_INVALID: Final = "org_chart_invalid"
     """El organigrama no lo permite: el mensaje dice por qué (un jefe que le reporta a esa persona, un área dentro de sí misma, un nombre repetido)."""
 
@@ -757,6 +760,7 @@ ErrorCodeValue = Literal[
     "online_payment_invalid",
     "opportunity_changed",
     "opportunity_invalid",
+    "order_balance_exhausted",
     "org_chart_invalid",
     "parameter_invalid",
     "parameter_missing",

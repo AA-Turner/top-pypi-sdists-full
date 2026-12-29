@@ -2084,10 +2084,23 @@ UpdateCustomerSubscriptionType = Union[
         "stripe",
         "revenuecat",
         "quartz",
+        "aws",
     ],
     UnrecognizedStr,
 ]
 r"""The billing processor that bills this plan."""
+
+
+UpdateCustomerSubscriptionOfferStatus = Union[
+    Literal[
+        "creating",
+        "draft",
+        "sent",
+        "failed",
+    ],
+    UnrecognizedStr,
+]
+r"""The status of the marketplace private offer."""
 
 
 class UpdateCustomerSubscriptionProcessorTypedDict(TypedDict):
@@ -2095,6 +2108,14 @@ class UpdateCustomerSubscriptionProcessorTypedDict(TypedDict):
     r"""The billing processor that bills this plan."""
     store: NotRequired[Nullable[str]]
     r"""The store a RevenueCat plan was bought through, uppercased as in RevenueCat webhooks (e.g. PLAY_STORE). Returned only with expand=processor.store; null when unknown or not a RevenueCat plan."""
+    offer_id: NotRequired[Nullable[str]]
+    r"""The AWS Marketplace private offer ID stored on this plan, or null when none."""
+    agreement_id: NotRequired[Nullable[str]]
+    r"""The AWS Marketplace agreement ID stored on this plan, or null while pending."""
+    offer_status: NotRequired[Nullable[UpdateCustomerSubscriptionOfferStatus]]
+    r"""The AWS Marketplace offer status for a pending plan, or null once the plan is active."""
+    failure_reason: NotRequired[str]
+    r"""Why the AWS Marketplace offer failed, when offer_status is failed."""
 
 
 class UpdateCustomerSubscriptionProcessor(BaseModel):
@@ -2104,10 +2125,24 @@ class UpdateCustomerSubscriptionProcessor(BaseModel):
     store: OptionalNullable[str] = UNSET
     r"""The store a RevenueCat plan was bought through, uppercased as in RevenueCat webhooks (e.g. PLAY_STORE). Returned only with expand=processor.store; null when unknown or not a RevenueCat plan."""
 
+    offer_id: OptionalNullable[str] = UNSET
+    r"""The AWS Marketplace private offer ID stored on this plan, or null when none."""
+
+    agreement_id: OptionalNullable[str] = UNSET
+    r"""The AWS Marketplace agreement ID stored on this plan, or null while pending."""
+
+    offer_status: OptionalNullable[UpdateCustomerSubscriptionOfferStatus] = UNSET
+    r"""The AWS Marketplace offer status for a pending plan, or null once the plan is active."""
+
+    failure_reason: Optional[str] = None
+    r"""Why the AWS Marketplace offer failed, when offer_status is failed."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["store"])
-        nullable_fields = set(["store"])
+        optional_fields = set(
+            ["store", "offer_id", "agreement_id", "offer_status", "failure_reason"]
+        )
+        nullable_fields = set(["store", "offer_id", "agreement_id", "offer_status"])
         serialized = handler(self)
         m = {}
 
@@ -2285,10 +2320,23 @@ UpdateCustomerPurchaseType = Union[
         "stripe",
         "revenuecat",
         "quartz",
+        "aws",
     ],
     UnrecognizedStr,
 ]
 r"""The billing processor that bills this plan."""
+
+
+UpdateCustomerPurchaseOfferStatus = Union[
+    Literal[
+        "creating",
+        "draft",
+        "sent",
+        "failed",
+    ],
+    UnrecognizedStr,
+]
+r"""The status of the marketplace private offer."""
 
 
 class UpdateCustomerPurchaseProcessorTypedDict(TypedDict):
@@ -2296,6 +2344,14 @@ class UpdateCustomerPurchaseProcessorTypedDict(TypedDict):
     r"""The billing processor that bills this plan."""
     store: NotRequired[Nullable[str]]
     r"""The store a RevenueCat plan was bought through, uppercased as in RevenueCat webhooks (e.g. PLAY_STORE). Returned only with expand=processor.store; null when unknown or not a RevenueCat plan."""
+    offer_id: NotRequired[Nullable[str]]
+    r"""The AWS Marketplace private offer ID stored on this plan, or null when none."""
+    agreement_id: NotRequired[Nullable[str]]
+    r"""The AWS Marketplace agreement ID stored on this plan, or null while pending."""
+    offer_status: NotRequired[Nullable[UpdateCustomerPurchaseOfferStatus]]
+    r"""The AWS Marketplace offer status for a pending plan, or null once the plan is active."""
+    failure_reason: NotRequired[str]
+    r"""Why the AWS Marketplace offer failed, when offer_status is failed."""
 
 
 class UpdateCustomerPurchaseProcessor(BaseModel):
@@ -2305,10 +2361,24 @@ class UpdateCustomerPurchaseProcessor(BaseModel):
     store: OptionalNullable[str] = UNSET
     r"""The store a RevenueCat plan was bought through, uppercased as in RevenueCat webhooks (e.g. PLAY_STORE). Returned only with expand=processor.store; null when unknown or not a RevenueCat plan."""
 
+    offer_id: OptionalNullable[str] = UNSET
+    r"""The AWS Marketplace private offer ID stored on this plan, or null when none."""
+
+    agreement_id: OptionalNullable[str] = UNSET
+    r"""The AWS Marketplace agreement ID stored on this plan, or null while pending."""
+
+    offer_status: OptionalNullable[UpdateCustomerPurchaseOfferStatus] = UNSET
+    r"""The AWS Marketplace offer status for a pending plan, or null once the plan is active."""
+
+    failure_reason: Optional[str] = None
+    r"""Why the AWS Marketplace offer failed, when offer_status is failed."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["store"])
-        nullable_fields = set(["store"])
+        optional_fields = set(
+            ["store", "offer_id", "agreement_id", "offer_status", "failure_reason"]
+        )
+        nullable_fields = set(["store", "offer_id", "agreement_id", "offer_status"])
         serialized = handler(self)
         m = {}
 
@@ -3291,8 +3361,22 @@ class UpdateCustomerRevenuecat(BaseModel):
         return m
 
 
+class UpdateCustomerAwsTypedDict(TypedDict):
+    r"""AWS Marketplace processor connection for the customer."""
+
+    account_id: str
+    r"""AWS Marketplace buyer account ID."""
+
+
+class UpdateCustomerAws(BaseModel):
+    r"""AWS Marketplace processor connection for the customer."""
+
+    account_id: str
+    r"""AWS Marketplace buyer account ID."""
+
+
 class UpdateCustomerProcessorsTypedDict(TypedDict):
-    r"""Payment processors this customer is connected to (Stripe, Vercel, RevenueCat). Omitted entirely when the customer has not been created in any processor."""
+    r"""Payment processors this customer is connected to (Stripe, Vercel, RevenueCat, AWS). Omitted entirely when the customer has not been created in any processor."""
 
     stripe: NotRequired[UpdateCustomerStripeTypedDict]
     r"""Stripe processor connection for the customer."""
@@ -3300,10 +3384,12 @@ class UpdateCustomerProcessorsTypedDict(TypedDict):
     r"""Vercel processor connection for the customer (public-safe subset)."""
     revenuecat: NotRequired[UpdateCustomerRevenuecatTypedDict]
     r"""RevenueCat processor connection for the customer."""
+    aws: NotRequired[UpdateCustomerAwsTypedDict]
+    r"""AWS Marketplace processor connection for the customer."""
 
 
 class UpdateCustomerProcessors(BaseModel):
-    r"""Payment processors this customer is connected to (Stripe, Vercel, RevenueCat). Omitted entirely when the customer has not been created in any processor."""
+    r"""Payment processors this customer is connected to (Stripe, Vercel, RevenueCat, AWS). Omitted entirely when the customer has not been created in any processor."""
 
     stripe: Optional[UpdateCustomerStripe] = None
     r"""Stripe processor connection for the customer."""
@@ -3314,9 +3400,12 @@ class UpdateCustomerProcessors(BaseModel):
     revenuecat: Optional[UpdateCustomerRevenuecat] = None
     r"""RevenueCat processor connection for the customer."""
 
+    aws: Optional[UpdateCustomerAws] = None
+    r"""AWS Marketplace processor connection for the customer."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["stripe", "vercel", "revenuecat"])
+        optional_fields = set(["stripe", "vercel", "revenuecat", "aws"])
         serialized = handler(self)
         m = {}
 
@@ -3371,7 +3460,7 @@ class UpdateCustomerResponseTypedDict(TypedDict):
     config: NotRequired[UpdateCustomerConfigResponseTypedDict]
     r"""Configuration for the customer."""
     processors: NotRequired[UpdateCustomerProcessorsTypedDict]
-    r"""Payment processors this customer is connected to (Stripe, Vercel, RevenueCat). Omitted entirely when the customer has not been created in any processor."""
+    r"""Payment processors this customer is connected to (Stripe, Vercel, RevenueCat, AWS). Omitted entirely when the customer has not been created in any processor."""
 
 
 class UpdateCustomerResponse(BaseModel):
@@ -3432,7 +3521,7 @@ class UpdateCustomerResponse(BaseModel):
     r"""Configuration for the customer."""
 
     processors: Optional[UpdateCustomerProcessors] = None
-    r"""Payment processors this customer is connected to (Stripe, Vercel, RevenueCat). Omitted entirely when the customer has not been created in any processor."""
+    r"""Payment processors this customer is connected to (Stripe, Vercel, RevenueCat, AWS). Omitted entirely when the customer has not been created in any processor."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):

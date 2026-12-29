@@ -60,9 +60,12 @@ class FileRules:
         self._caches = TaggedCaches(root)
         self._ignored = _Ignored(ignore, root)
 
-    def find_stop(self, path: str, *, is_tracked: bool, now_at: str | None = None) -> str | None:
+    def find_stop(
+        self, path: str, *, is_tracked: bool, now_at: str | None = None, is_in_removed: bool = False
+    ) -> str | None:
         """Why this file stays out of the snapshot, or None. A committed file is stopped by the exact key names only:
-        `core/secrets.py` in git is code. ``now_at``: where a moved file is, the one to name and to allow."""
+        `core/secrets.py` in git is code. ``now_at``: where a moved file is, the one to name and to allow.
+        ``is_in_removed``: its change removes bytes too, which a key file's record says (`HeldFile.is_in_removed`)."""
         if not _utf8_clean(path) or not is_inside_tree(path):
             return self._report(_printable(path), "outside_tree" if _utf8_clean(path) else "non_utf8_name")
         own = self._own.top(path) if self._own is not None else None
@@ -81,7 +84,7 @@ class FileRules:
         if reason == SECRET:
             if not is_ignored and self._is_read_anyway(path, now_at or path):
                 return None
-            return self._report_key_file(now_at or path, is_tracked)
+            return self._report_key_file(now_at or path, is_tracked, is_in_removed)
         if reason is not None:
             return self._report(path, reason, **({"tracked": True} if is_tracked else {}))
         return recording_rules.REASON if not is_included and self._ignored.path(path) else None
@@ -90,6 +93,12 @@ class FileRules:
         """Is this the name of a key file, which only `.probeallow` or the run's keep-secrets reason lets through?"""
         name = os.path.basename(path)
         return _in_secret_dir(path) or (_tracked_skip_reason if is_tracked else _skip_reason)(name) == SECRET
+
+    def mark_in_removed(self, path: str) -> None:
+        """A key file reported as a new one, untracked now, that the base commit has: allowed, its bytes there go too."""
+        for entry in self.skipped:
+            if entry["path"] == mask_path(path):
+                entry["in_removed"] = True
 
     def skip_folder(self, path: str, reason: str) -> None:
         """A folder whose files are not looked at: named once."""
@@ -106,13 +115,13 @@ class FileRules:
         is_named = self.allow_list is not None and self.allow_list.has_path(now_at)
         return is_named or (self._is_keeping and not _in_secret_dir(path) and not _in_secret_dir(now_at))
 
-    def _report_key_file(self, path: str, is_tracked: bool) -> str:
+    def _report_key_file(self, path: str, is_tracked: bool, is_in_removed: bool) -> str:
         """With its size, which `allow-file` compares: a file held by its name is never read."""
         try:
             size = os.lstat(os.path.join(self.root, path)).st_size
         except OSError:
             size = None
-        record = HeldFile(mask_path(path), HoldCause.NAME, size=size).to_record()
+        record = HeldFile(mask_path(path), HoldCause.NAME, size=size, is_in_removed=is_in_removed).to_record()
         return self._report(record.pop("path"), record.pop("reason"), **record, **({"tracked": True} if is_tracked else {}))
 
     def _report(self, path: str, reason: str, **extra: Any) -> str:

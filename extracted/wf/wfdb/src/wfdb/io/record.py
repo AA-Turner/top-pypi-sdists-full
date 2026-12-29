@@ -43,6 +43,7 @@ from wfdb.io.signal_values import RecordData
 
 if typing.TYPE_CHECKING:
     from wfdb.io.annotation import Annotation
+    from wfdb.io.segment_values import SegmentedRecordData
 
 # -------------- WFDB Signal Calibration and Classification ---------- #
 
@@ -979,7 +980,8 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
     with `rdrecord`.
 
     The attributes of the Record object give information about the record as
-    specified by: https://www.physionet.org/physiotools/wag/header-5.htm
+    specified by the WFDB specification:
+    https://github.com/wfdb/wfdb-spec/blob/v2.0.0/spec/encodings/header-files.md
 
     In addition, the d_signal and p_signal attributes store the digital and
     physical signals of WFDB records with at least one channel.
@@ -1049,8 +1051,8 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
     fmt : list, optional
         A list of strings giving the WFDB format of each file used to store each
         channel. Accepted formats are: '80','212','16','24', and '32'. There are
-        other WFDB formats as specified by:
-        https://www.physionet.org/physiotools/wag/signal-5.htm
+        other WFDB formats as given by the WFDB specification:
+        https://github.com/wfdb/wfdb-spec/blob/v2.0.0/spec/encodings/signal-files.md
         but this library will not write (though it will read) those file types.
     formats : list of str, optional
         Readable alias for ``fmt``. Both names refer to the same per-channel
@@ -1914,7 +1916,8 @@ class MultiRecord(BaseRecord, _header.MultiHeaderMixin):
     input parameter set to False.
 
     The attributes of the MultiRecord object give information about the entire
-    record as specified by: https://www.physionet.org/physiotools/wag/header-5.htm
+    record as specified by the WFDB specification:
+    https://github.com/wfdb/wfdb-spec/blob/v2.0.0/spec/encodings/header-files.md
 
     In addition, the `segments` parameter is a list of Record objects
     representing each individual segment, or None representing empty segments,
@@ -5455,16 +5458,85 @@ def _write_model_and_annotations(
             write_annotations(f"{stem}.{annotator}", annotation)
 
 
-def _destination_file_names(file_names, name: str, n_signals: int) -> list[str]:
-    """Keep signal file groups while assigning names at the destination."""
-    if file_names is None:
-        return [f"{name}.dat"] * n_signals
-    groups = list(dict.fromkeys(file for file in file_names if file != "~"))
-    if len(groups) == 1:
-        renamed = {groups[0]: f"{name}.dat"}
-    else:
-        renamed = {file: f"{name}_{index}.dat" for index, file in enumerate(groups)}
-    return ["~" if file == "~" else renamed[file] for file in file_names]
+_MAX_FLAC_CHANNELS = 8
+
+
+def _destination_file_names(
+    file_names,
+    name: str,
+    n_signals: int,
+    formats: Sequence[str | None] | None = None,
+    samps_per_frame: Sequence[int | None] | None = None,
+) -> list[str]:
+    """Keep signal file groups while assigning names at the destination.
+
+    Contiguous homogeneous FLAC groups are split so each output file has at
+    most eight channels and one samples-per-frame value.
+    """
+    raw_files = [f"{name}.dat"] * n_signals if file_names is None else list(file_names)
+    if not raw_files:
+        return []
+
+    can_split_flac = (
+        formats is not None
+        and len(formats) == len(raw_files)
+        and (samps_per_frame is None or len(samps_per_frame) == len(raw_files))
+        and util.is_monotonic(raw_files)
+    )
+    if not can_split_flac:
+        groups = list(dict.fromkeys(file for file in raw_files if file != "~"))
+        if len(groups) == 1:
+            renamed = {groups[0]: f"{name}.dat"}
+        else:
+            renamed = {file: f"{name}_{index}.dat" for index, file in enumerate(groups)}
+        return ["~" if file == "~" else renamed[file] for file in raw_files]
+
+    group_ids: list[int | None] = [None] * len(raw_files)
+    next_group = 0
+    index = 0
+    while index < len(raw_files):
+        raw_file = raw_files[index]
+        end = index + 1
+        while end < len(raw_files) and raw_files[end] == raw_file:
+            end += 1
+
+        if raw_file == "~":
+            index = end
+            continue
+
+        group_formats = {formats[channel] for channel in range(index, end)}
+        if (
+            len(group_formats) == 1
+            and next(iter(group_formats)) in _signal.COMPRESSED_FMTS
+        ):
+            run_count = 0
+            prev_spf = None
+            for channel in range(index, end):
+                spf = (
+                    1
+                    if samps_per_frame is None or samps_per_frame[channel] is None
+                    else samps_per_frame[channel]
+                )
+                if run_count == 0 or run_count >= _MAX_FLAC_CHANNELS or spf != prev_spf:
+                    current_group = next_group
+                    next_group += 1
+                    run_count = 0
+                group_ids[channel] = current_group
+                run_count += 1
+                prev_spf = spf
+        else:
+            current_group = next_group
+            next_group += 1
+            for channel in range(index, end):
+                group_ids[channel] = current_group
+
+        index = end
+
+    if next_group == 1:
+        return ["~" if group_id is None else f"{name}.dat" for group_id in group_ids]
+    return [
+        "~" if group_id is None else f"{name}_{group_id}.dat" for group_id in group_ids
+    ]
 
 
 def _select_signal_field_lists(record: Record, channels) -> None:
@@ -5499,7 +5571,8 @@ def _skew_for_write(record: Record):
                     raise ValueError(
                         "Cannot match nonzero skew to source channels after a "
                         "channel-count change; select channels with "
-                        "rdrecord(..., channels=[...]) or clear skew before writing."
+                        "read_record(..., channels=[...]) or clear skew before "
+                        "writing."
                     )
             elif tuple(current) != read_skew:
                 raise ValueError(
@@ -5521,7 +5594,7 @@ def _skew_for_write(record: Record):
         raise ValueError(
             "Cannot match nonzero skew to applied source channels after a "
             "channel-count change; select channels with "
-            "rdrecord(..., channels=[...]) or clear skew before writing."
+            "read_record(..., channels=[...]) or clear skew before writing."
         )
     changed = [
         index
@@ -5600,7 +5673,7 @@ def _snapshot_record_write_channels(
         raise ValueError(
             f"{field} channel count {n_channels} disagrees with: "
             + ", ".join(mismatches)
-            + ". For a channel subset, use rdrecord(..., channels=[...]) "
+            + ". For a channel subset, use read_record(..., channels=[...]) "
             "or update n_sig and per-channel fields together."
         )
 
@@ -6047,10 +6120,6 @@ class _WriteModel:
             self._prepare_calibration()
 
         if self.from_segments:
-            if derive_features:
-                # The modern Record writer defaults the selected header
-                # before adapting flattened segments to their target format.
-                self._prepare_defaults()
             _apply_flattened_write_fields(
                 self, expanded, formats_explicit=formats_explicit
             )
@@ -6075,9 +6144,16 @@ class _WriteModel:
             # Selected read values may have been edited since decoding.
             # Derive sample-dependent header fields from the values written.
             self._prepare_digital_features(expanded=expanded)
+        self._validate_values_before_write(physical_checked=physical_checked)
         if derive_features or self.from_segments:
             self._prepare_defaults()
-        self._validate_values_before_write(physical_checked=physical_checked)
+        self.file_name = _destination_file_names(
+            self.file_name,
+            name,
+            self.n_sig,
+            formats=self.fmt,
+            samps_per_frame=self.samps_per_frame if expanded else None,
+        )
         for field in ("init_value", "checksum"):
             values = getattr(self, field)
             if values is not None:
@@ -6280,7 +6356,7 @@ def _require_signal_alignment(record: Record, alignment: str | None) -> None:
 
 def write_record(
     path: str | os.PathLike[str],
-    record: Record | RecordData,
+    record: "Record | RecordData | SegmentedRecordData",
     *,
     kind: str | None = None,
     layout: str | None = None,
@@ -6291,49 +6367,59 @@ def write_record(
     annotations: "Mapping[str, Annotation] | None" = None,
     header_encoding: str = "classic",
 ) -> None:
-    """Write the current values of a ``Record`` or ``RecordData`` to ``path``.
+    """Write a ``Record``, ``RecordData``, or ``SegmentedRecordData`` to ``path``.
 
     The destination is a local record stem, a supported cloud URI, or a local
     ``.wfdb`` archive path. A selected or flattened record is written as its
     current in-memory view, rather than reconstructing the source file layout.
-    The caller's record is not changed. ``MultiRecord`` writing is not yet
-    supported by this function; use ``MultiRecord.wrsamp`` for that case.
+    A ``SegmentedRecordData`` from ``read_segments`` is written as a
+    multi-segment record using the same writer as ``write_segments``,
+    preserving segment boundaries and gaps. The caller's record is not
+    changed. Legacy ``MultiRecord`` objects are not supported; read
+    multi-segment records with ``read_segments`` instead.
 
     Parameters
     ----------
     path : str or os.PathLike
         Output record stem without ``.hea`` or ``.dat``, or a local ``.wfdb``
         archive path.
-    record : Record or RecordData
+    record : Record, RecordData, or SegmentedRecordData
         The loaded record view to write. A ``RecordData`` uses the same
-        behavior as its ``write`` method.
+        behavior as its ``write`` method, and a ``SegmentedRecordData`` uses
+        the same writer as ``write_segments``.
     kind : {"physical", "digital"}, optional
         Signal kind to write when needed to select one loaded form of a
-        ``Record``. Not accepted for ``RecordData``.
+        ``Record``. Not accepted for ``RecordData`` or
+        ``SegmentedRecordData``.
     layout : {"uniform", "expanded"}, optional
         Signal layout to write when needed to select one loaded form of a
-        ``Record``. Not accepted for ``RecordData``.
+        ``Record``. Not accepted for ``RecordData`` or
+        ``SegmentedRecordData``.
     signal_alignment : {"aligned", "raw"}, optional
         Alignment of the selected values. Required when any channel has
         nonzero skew. This does not shift samples or change ``record``.
         Either value has no effect when the record has no skew.
     formats : str or sequence of str, optional
         Target storage format for all channels or one format per channel of
-        ``RecordData``. Not accepted for ``Record``; use its ``fmt`` field.
+        ``RecordData`` or ``SegmentedRecordData`` (in master order). Not
+        accepted for ``Record``; use its ``fmt`` field.
     adc_gain : sequence of float, optional
         Positive finite gain for each physical ``RecordData`` channel. Provide
-        together with ``baseline``. Not accepted for ``Record``.
+        together with ``baseline``. Not accepted for ``Record`` or
+        ``SegmentedRecordData``.
     baseline : sequence of int, optional
         Signed 32-bit baseline for each physical ``RecordData`` channel.
-        Provide together with ``adc_gain``. Not accepted for ``Record``.
+        Provide together with ``adc_gain``. Not accepted for ``Record`` or
+        ``SegmentedRecordData``.
     annotations : mapping of str to Annotation, optional
         Annotation files to write with the record, by annotator name, such as
         ``{"atr": annotation}``. Each is written as a file named after the
         record with the annotator as its extension, such as ``100.atr``: in
         the archive for a ``.wfdb`` path, or next to the header file
         otherwise. Every annotation is checked before any file is written.
-        Sample numbers must be relative to the start of the values written:
-        read the annotations of a selection with ``relative_samples=True``.
+        Sample numbers must be relative to the start of the values written
+        (including any leading gaps of a segmented record): read the
+        annotations of a selection with ``relative_samples=True``.
         An archive is saved only if everything is written; separate files
         are written one at a time, so a failure while writing them, such as
         a full disk, can leave the record without some of its annotations.
@@ -6375,7 +6461,7 @@ def write_record(
     ``signal_alignment="raw"`` first; changing
     that read's skew is rejected because the values may lack the extra samples.
     A manually reduced channel list can retain source skew when its values
-    remain in source order; use ``rdrecord(..., channels=[...])`` when
+    remain in source order; use ``read_record(..., channels=[...])`` when
     selecting channels from a source. A short raw-aligned read cannot
     be written with nonzero skew because it lacks the extra tail samples
     needed to preserve alignment. Read the full source or clear skew first.
@@ -6397,10 +6483,39 @@ def write_record(
             header_encoding=header_encoding,
         )
         return
+    from wfdb.io.segment_values import SegmentedRecordData
+
+    if isinstance(record, SegmentedRecordData):
+        unsupported = [
+            name
+            for name, value in (
+                ("kind", kind),
+                ("layout", layout),
+                ("adc_gain", adc_gain),
+                ("baseline", baseline),
+            )
+            if value is not None
+        ]
+        if unsupported:
+            options = ", ".join(unsupported)
+            verb = "is" if len(unsupported) == 1 else "are"
+            raise ValueError(f"{options} {verb} not supported for SegmentedRecordData")
+        record.write(
+            path,
+            signal_alignment=signal_alignment,
+            formats=formats,
+            annotations=annotations,
+            header_encoding=header_encoding,
+        )
+        return
     if isinstance(record, MultiRecord):
-        raise TypeError("write_record does not yet support MultiRecord")
+        raise TypeError(
+            "write_record does not write MultiRecord; read multi-segment "
+            "records with read_segments and write them with write_record "
+            "or write_segments"
+        )
     if not isinstance(record, Record):
-        raise TypeError("record must be a Record or RecordData")
+        raise TypeError("record must be a Record, RecordData, or SegmentedRecordData")
     if adc_gain is not None or baseline is not None:
         raise TypeError(
             "adc_gain and baseline write options apply only to physical RecordData; "
@@ -6513,8 +6628,8 @@ def wrsamp(
     fmt : list, optional
         A list of strings giving the WFDB format of each file used to store each
         channel. Accepted formats are: '80','212','16','24', and '32'. There are
-        other WFDB formats as specified by:
-        https://www.physionet.org/physiotools/wag/signal-5.htm
+        other WFDB formats as given by the WFDB specification:
+        https://github.com/wfdb/wfdb-spec/blob/v2.0.0/spec/encodings/signal-files.md
         but this library will not write (though it will read) those file types.
     adc_gain : list, optional
         A list of numbers specifying the ADC gain.

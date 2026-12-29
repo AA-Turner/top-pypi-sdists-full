@@ -1322,7 +1322,7 @@ class ClusterProps:
         :param availability_zone_relocation: (experimental) Whether to enable relocation for an Amazon Redshift cluster between Availability Zones after the cluster is created. Default: - false
         :param classic_resizing: (experimental) If this flag is set, the cluster resizing type will be set to classic. When resizing a cluster, classic resizing will always provision a new cluster and transfer the data there. Classic resize takes more time to complete, but it can be useful in cases where the change in node count or the node type to migrate to doesn't fall within the bounds for elastic resize. Default: - Elastic resize type
         :param cluster_name: (experimental) An optional identifier for the cluster. Default: - A name is automatically generated.
-        :param cluster_type: (experimental) Settings for the individual instances that are launched. Default: ``ClusterType.MULTI_NODE``
+        :param cluster_type: (experimental) Settings for the individual instances that are launched. Default: ClusterType.MULTI_NODE
         :param default_database_name: (experimental) Name of a database which is automatically created inside the cluster. Default: - default_db
         :param default_role: (experimental) A single AWS Identity and Access Management (IAM) role to be used as the default role for the cluster. The default role must be included in the roles list. Default: - No default role is specified for the cluster.
         :param elastic_ip: (experimental) The Elastic IP (EIP) address for the cluster. Default: - No Elastic IP
@@ -1332,7 +1332,7 @@ class ClusterProps:
         :param logging: (experimental) Logging configuration for the cluster. Default: - no logging
         :param maintenance_track_name: (experimental) The maintenance track name for the cluster. Default: undefined - Redshift default is current
         :param multi_az: (experimental) Indicating whether Amazon Redshift should deploy the cluster in two Availability Zones. Default: - false
-        :param node_type: (experimental) The node type to be provisioned for the cluster. Default: ``NodeType.RA3_LARGE``
+        :param node_type: (experimental) The node type to be provisioned for the cluster. Default: NodeType.RA3_LARGE
         :param number_of_nodes: (experimental) Number of compute nodes in the cluster. Only specify this property for multi-node clusters. Value must be at least 2 and no more than 100. Default: - 2 if ``clusterType`` is ClusterType.MULTI_NODE, undefined otherwise
         :param parameter_group: (experimental) Additional parameters to pass to the database engine https://docs.aws.amazon.com/redshift/latest/mgmt/working-with-parameter-groups.html. Default: - No parameter group.
         :param port: (experimental) What port to listen on. Default: - The default for the engine is used.
@@ -1525,7 +1525,7 @@ class ClusterProps:
     def cluster_type(self) -> typing.Optional["ClusterType"]:
         '''(experimental) Settings for the individual instances that are launched.
 
-        :default: ``ClusterType.MULTI_NODE``
+        :default: ClusterType.MULTI_NODE
 
         :stability: experimental
         '''
@@ -1642,7 +1642,7 @@ class ClusterProps:
     def node_type(self) -> typing.Optional["NodeType"]:
         '''(experimental) The node type to be provisioned for the cluster.
 
-        :default: ``NodeType.RA3_LARGE``
+        :default: NodeType.RA3_LARGE
 
         :stability: experimental
         '''
@@ -4807,7 +4807,7 @@ class Cluster(
         :param availability_zone_relocation: (experimental) Whether to enable relocation for an Amazon Redshift cluster between Availability Zones after the cluster is created. Default: - false
         :param classic_resizing: (experimental) If this flag is set, the cluster resizing type will be set to classic. When resizing a cluster, classic resizing will always provision a new cluster and transfer the data there. Classic resize takes more time to complete, but it can be useful in cases where the change in node count or the node type to migrate to doesn't fall within the bounds for elastic resize. Default: - Elastic resize type
         :param cluster_name: (experimental) An optional identifier for the cluster. Default: - A name is automatically generated.
-        :param cluster_type: (experimental) Settings for the individual instances that are launched. Default: ``ClusterType.MULTI_NODE``
+        :param cluster_type: (experimental) Settings for the individual instances that are launched. Default: ClusterType.MULTI_NODE
         :param default_database_name: (experimental) Name of a database which is automatically created inside the cluster. Default: - default_db
         :param default_role: (experimental) A single AWS Identity and Access Management (IAM) role to be used as the default role for the cluster. The default role must be included in the roles list. Default: - No default role is specified for the cluster.
         :param elastic_ip: (experimental) The Elastic IP (EIP) address for the cluster. Default: - No Elastic IP
@@ -4817,7 +4817,7 @@ class Cluster(
         :param logging: (experimental) Logging configuration for the cluster. Default: - no logging
         :param maintenance_track_name: (experimental) The maintenance track name for the cluster. Default: undefined - Redshift default is current
         :param multi_az: (experimental) Indicating whether Amazon Redshift should deploy the cluster in two Availability Zones. Default: - false
-        :param node_type: (experimental) The node type to be provisioned for the cluster. Default: ``NodeType.RA3_LARGE``
+        :param node_type: (experimental) The node type to be provisioned for the cluster. Default: NodeType.RA3_LARGE
         :param number_of_nodes: (experimental) Number of compute nodes in the cluster. Only specify this property for multi-node clusters. Value must be at least 2 and no more than 100. Default: - 2 if ``clusterType`` is ClusterType.MULTI_NODE, undefined otherwise
         :param parameter_group: (experimental) Additional parameters to pass to the database engine https://docs.aws.amazon.com/redshift/latest/mgmt/working-with-parameter-groups.html. Default: - No parameter group.
         :param port: (experimental) What port to listen on. Default: - The default for the engine is used.

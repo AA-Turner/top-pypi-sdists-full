@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fireblocks
-Version: 39.0.0
+Version: 39.1.0
 Summary: Fireblocks API
 Home-page: https://github.com/fireblocks/py-sdk/tree/master
 Author: Fireblocks
@@ -482,6 +482,7 @@ Class | Method | HTTP request | Description
 *CosignersApi* | [**get_cosigner_api_user**](https://github.com/fireblocks/py-sdk/tree/master/docs/CosignersApi.md#get_cosigner_api_user) | **GET** /cosigners/{cosignerId}/api_users/{apiUserId} | Get API user
 *CosignersApi* | [**get_cosigner_api_user_request_status**](https://github.com/fireblocks/py-sdk/tree/master/docs/CosignersApi.md#get_cosigner_api_user_request_status) | **GET** /cosigners/{cosignerId}/api_users/{apiUserId}/{requestId} | Get API user request status
 *CosignersApi* | [**get_cosigner_api_users**](https://github.com/fireblocks/py-sdk/tree/master/docs/CosignersApi.md#get_cosigner_api_users) | **GET** /cosigners/{cosignerId}/api_users | Get all API users
+*CosignersApi* | [**get_cosigner_version**](https://github.com/fireblocks/py-sdk/tree/master/docs/CosignersApi.md#get_cosigner_version) | **GET** /cosigners/{cosignerId}/version | Get cosigner version
 *CosignersApi* | [**get_cosigners**](https://github.com/fireblocks/py-sdk/tree/master/docs/CosignersApi.md#get_cosigners) | **GET** /cosigners | Get all cosigners
 *CosignersApi* | [**pair_cosigner_api_user**](https://github.com/fireblocks/py-sdk/tree/master/docs/CosignersApi.md#pair_cosigner_api_user) | **PUT** /cosigners/{cosignerId}/api_users/{apiUserId} | Pair API user
 *CosignersApi* | [**rename_cosigner**](https://github.com/fireblocks/py-sdk/tree/master/docs/CosignersApi.md#rename_cosigner) | **PATCH** /cosigners/{cosignerId} | Rename cosigner
@@ -704,6 +705,8 @@ Class | Method | HTTP request | Description
 *TagsApi* | [**get_approval_request**](https://github.com/fireblocks/py-sdk/tree/master/docs/TagsApi.md#get_approval_request) | **GET** /tags/approval_requests/{id} | Get an approval request by id
 *TagsApi* | [**get_tag**](https://github.com/fireblocks/py-sdk/tree/master/docs/TagsApi.md#get_tag) | **GET** /tags/{tagId} | Get a tag
 *TagsApi* | [**get_tags**](https://github.com/fireblocks/py-sdk/tree/master/docs/TagsApi.md#get_tags) | **GET** /tags | Get list of tags
+*TagsApi* | [**get_tags_settings**](https://github.com/fireblocks/py-sdk/tree/master/docs/TagsApi.md#get_tags_settings) | **GET** /tags_settings | Get workspace tag settings
+*TagsApi* | [**update_auto_approve_protected_tags_on_vault_creation**](https://github.com/fireblocks/py-sdk/tree/master/docs/TagsApi.md#update_auto_approve_protected_tags_on_vault_creation) | **PUT** /tags_settings/auto_approve_protected_tags_on_vault_creation | Update automatic approval of protected tags
 *TagsApi* | [**update_tag**](https://github.com/fireblocks/py-sdk/tree/master/docs/TagsApi.md#update_tag) | **PATCH** /tags/{tagId} | Update a tag
 *TempoApi* | [**create_tempo_transfer**](https://github.com/fireblocks/py-sdk/tree/master/docs/TempoApi.md#create_tempo_transfer) | **POST** /operations/tempo/transfer | Create a Tempo transfer transaction
 *TokenizationApi* | [**burn_collection_token**](https://github.com/fireblocks/py-sdk/tree/master/docs/TokenizationApi.md#burn_collection_token) | **POST** /tokenization/collections/{id}/tokens/burn | Burn tokens
@@ -767,6 +770,22 @@ Class | Method | HTTP request | Description
 *TransactionsApi* | [**unfreeze_transaction**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransactionsApi.md#unfreeze_transaction) | **POST** /transactions/{txId}/unfreeze | Unfreeze a transaction
 *TransactionsApi* | [**utxo_boost_transaction**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransactionsApi.md#utxo_boost_transaction) | **POST** /transactions/{txId}/utxo/boost | Boost a stuck UTXO transaction
 *TransactionsApi* | [**validate_address**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransactionsApi.md#validate_address) | **GET** /transactions/validate_address/{assetId}/{address} | Validate destination address
+*TransferOrchestratorApi* | [**cancel_bulk_transfer**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferOrchestratorApi.md#cancel_bulk_transfer) | **POST** /transfer_orchestrator/bulk_transfers/{bulkTransferId}/cancel | Cancel a bulk transfer
+*TransferOrchestratorApi* | [**create_bulk_transfer**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferOrchestratorApi.md#create_bulk_transfer) | **POST** /transfer_orchestrator/bulk_transfers | Create a bulk transfer
+*TransferOrchestratorApi* | [**delete_bulk_transfer**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferOrchestratorApi.md#delete_bulk_transfer) | **DELETE** /transfer_orchestrator/bulk_transfers/{bulkTransferId} | Delete a draft bulk transfer
+*TransferOrchestratorApi* | [**delete_invalid_transfer_request**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferOrchestratorApi.md#delete_invalid_transfer_request) | **DELETE** /transfer_orchestrator/invalid_transfer_requests/{transferRequestId} | Delete an invalid transfer request
+*TransferOrchestratorApi* | [**delete_transfer_request**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferOrchestratorApi.md#delete_transfer_request) | **DELETE** /transfer_orchestrator/transfer_requests/{transferRequestId} | Delete a transfer request from a draft bulk transfer
+*TransferOrchestratorApi* | [**get_bulk_transfer**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferOrchestratorApi.md#get_bulk_transfer) | **GET** /transfer_orchestrator/bulk_transfers/{bulkTransferId} | Get a bulk transfer
+*TransferOrchestratorApi* | [**get_bulk_transfer_assets**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferOrchestratorApi.md#get_bulk_transfer_assets) | **GET** /transfer_orchestrator/bulk_transfers/{bulkTransferId}/assets | List the assets of a bulk transfer
+*TransferOrchestratorApi* | [**get_bulk_transfer_batches**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferOrchestratorApi.md#get_bulk_transfer_batches) | **GET** /transfer_orchestrator/bulk_transfers/{bulkTransferId}/batches | List the batches of a bulk transfer
+*TransferOrchestratorApi* | [**get_bulk_transfer_requests**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferOrchestratorApi.md#get_bulk_transfer_requests) | **GET** /transfer_orchestrator/bulk_transfers/{bulkTransferId}/transfer_requests | List the transfer requests of a bulk transfer
+*TransferOrchestratorApi* | [**get_bulk_transfers**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferOrchestratorApi.md#get_bulk_transfers) | **GET** /transfer_orchestrator/bulk_transfers | List bulk transfers
+*TransferOrchestratorApi* | [**get_invalid_bulk_transfer_requests**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferOrchestratorApi.md#get_invalid_bulk_transfer_requests) | **GET** /transfer_orchestrator/bulk_transfers/{bulkTransferId}/invalid_transfer_requests | List invalid transfer requests of a bulk transfer
+*TransferOrchestratorApi* | [**submit_bulk_transfer**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferOrchestratorApi.md#submit_bulk_transfer) | **POST** /transfer_orchestrator/bulk_transfers/{bulkTransferId}/submit | Submit a bulk transfer
+*TransferOrchestratorApi* | [**update_bulk_transfer**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferOrchestratorApi.md#update_bulk_transfer) | **PATCH** /transfer_orchestrator/bulk_transfers/{bulkTransferId} | Change the source of a draft bulk transfer
+*TransferOrchestratorApi* | [**update_invalid_transfer_request**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferOrchestratorApi.md#update_invalid_transfer_request) | **PATCH** /transfer_orchestrator/invalid_transfer_requests/{transferRequestId} | Fix an invalid transfer request
+*TransferOrchestratorApi* | [**update_transfer_request**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferOrchestratorApi.md#update_transfer_request) | **PATCH** /transfer_orchestrator/transfer_requests/{transferRequestId} | Update a transfer request
+*TransferOrchestratorApi* | [**validate_bulk_transfer**](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferOrchestratorApi.md#validate_bulk_transfer) | **POST** /transfer_orchestrator/bulk_transfers/{bulkTransferId}/validate | Validate a bulk transfer
 *TravelRuleApi* | [**create_trust_proof_of_address**](https://github.com/fireblocks/py-sdk/tree/master/docs/TravelRuleApi.md#create_trust_proof_of_address) | **POST** /screening/travel_rule/providers/trust/proof_of_address | Create Trust Network Proof of Address
 *TravelRuleApi* | [**get_trust_proof_of_address**](https://github.com/fireblocks/py-sdk/tree/master/docs/TravelRuleApi.md#get_trust_proof_of_address) | **GET** /screening/travel_rule/providers/trust/proof_of_address/{transactionId} | Retrieve Trust Network Proof of Address Signature
 *TravelRuleApi* | [**get_vasp_for_vault**](https://github.com/fireblocks/py-sdk/tree/master/docs/TravelRuleApi.md#get_vasp_for_vault) | **GET** /screening/travel_rule/vault/{vaultAccountId}/vasp | Get assigned VASP to vault
@@ -1040,6 +1059,7 @@ Class | Method | HTTP request | Description
  - [AuditorData](https://github.com/fireblocks/py-sdk/tree/master/docs/AuditorData.md)
  - [AuthorizationGroups](https://github.com/fireblocks/py-sdk/tree/master/docs/AuthorizationGroups.md)
  - [AuthorizationInfo](https://github.com/fireblocks/py-sdk/tree/master/docs/AuthorizationInfo.md)
+ - [AutoApproveProtectedTagsOnVaultCreation](https://github.com/fireblocks/py-sdk/tree/master/docs/AutoApproveProtectedTagsOnVaultCreation.md)
  - [AutomationSettingsRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/AutomationSettingsRequest.md)
  - [AutomationSettingsResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/AutomationSettingsResponse.md)
  - [BalanceHistoryItemDto](https://github.com/fireblocks/py-sdk/tree/master/docs/BalanceHistoryItemDto.md)
@@ -1068,6 +1088,23 @@ Class | Method | HTTP request | Description
  - [BulkProofOfOwnership](https://github.com/fireblocks/py-sdk/tree/master/docs/BulkProofOfOwnership.md)
  - [BulkSigningKey](https://github.com/fireblocks/py-sdk/tree/master/docs/BulkSigningKey.md)
  - [BulkSigningKeyJob](https://github.com/fireblocks/py-sdk/tree/master/docs/BulkSigningKeyJob.md)
+ - [BulkTransfer](https://github.com/fireblocks/py-sdk/tree/master/docs/BulkTransfer.md)
+ - [BulkTransferAsset](https://github.com/fireblocks/py-sdk/tree/master/docs/BulkTransferAsset.md)
+ - [BulkTransferBase](https://github.com/fireblocks/py-sdk/tree/master/docs/BulkTransferBase.md)
+ - [BulkTransferBatch](https://github.com/fireblocks/py-sdk/tree/master/docs/BulkTransferBatch.md)
+ - [BulkTransferBatchesPagedResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/BulkTransferBatchesPagedResponse.md)
+ - [BulkTransferDetails](https://github.com/fireblocks/py-sdk/tree/master/docs/BulkTransferDetails.md)
+ - [BulkTransferListItem](https://github.com/fireblocks/py-sdk/tree/master/docs/BulkTransferListItem.md)
+ - [BulkTransferListItemDetails](https://github.com/fireblocks/py-sdk/tree/master/docs/BulkTransferListItemDetails.md)
+ - [BulkTransferListSimulation](https://github.com/fireblocks/py-sdk/tree/master/docs/BulkTransferListSimulation.md)
+ - [BulkTransferListSimulationDetails](https://github.com/fireblocks/py-sdk/tree/master/docs/BulkTransferListSimulationDetails.md)
+ - [BulkTransferListStatus](https://github.com/fireblocks/py-sdk/tree/master/docs/BulkTransferListStatus.md)
+ - [BulkTransferListStatusFilter](https://github.com/fireblocks/py-sdk/tree/master/docs/BulkTransferListStatusFilter.md)
+ - [BulkTransferSimulation](https://github.com/fireblocks/py-sdk/tree/master/docs/BulkTransferSimulation.md)
+ - [BulkTransferSimulationBase](https://github.com/fireblocks/py-sdk/tree/master/docs/BulkTransferSimulationBase.md)
+ - [BulkTransferSimulationDetails](https://github.com/fireblocks/py-sdk/tree/master/docs/BulkTransferSimulationDetails.md)
+ - [BulkTransferValidationSummary](https://github.com/fireblocks/py-sdk/tree/master/docs/BulkTransferValidationSummary.md)
+ - [BulkTransfersPagedResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/BulkTransfersPagedResponse.md)
  - [BusinessEntityTypeEnum](https://github.com/fireblocks/py-sdk/tree/master/docs/BusinessEntityTypeEnum.md)
  - [BusinessIdentification](https://github.com/fireblocks/py-sdk/tree/master/docs/BusinessIdentification.md)
  - [ByorkConfigResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/ByorkConfigResponse.md)
@@ -1201,6 +1238,8 @@ Class | Method | HTTP request | Description
  - [ConvertAssetsResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/ConvertAssetsResponse.md)
  - [Cosigner](https://github.com/fireblocks/py-sdk/tree/master/docs/Cosigner.md)
  - [CosignerApiUser](https://github.com/fireblocks/py-sdk/tree/master/docs/CosignerApiUser.md)
+ - [CosignerVersion](https://github.com/fireblocks/py-sdk/tree/master/docs/CosignerVersion.md)
+ - [CosignerVersionInstaller](https://github.com/fireblocks/py-sdk/tree/master/docs/CosignerVersionInstaller.md)
  - [CosignersPaginatedResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/CosignersPaginatedResponse.md)
  - [CounterpartyGroup](https://github.com/fireblocks/py-sdk/tree/master/docs/CounterpartyGroup.md)
  - [CounterpartyGroupsPaginatedResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/CounterpartyGroupsPaginatedResponse.md)
@@ -1213,6 +1252,7 @@ Class | Method | HTTP request | Description
  - [CreateBlockchainResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateBlockchainResponse.md)
  - [CreateBulkSigningKeys](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateBulkSigningKeys.md)
  - [CreateBulkSigningKeysResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateBulkSigningKeysResponse.md)
+ - [CreateBulkTransferRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateBulkTransferRequest.md)
  - [CreateConfigOperationRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateConfigOperationRequest.md)
  - [CreateConnectionRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateConnectionRequest.md)
  - [CreateConnectionResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateConnectionResponse.md)
@@ -1263,6 +1303,7 @@ Class | Method | HTTP request | Description
  - [CreateWebhookOauthRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateWebhookOauthRequest.md)
  - [CreateWebhookRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateWebhookRequest.md)
  - [CreateWorkflowExecutionRequestParamsInner](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateWorkflowExecutionRequestParamsInner.md)
+ - [CurrentCosignerVersion](https://github.com/fireblocks/py-sdk/tree/master/docs/CurrentCosignerVersion.md)
  - [CustomRoutingDest](https://github.com/fireblocks/py-sdk/tree/master/docs/CustomRoutingDest.md)
  - [DAppAddressConfig](https://github.com/fireblocks/py-sdk/tree/master/docs/DAppAddressConfig.md)
  - [DVPSettlement](https://github.com/fireblocks/py-sdk/tree/master/docs/DVPSettlement.md)
@@ -1291,6 +1332,7 @@ Class | Method | HTTP request | Description
  - [DestinationConfig](https://github.com/fireblocks/py-sdk/tree/master/docs/DestinationConfig.md)
  - [DestinationTransferPeerPath](https://github.com/fireblocks/py-sdk/tree/master/docs/DestinationTransferPeerPath.md)
  - [DestinationTransferPeerPathResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/DestinationTransferPeerPathResponse.md)
+ - [DestinationType](https://github.com/fireblocks/py-sdk/tree/master/docs/DestinationType.md)
  - [DirectAccess](https://github.com/fireblocks/py-sdk/tree/master/docs/DirectAccess.md)
  - [DirectAccessProvider](https://github.com/fireblocks/py-sdk/tree/master/docs/DirectAccessProvider.md)
  - [DirectAccessProviderInfo](https://github.com/fireblocks/py-sdk/tree/master/docs/DirectAccessProviderInfo.md)
@@ -1418,6 +1460,12 @@ Class | Method | HTTP request | Description
  - [FreezeTransactionResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/FreezeTransactionResponse.md)
  - [FunctionDoc](https://github.com/fireblocks/py-sdk/tree/master/docs/FunctionDoc.md)
  - [Funds](https://github.com/fireblocks/py-sdk/tree/master/docs/Funds.md)
+ - [FundsAssessment](https://github.com/fireblocks/py-sdk/tree/master/docs/FundsAssessment.md)
+ - [FundsAssessmentStatus](https://github.com/fireblocks/py-sdk/tree/master/docs/FundsAssessmentStatus.md)
+ - [FundsAssessmentSummary](https://github.com/fireblocks/py-sdk/tree/master/docs/FundsAssessmentSummary.md)
+ - [FundsBalance](https://github.com/fireblocks/py-sdk/tree/master/docs/FundsBalance.md)
+ - [FundsFeeCheck](https://github.com/fireblocks/py-sdk/tree/master/docs/FundsFeeCheck.md)
+ - [FundsIssue](https://github.com/fireblocks/py-sdk/tree/master/docs/FundsIssue.md)
  - [GasStationConfiguration](https://github.com/fireblocks/py-sdk/tree/master/docs/GasStationConfiguration.md)
  - [GasStationConfigurationResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/GasStationConfigurationResponse.md)
  - [GasStationPropertiesResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/GasStationPropertiesResponse.md)
@@ -1490,6 +1538,8 @@ Class | Method | HTTP request | Description
  - [InternalTransferDestination](https://github.com/fireblocks/py-sdk/tree/master/docs/InternalTransferDestination.md)
  - [InternalTransferResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/InternalTransferResponse.md)
  - [InvalidParamaterValueError](https://github.com/fireblocks/py-sdk/tree/master/docs/InvalidParamaterValueError.md)
+ - [InvalidTransferRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/InvalidTransferRequest.md)
+ - [InvalidTransferRequestsPagedResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/InvalidTransferRequestsPagedResponse.md)
  - [InvestAssetClass](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestAssetClass.md)
  - [InvestAverageAnnualTotalReturns](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestAverageAnnualTotalReturns.md)
  - [InvestBpsFee](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestBpsFee.md)
@@ -1527,6 +1577,7 @@ Class | Method | HTTP request | Description
  - [IssueApiUserPairingTokenResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/IssueApiUserPairingTokenResponse.md)
  - [JobCreated](https://github.com/fireblocks/py-sdk/tree/master/docs/JobCreated.md)
  - [JsActiveContract](https://github.com/fireblocks/py-sdk/tree/master/docs/JsActiveContract.md)
+ - [LatestCosignerVersion](https://github.com/fireblocks/py-sdk/tree/master/docs/LatestCosignerVersion.md)
  - [LayerZeroAdapterCreateParams](https://github.com/fireblocks/py-sdk/tree/master/docs/LayerZeroAdapterCreateParams.md)
  - [LbtPaymentInfo](https://github.com/fireblocks/py-sdk/tree/master/docs/LbtPaymentInfo.md)
  - [LeanAbiFunction](https://github.com/fireblocks/py-sdk/tree/master/docs/LeanAbiFunction.md)
@@ -1544,6 +1595,7 @@ Class | Method | HTTP request | Description
  - [ListAssetsResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/ListAssetsResponse.md)
  - [ListBlockchainsResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/ListBlockchainsResponse.md)
  - [ListBlockchainsResponse2](https://github.com/fireblocks/py-sdk/tree/master/docs/ListBlockchainsResponse2.md)
+ - [ListBulkTransferAssetsResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/ListBulkTransferAssetsResponse.md)
  - [ListLegalEntitiesResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/ListLegalEntitiesResponse.md)
  - [ListOmnibusAddressesResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/ListOmnibusAddressesResponse.md)
  - [ListOwnedCollectionsResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/ListOwnedCollectionsResponse.md)
@@ -1692,6 +1744,7 @@ Class | Method | HTTP request | Description
  - [PolicyMetadataEntry](https://github.com/fireblocks/py-sdk/tree/master/docs/PolicyMetadataEntry.md)
  - [PolicyOperator](https://github.com/fireblocks/py-sdk/tree/master/docs/PolicyOperator.md)
  - [PolicyResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/PolicyResponse.md)
+ - [PolicyReview](https://github.com/fireblocks/py-sdk/tree/master/docs/PolicyReview.md)
  - [PolicyRule](https://github.com/fireblocks/py-sdk/tree/master/docs/PolicyRule.md)
  - [PolicyRuleCheckResult](https://github.com/fireblocks/py-sdk/tree/master/docs/PolicyRuleCheckResult.md)
  - [PolicyRuleError](https://github.com/fireblocks/py-sdk/tree/master/docs/PolicyRuleError.md)
@@ -1944,6 +1997,7 @@ Class | Method | HTTP request | Description
  - [StepConfig](https://github.com/fireblocks/py-sdk/tree/master/docs/StepConfig.md)
  - [StepOperationConfig](https://github.com/fireblocks/py-sdk/tree/master/docs/StepOperationConfig.md)
  - [StepResult](https://github.com/fireblocks/py-sdk/tree/master/docs/StepResult.md)
+ - [SubmitBulkTransferRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/SubmitBulkTransferRequest.md)
  - [SubmitOrderRequirementRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/SubmitOrderRequirementRequest.md)
  - [SupportedBlockChainsResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/SupportedBlockChainsResponse.md)
  - [SupportedBlockchain](https://github.com/fireblocks/py-sdk/tree/master/docs/SupportedBlockchain.md)
@@ -2045,6 +2099,8 @@ Class | Method | HTTP request | Description
  - [TagAttachmentOperationAction](https://github.com/fireblocks/py-sdk/tree/master/docs/TagAttachmentOperationAction.md)
  - [TagType](https://github.com/fireblocks/py-sdk/tree/master/docs/TagType.md)
  - [TagsPagedResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/TagsPagedResponse.md)
+ - [TagsSettingApprovalRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/TagsSettingApprovalRequest.md)
+ - [TagsSettings](https://github.com/fireblocks/py-sdk/tree/master/docs/TagsSettings.md)
  - [TemplatesPaginatedResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/TemplatesPaginatedResponse.md)
  - [TempoTransferDestination](https://github.com/fireblocks/py-sdk/tree/master/docs/TempoTransferDestination.md)
  - [TempoTransferDestinationItem](https://github.com/fireblocks/py-sdk/tree/master/docs/TempoTransferDestinationItem.md)
@@ -2119,6 +2175,13 @@ Class | Method | HTTP request | Description
  - [TransferPeerTypeEnum2](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferPeerTypeEnum2.md)
  - [TransferRail](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferRail.md)
  - [TransferReceipt](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferReceipt.md)
+ - [TransferRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferRequest.md)
+ - [TransferRequestCounts](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferRequestCounts.md)
+ - [TransferRequestRow](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferRequestRow.md)
+ - [TransferRequestState](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferRequestState.md)
+ - [TransferRequestStateFilter](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferRequestStateFilter.md)
+ - [TransferRequestStatusSummary](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferRequestStatusSummary.md)
+ - [TransferRequestsPagedResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferRequestsPagedResponse.md)
  - [TransferValidationFailure](https://github.com/fireblocks/py-sdk/tree/master/docs/TransferValidationFailure.md)
  - [TravelRuleActionEnum](https://github.com/fireblocks/py-sdk/tree/master/docs/TravelRuleActionEnum.md)
  - [TravelRuleAddress](https://github.com/fireblocks/py-sdk/tree/master/docs/TravelRuleAddress.md)
@@ -2188,6 +2251,7 @@ Class | Method | HTTP request | Description
  - [UpdateAssetUserMetadataRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/UpdateAssetUserMetadataRequest.md)
  - [UpdateAutomationSettingsRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/UpdateAutomationSettingsRequest.md)
  - [UpdateBlockchainResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/UpdateBlockchainResponse.md)
+ - [UpdateBulkTransferRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/UpdateBulkTransferRequest.md)
  - [UpdateCallbackHandlerRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/UpdateCallbackHandlerRequest.md)
  - [UpdateCallbackHandlerResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/UpdateCallbackHandlerResponse.md)
  - [UpdateConnectedAccountCredentialsRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/UpdateConnectedAccountCredentialsRequest.md)
@@ -2199,6 +2263,8 @@ Class | Method | HTTP request | Description
  - [UpdateOmnibusAddressDescriptionRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/UpdateOmnibusAddressDescriptionRequest.md)
  - [UpdateTagRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/UpdateTagRequest.md)
  - [UpdateTokenOwnershipStatusDto](https://github.com/fireblocks/py-sdk/tree/master/docs/UpdateTokenOwnershipStatusDto.md)
+ - [UpdateTransferRequestRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/UpdateTransferRequestRequest.md)
+ - [UpdateTransferRequestResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/UpdateTransferRequestResponse.md)
  - [UpdateVaultAccountAssetAddressRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/UpdateVaultAccountAssetAddressRequest.md)
  - [UpdateVaultAccountRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/UpdateVaultAccountRequest.md)
  - [UpdateWebhookCustomHeadersRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/UpdateWebhookCustomHeadersRequest.md)
@@ -2209,6 +2275,7 @@ Class | Method | HTTP request | Description
  - [UpdateWorkflowStatusResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/UpdateWorkflowStatusResponse.md)
  - [UpsertUtxoSelectionConfigRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/UpsertUtxoSelectionConfigRequest.md)
  - [UsWirePaymentInfo](https://github.com/fireblocks/py-sdk/tree/master/docs/UsWirePaymentInfo.md)
+ - [UsdValuation](https://github.com/fireblocks/py-sdk/tree/master/docs/UsdValuation.md)
  - [UsdcGatewayWalletAsset](https://github.com/fireblocks/py-sdk/tree/master/docs/UsdcGatewayWalletAsset.md)
  - [UsdcGatewayWalletInfoResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/UsdcGatewayWalletInfoResponse.md)
  - [UsdcGatewayWalletStatusResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/UsdcGatewayWalletStatusResponse.md)
@@ -2238,6 +2305,7 @@ Class | Method | HTTP request | Description
  - [UtxoSelectionParams](https://github.com/fireblocks/py-sdk/tree/master/docs/UtxoSelectionParams.md)
  - [UtxoSelectionStrategyEnum](https://github.com/fireblocks/py-sdk/tree/master/docs/UtxoSelectionStrategyEnum.md)
  - [ValidateAddressResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/ValidateAddressResponse.md)
+ - [ValidateBulkTransferRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/ValidateBulkTransferRequest.md)
  - [ValidateLayerZeroChannelResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/ValidateLayerZeroChannelResponse.md)
  - [ValidationKeyDto](https://github.com/fireblocks/py-sdk/tree/master/docs/ValidationKeyDto.md)
  - [Validator](https://github.com/fireblocks/py-sdk/tree/master/docs/Validator.md)

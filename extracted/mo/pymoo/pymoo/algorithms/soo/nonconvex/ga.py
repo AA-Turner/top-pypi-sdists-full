@@ -28,9 +28,7 @@ class FitnessSurvival(Survival):
 
     def _do(self, problem, pop, n_survive=None, **kwargs):
         F, cv = pop.get("F", "cv")
-        assert F.shape[1] == 1, (
-            "FitnessSurvival can only used for single objective single!"
-        )
+        assert F.shape[1] == 1, "FitnessSurvival can only used for single objective single!"
         S = np.lexsort([F[:, 0], cv])
         pop.set("rank", np.argsort(S))
         return pop[S[:n_survive]]
@@ -46,31 +44,34 @@ def comp_by_cv_and_fitness(pop, P, random_state=None, **kwargs):
     S = np.full(P.shape[0], np.nan)
 
     for i in range(P.shape[0]):
-        a, b = P[i, 0], P[i, 1]
+        # with more than two competitors, the winner so far meets each of the others in turn
+        a = P[i, 0]
+        for b in P[i, 1:]:
+            # if at least one solution is infeasible
+            if pop[a].CV > 0.0 or pop[b].CV > 0.0:
+                a = compare(
+                    a,
+                    pop[a].CV,
+                    b,
+                    pop[b].CV,
+                    method="smaller_is_better",
+                    return_random_if_equal=True,
+                    random_state=random_state,
+                )
 
-        # if at least one solution is infeasible
-        if pop[a].CV > 0.0 or pop[b].CV > 0.0:
-            S[i] = compare(
-                a,
-                pop[a].CV,
-                b,
-                pop[b].CV,
-                method="smaller_is_better",
-                return_random_if_equal=True,
-                random_state=random_state,
-            )
+            # both solutions are feasible just set random
+            else:
+                a = compare(
+                    a,
+                    pop[a].F,
+                    b,
+                    pop[b].F,
+                    method="smaller_is_better",
+                    return_random_if_equal=True,
+                    random_state=random_state,
+                )
 
-        # both solutions are feasible just set random
-        else:
-            S[i] = compare(
-                a,
-                pop[a].F,
-                b,
-                pop[b].F,
-                method="smaller_is_better",
-                return_random_if_equal=True,
-                random_state=random_state,
-            )
+        S[i] = a
 
     return S[:, None].astype(int)
 
@@ -135,9 +136,7 @@ class BGA(GA):
         mutation=BitflipMutation(),
         **kwargs,
     ):
-        super().__init__(
-            sampling=sampling, crossover=crossover, mutation=mutation, **kwargs
-        )
+        super().__init__(sampling=sampling, crossover=crossover, mutation=mutation, **kwargs)
 
 
 parse_doc_string(GA.__init__)

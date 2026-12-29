@@ -9,7 +9,8 @@ docs/lexicon-format.md specifies the block.
 import re
 from bisect import bisect_right
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import cache
 
@@ -349,6 +350,12 @@ def capabilities(lang: str) -> dict:
     except UnsupportedLanguageError:
         return {"lang": lang, "reader": False, "writer": False, "forms": {}, "fraction": False, "scientific": False,
                 "scales": (), "decimals": (), "negative": False}
+    return deepcopy(_capabilities(name))
+
+
+@cache
+def _capabilities(name: str) -> dict:
+    """The table of the lexicon ``name``. Every call shares it, so a caller gets a copy."""
     block = writer_block(name)
     if block is None:
         return {"lang": name, "reader": True, "writer": False, "negative": False}
@@ -366,7 +373,8 @@ def capabilities(lang: str) -> dict:
                        "names": tuple(sorted({n for v in variants for n in v.get("names", ())}
                                              | (_late_names(writer) if form == "cardinal" else set())))}
     scales = tuple(sorted({scale for spec in block["forms"].values() for scale in spec.get("scale", {})}))
-    decimals = ("digits", "number") + (("fraction",) if "by_case" in block["decimal"] else ())
+    decimals = (("number",) if "place_words" in block["decimal"] else ("digits", "number")) \
+        + (("fraction",) if "by_case" in block["decimal"] else ())
     return {"lang": name, "reader": is_reader(name), "writer": True, "forms": forms, "fraction": bool(block.get("fraction")),
             "scientific": "scientific" in block, "scales": scales,
             "decimals": decimals if block["decimal"]["word"] else (),
@@ -475,7 +483,7 @@ def spell(value: "str | int | float | Decimal", lang: str, *, form: SpokenForm =
     if variant is not None:
         if not isinstance(variant, (str, tuple)):
             raise ValueError(f"variant is a name or a tuple of names, not {variant!r}")
-        names = {n for v in variants for n in v.get("names", ())}
+        names = {n for each in _variant_lists(spec) for v in each for n in v.get("names", ())}
         for name in variant if isinstance(variant, tuple) else (variant,):
             if name not in names and name not in late_names:
                 raise UnsupportedFormError(f"{writer.name}: no variant {name!r} of the {form.value} form; "
@@ -489,11 +497,15 @@ def spell(value: "str | int | float | Decimal", lang: str, *, form: SpokenForm =
 
     late = variant in late_names
     if variant is not None and not late:  # the variants after the last named one cannot hide a named spelling
-        variants = variants[:max(k for k, v in enumerate(variants) if variant in v.get("names", ())) + 1]
+        variants = variants[:max((k + 1 for k, v in enumerate(variants) if variant in v.get("names", ())), default=None)]
 
     def add(text: str, reason: str, names: Iterable[str] = ()) -> None:
-        if all(text != seen.text for seen in spellings):
-            spellings.append(Spelling(text, SpellingReason(reason), len(spellings), frozenset(names)))
+        names = frozenset(names)
+        seen = next((s for s in spellings if s.text == text), None)
+        if seen is None:
+            spellings.append(Spelling(text, SpellingReason(reason), len(spellings), names))
+        elif seen.names and len(names) == 1:  # two variants write this number alike: acw "تلطعش" is emphatic and colloquial
+            spellings[seen.rank] = replace(seen, names=seen.names | names)
 
     for number, (word, read) in enumerate((word, read) for word in words for read in reads):
         for each in variants:
@@ -511,8 +523,8 @@ def spell(value: "str | int | float | Decimal", lang: str, *, form: SpokenForm =
             add(text, each["reason"] if number == 0 else "variant_spelling", each.get("names", ()))
             if first and variant is None:
                 return tuple(spellings)
-            if first and variant in spellings[-1].names:
-                return spellings[-1],
+            if first and (named := [s for s in spellings if variant in s.names]):
+                return named[0],
     for alt in alts:
         text = _speak(writer, variants[0]["ruleset"], value, form, places, {**block, **alt}, reads[0], spec, words[0], case)
         add(text, "variant_spelling", alt["names"])
@@ -740,6 +752,13 @@ def _plain(writer: Writer, ruleset: str, negative: bool, whole: str, fraction: s
         if whole == "0" and spec["whole"].get("zero") == "":
             return " ".join(([writer.minus(spec["numerator"])] if negative else []) + parts)
         return " ".join([writer.render(spec["numerator"], whole, negative), spec["whole"][_category(writer, spec["whole"], whole)], *parts])
+    if fraction and (place_words := writer.decimal.get("place_words")):
+        if decimals == "digits":
+            raise UnsupportedFormError(f"{writer.name}: no digit by digit reading of decimals", "decimal")
+        if len(fraction) > len(place_words):
+            raise UnsupportedFormError(f"{writer.name}: no reading of more than {len(place_words)} decimals", "decimal")
+        # kk "үш бүтін жүзден он төрт" is 3.14: the word of the hundredths, then their count
+        return " ".join([text, word, place_words[len(fraction) - 1], writer.render(ruleset, fraction.lstrip("0"))])
     if fraction:
         if decimals == "number":
             zeros = len(fraction) - len(fraction.lstrip("0"))
@@ -778,6 +797,8 @@ def _each_digit(writer: Writer, ruleset: str, negative: bool, whole: str, fracti
     if fraction and word is None:
         raise UnsupportedFormError(f"{writer.name}: no decimal word; a number with decimals has no reading",
                                    "decimal")
+    if fraction and "place_words" in writer.decimal:
+        raise UnsupportedFormError(f"{writer.name}: no digit by digit reading of decimals", "decimal")
     if fraction:
         words += [word, *[writer.render(ruleset, d) for d in fraction]]
         if writer.decimal.get("joined"):
@@ -832,7 +853,7 @@ def _late_names(writer: Writer) -> frozenset[str]:
 
 
 def _named_fraction_forms(writer: Writer, value: str) -> list[tuple[str, str]]:
-    """The (name, text) pairs of ``variant_named`` for a positive fraction "n/m": ar "fuel" is the bare part word."""
+    """The (name, text) pairs of ``variant_named`` for a positive fraction "n/m": ar "fuel" is the part word."""
     named = writer.fraction.get("variant_named", {})
     top, _, bottom = value.partition("/")
     if not (named and _is_digits(top) and _is_digits(bottom)):

@@ -18,23 +18,26 @@ class ContainerAppCrashType0:
     """Why the app is not serving, machine-readable so a screen can explain it in the customer's language (written by the
     health sweep; null while it serves). `exited`: the process ended right after starting (`exit_code`; 0 means the
     image ran a command, not a web server); `health_check`: our liveness check stopped it because nothing answered on
-    `port` (or `health_path`), whatever exit code that stop left; `out_of_memory`: stopped for using more memory than
-    the plan has; `starting`: first run, up for under two minutes and not answering yet (still booting, not a fault);
-    `not_listening`: it runs but nothing answers on `port`; `image_pull`: the image could not be downloaded;
-    `waiting_room`: our server has no free place for it (`reason` is `full` or `maintenance`, `since` when the wait
-    began), no fault of the app, which starts by itself; `other`: the cluster's own `reason`.
+    `port` (or `health_path`), whatever exit code that stop left; `out_of_memory`: stopped because of memory: it used
+    more than its plan has (`limit_mb`), or, for an app on the free plan, the server was full; `starting`: first run, up
+    for under two minutes and not answering yet (still booting, not a fault); `not_listening`: it runs but nothing
+    answers on `port`; `image_pull`: the image could not be downloaded; `waiting_room`: our server has no free place for
+    it (`reason` is `full` or `maintenance`, `since` when the wait began), no fault of the app, which starts by itself;
+    `other`: the cluster's own `reason`.
 
         Attributes:
             kind (ContainerAppCrashType0Kind):
             exit_code (int | None):
             reason (str):
             since (datetime.datetime | Unset): `waiting_room` only.
+            limit_mb (int | Unset): `out_of_memory` only: the app's memory in MB.
     """
 
     kind: ContainerAppCrashType0Kind
     exit_code: int | None
     reason: str
     since: datetime.datetime | Unset = UNSET
+    limit_mb: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -49,6 +52,8 @@ class ContainerAppCrashType0:
         if not isinstance(self.since, Unset):
             since = self.since.isoformat()
 
+        limit_mb = self.limit_mb
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -60,6 +65,8 @@ class ContainerAppCrashType0:
         )
         if since is not UNSET:
             field_dict["since"] = since
+        if limit_mb is not UNSET:
+            field_dict["limit_mb"] = limit_mb
 
         return field_dict
 
@@ -84,11 +91,14 @@ class ContainerAppCrashType0:
         else:
             since = datetime.datetime.fromisoformat(_since)
 
+        limit_mb = d.pop("limit_mb", UNSET)
+
         container_app_crash_type_0 = cls(
             kind=kind,
             exit_code=exit_code,
             reason=reason,
             since=since,
+            limit_mb=limit_mb,
         )
 
         container_app_crash_type_0.additional_properties = d

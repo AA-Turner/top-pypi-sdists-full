@@ -479,6 +479,7 @@ def settle_for_close(client: Any, op_ids: list[str], deadline: float, *, why: st
     becomes a reference row, its server upload aborted and staged copy deleted.
     Returns how many were recorded."""
     from ....delivery import journal as journal_module
+    from ....delivery.journal.failures.failed_runs import remember_failed_run
 
     journal = client.journal
     wanted = set(op_ids)
@@ -522,6 +523,7 @@ def settle_for_close(client: Any, op_ids: list[str], deadline: float, *, why: st
         op["blocking"] = False
         write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
         os.replace(path, target)
+        remember_failed_run(target, op)
     return len(left)
 
 

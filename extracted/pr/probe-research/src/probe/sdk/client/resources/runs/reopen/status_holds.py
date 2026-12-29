@@ -87,6 +87,7 @@ class StatusHoldsMixin:
                 + _TAKEOVER_HOLD_MARGIN_SECONDS
             )
             from probe.foundation.identity import ProcessIdentity  # first use: off the import path
+            from probe.sdk.delivery.journal.failures.failed_runs import remember_failed_run
 
             hold = {**ProcessIdentity.get_current().to_record(), "until": until}
             # The marker first: whatever happens next, a drain or a new client
@@ -110,6 +111,7 @@ class StatusHoldsMixin:
                 )
                 op["blocking"] = False
                 self._move_op(path, self.journal.failed_dir / name, op)
+                remember_failed_run(self.journal.failed_dir / name, op)
                 held.append(name)
         except Exception:  # noqa: BLE001 -- a close left queued is the old behaviour
             pass

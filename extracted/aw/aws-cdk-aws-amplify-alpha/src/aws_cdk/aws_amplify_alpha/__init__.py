@@ -1890,8 +1890,8 @@ class BranchProps(BranchOptions):
 class BuildComputeType(enum.Enum):
     '''(experimental) Specifies the size of the build instance.
 
+    :see: https://docs.aws.amazon.com/amplify/latest/userguide/custom-build-instance.html
     :stability: experimental
-    :link: https://docs.aws.amazon.com/amplify/latest/userguide/custom-build-instance.html
     :exampleMetadata: infused
 
     Example::

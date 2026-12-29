@@ -21,6 +21,7 @@ from tracebloc.utils.constants import (
     CAUSAL_LANGUAGE_MODELING,
     SEQ2SEQ,
     EMBEDDINGS,
+    IMAGE_CLASSIFICATION,
     TIME_TO_EVENT_PREDICTION,
     SKLEARN_FRAMEWORK,
     PYTORCH_FRAMEWORK,
@@ -57,6 +58,20 @@ _CROSSENTROPY_ONLY_CATEGORIES = (
     SEMANTIC_SEGMENTATION,
 )
 
+#: Said at link for an image classifier that ends in a softmax or sigmoid.
+PROBABILITIES_NOTE = (
+    "Your model already ends in a softmax or sigmoid, so this training starts "
+    "with mean squared error (mse). To train with cross-entropy, take that last "
+    "step out of the model file."
+)
+#: Why ``crossentropy`` is refused for such a model.
+PROBABILITIES_ERROR = (
+    "loss_function:Your model already ends in a softmax or sigmoid, and "
+    "cross-entropy applies its own softmax, so the model would learn poorly. "
+    "Take that last step out of the model file, or set the loss to "
+    "{'type': 'standard', 'value': 'mse'}\n"
+)
+
 #: A row: the default loss and the losses the setter accepts.
 LossPolicy = tuple[str, tuple[str, ...]]
 
@@ -76,7 +91,12 @@ _LOSS_POLICY: dict[tuple[str, str | None], LossPolicy] = {
     ),
     # One float target per text against the (batch, 1) logits.
     (PYTORCH_FRAMEWORK, TEXT_REGRESSION): ("mse", ("mse", "l1")),
-    # Catch-all: image / keypoint / object-detection.
+    # Class scores against one class per image.
+    (PYTORCH_FRAMEWORK, IMAGE_CLASSIFICATION): (
+        "crossentropy",
+        ("crossentropy", "mse", "l1"),
+    ),
+    # Catch-all: keypoint / object-detection / tabular regression.
     (PYTORCH_FRAMEWORK, None): ("mse", ("crossentropy", "mse", "l1")),
     # sklearn's allowlist is category-independent (worker wires only MSE + binary
     # cross-entropy); its default is framework-aware (mse), closing the #129 gap.
@@ -105,11 +125,17 @@ def _resolve_loss_policy(framework: str, category: str | None) -> LossPolicy:
     raise KeyError(f"No loss policy for framework={framework!r}")
 
 
-def default_loss_for(framework: str, category: str | None) -> dict[str, str]:
+def default_loss_for(
+    framework: str, category: str | None, *, probabilities: bool = False
+) -> dict[str, str]:
     """Standard loss assigned when the user sets no custom loss.
 
     Reads the ``default`` half of :data:`_LOSS_POLICY` — the same table the
     setter's allowlist comes from, so a plan can't start at a rejected default.
+    ``probabilities``: the image classifier already ends in a softmax or sigmoid
+    (:mod:`tracebloc.training.output_activation`), so it starts with ``mse``.
     """
     default, _ = _resolve_loss_policy(framework, category)
+    if probabilities:
+        default = "mse"
     return {TYPE: STANDARD, VALUE: default}

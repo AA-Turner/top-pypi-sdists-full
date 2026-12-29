@@ -152,15 +152,24 @@ class LinkModelDataset(DataPlanMethods, TrainingPlanMethods, AugmentationMethods
         # LLM model identifier; the tracebloc model id is self._model_id above.
         self._model_id_llm = kwargs["model_id_llm"]
         self._tokenizer_id = kwargs["tokenizer_id"]
+        from tracebloc.training.output_activation import ends_in_probabilities
+
+        self._probability_outputs = ends_in_probabilities(
+            self._framework, self._category, self._model, kwargs["data_shape"]
+        )
         if kwargs["loss"] is not None:
             self._loss_function = {TYPE: CUSTOM, VALUE: "loss.py"}
         else:
             # Default lives in the single-source _LOSS_POLICY table keyed on
             # (framework, category) — same table the setter validates against,
             # so a plan never starts at a default its own setter rejects (#129).
-            from tracebloc.training.loss_policy import default_loss_for
+            from tracebloc.training.loss_policy import PROBABILITIES_NOTE, default_loss_for
 
-            self._loss_function = default_loss_for(self._framework, self._category)
+            self._loss_function = default_loss_for(
+                self._framework, self._category, probabilities=self._probability_outputs
+            )
+            if self._probability_outputs:
+                say(colored(PROBABILITIES_NOTE, "yellow"), "\n", level=logging.WARNING)
         self._total_images = kwargs["total_images"]
         self._data_per_edge = kwargs["total_images"]
         self._num_classes = kwargs["num_classes"]

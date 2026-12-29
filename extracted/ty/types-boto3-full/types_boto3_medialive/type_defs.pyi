@@ -41,6 +41,14 @@ from .literals import (
     Ac3DrcProfileType,
     Ac3LfeFilterType,
     Ac3MetadataControlType,
+    Ac4BitstreamModeType,
+    Ac4CenterMixLevelType,
+    Ac4CodingModeType,
+    Ac4DrcProfileType,
+    Ac4HeightDownmixGainType,
+    Ac4HeightDownmixTargetType,
+    Ac4StereoDownmixType,
+    Ac4SurroundMixLevelType,
     AccessibilityTypeType,
     AfdSignalingType,
     AlgorithmType,
@@ -380,6 +388,10 @@ __all__ = (
     "AbWatermarkingCustomProfileTypeDef",
     "AbWatermarkingVmaskProfileTypeDef",
     "Ac3SettingsTypeDef",
+    "Ac4BedTypeDef",
+    "Ac4PresentationTypeDef",
+    "Ac4SettingsOutputTypeDef",
+    "Ac4SettingsTypeDef",
     "AcceptInputDeviceTransferRequestTypeDef",
     "AccountConfigurationTypeDef",
     "AdditionalDestinationsTypeDef",
@@ -1138,6 +1150,10 @@ class Ac3SettingsTypeDef(TypedDict):
     MetadataControl: NotRequired[Ac3MetadataControlType]
     AttenuationControl: NotRequired[Ac3AttenuationControlType]
 
+class Ac4BedTypeDef(TypedDict):
+    BitstreamMode: NotRequired[Ac4BitstreamModeType]
+    CodingMode: NotRequired[Ac4CodingModeType]
+
 class AcceptInputDeviceTransferRequestTypeDef(TypedDict):
     InputDeviceId: str
 
@@ -1458,6 +1474,7 @@ class CmafIngestCaptionLanguageMappingTypeDef(TypedDict):
 
 class CmafIngestOutputSettingsTypeDef(TypedDict):
     NameModifier: NotRequired[str]
+    SwitchingSetId: NotRequired[str]
 
 class ColorCorrectionTypeDef(TypedDict):
     InputColorSpace: ColorSpaceType
@@ -2654,6 +2671,10 @@ class VideoSelectorPidTypeDef(TypedDict):
 class VideoSelectorProgramIdTypeDef(TypedDict):
     ProgramId: NotRequired[int]
 
+class Ac4PresentationTypeDef(TypedDict):
+    Bed: NotRequired[Ac4BedTypeDef]
+    Name: NotRequired[str]
+
 class UpdateAccountConfigurationRequestTypeDef(TypedDict):
     AccountConfiguration: NotRequired[AccountConfigurationTypeDef]
 
@@ -2744,24 +2765,6 @@ class AudioChannelMappingOutputTypeDef(TypedDict):
 class AudioChannelMappingTypeDef(TypedDict):
     InputChannelLevels: Sequence[InputChannelLevelTypeDef]
     OutputChannel: int
-
-class AudioCodecSettingsOutputTypeDef(TypedDict):
-    AacSettings: NotRequired[AacSettingsTypeDef]
-    Ac3Settings: NotRequired[Ac3SettingsTypeDef]
-    Eac3AtmosSettings: NotRequired[Eac3AtmosSettingsTypeDef]
-    Eac3Settings: NotRequired[Eac3SettingsTypeDef]
-    Mp2Settings: NotRequired[Mp2SettingsTypeDef]
-    PassThroughSettings: NotRequired[dict[str, Any]]
-    WavSettings: NotRequired[WavSettingsTypeDef]
-
-class AudioCodecSettingsTypeDef(TypedDict):
-    AacSettings: NotRequired[AacSettingsTypeDef]
-    Ac3Settings: NotRequired[Ac3SettingsTypeDef]
-    Eac3AtmosSettings: NotRequired[Eac3AtmosSettingsTypeDef]
-    Eac3Settings: NotRequired[Eac3SettingsTypeDef]
-    Mp2Settings: NotRequired[Mp2SettingsTypeDef]
-    PassThroughSettings: NotRequired[Mapping[str, Any]]
-    WavSettings: NotRequired[WavSettingsTypeDef]
 
 class DescribeInferenceSettingsTypeDef(TypedDict):
     FeedArn: NotRequired[str]
@@ -4170,6 +4173,38 @@ class VideoSelectorSettingsTypeDef(TypedDict):
     VideoSelectorPid: NotRequired[VideoSelectorPidTypeDef]
     VideoSelectorProgramId: NotRequired[VideoSelectorProgramIdTypeDef]
 
+class Ac4SettingsOutputTypeDef(TypedDict):
+    Bitrate: NotRequired[float]
+    DialogueEnhancementMaxGain: NotRequired[float]
+    DynamicRangeCompressionFlatPanelTv: NotRequired[Ac4DrcProfileType]
+    DynamicRangeCompressionHomeTheater: NotRequired[Ac4DrcProfileType]
+    DynamicRangeCompressionPortableHeadphones: NotRequired[Ac4DrcProfileType]
+    DynamicRangeCompressionPortableSpeakers: NotRequired[Ac4DrcProfileType]
+    HeightDownmixGain: NotRequired[Ac4HeightDownmixGainType]
+    HeightDownmixTarget: NotRequired[Ac4HeightDownmixTargetType]
+    LoRoCenterMixLevel: NotRequired[Ac4CenterMixLevelType]
+    LoRoSurroundMixLevel: NotRequired[Ac4SurroundMixLevelType]
+    LtRtCenterMixLevel: NotRequired[Ac4CenterMixLevelType]
+    LtRtSurroundMixLevel: NotRequired[Ac4SurroundMixLevelType]
+    Presentations: NotRequired[list[Ac4PresentationTypeDef]]
+    StereoDownmix: NotRequired[Ac4StereoDownmixType]
+
+class Ac4SettingsTypeDef(TypedDict):
+    Bitrate: NotRequired[float]
+    DialogueEnhancementMaxGain: NotRequired[float]
+    DynamicRangeCompressionFlatPanelTv: NotRequired[Ac4DrcProfileType]
+    DynamicRangeCompressionHomeTheater: NotRequired[Ac4DrcProfileType]
+    DynamicRangeCompressionPortableHeadphones: NotRequired[Ac4DrcProfileType]
+    DynamicRangeCompressionPortableSpeakers: NotRequired[Ac4DrcProfileType]
+    HeightDownmixGain: NotRequired[Ac4HeightDownmixGainType]
+    HeightDownmixTarget: NotRequired[Ac4HeightDownmixTargetType]
+    LoRoCenterMixLevel: NotRequired[Ac4CenterMixLevelType]
+    LoRoSurroundMixLevel: NotRequired[Ac4SurroundMixLevelType]
+    LtRtCenterMixLevel: NotRequired[Ac4CenterMixLevelType]
+    LtRtSurroundMixLevel: NotRequired[Ac4SurroundMixLevelType]
+    Presentations: NotRequired[Sequence[Ac4PresentationTypeDef]]
+    StereoDownmix: NotRequired[Ac4StereoDownmixType]
+
 class CmafIngestWatermarkingSettingsOutputTypeDef(TypedDict):
     CmafIngestAbWatermarkerIrdetoSettings: NotRequired[
         CmafIngestAbWatermarkerIrdetoSettingsOutputTypeDef
@@ -5007,6 +5042,26 @@ class VideoSelectorTypeDef(TypedDict):
     ColorSpaceUsage: NotRequired[VideoSelectorColorSpaceUsageType]
     SelectorSettings: NotRequired[VideoSelectorSettingsTypeDef]
 
+class AudioCodecSettingsOutputTypeDef(TypedDict):
+    AacSettings: NotRequired[AacSettingsTypeDef]
+    Ac3Settings: NotRequired[Ac3SettingsTypeDef]
+    Eac3AtmosSettings: NotRequired[Eac3AtmosSettingsTypeDef]
+    Eac3Settings: NotRequired[Eac3SettingsTypeDef]
+    Mp2Settings: NotRequired[Mp2SettingsTypeDef]
+    PassThroughSettings: NotRequired[dict[str, Any]]
+    WavSettings: NotRequired[WavSettingsTypeDef]
+    Ac4Settings: NotRequired[Ac4SettingsOutputTypeDef]
+
+class AudioCodecSettingsTypeDef(TypedDict):
+    AacSettings: NotRequired[AacSettingsTypeDef]
+    Ac3Settings: NotRequired[Ac3SettingsTypeDef]
+    Eac3AtmosSettings: NotRequired[Eac3AtmosSettingsTypeDef]
+    Eac3Settings: NotRequired[Eac3SettingsTypeDef]
+    Mp2Settings: NotRequired[Mp2SettingsTypeDef]
+    PassThroughSettings: NotRequired[Mapping[str, Any]]
+    WavSettings: NotRequired[WavSettingsTypeDef]
+    Ac4Settings: NotRequired[Ac4SettingsTypeDef]
+
 class CmafIngestGroupSettingsOutputTypeDef(TypedDict):
     Destination: OutputLocationRefTypeDef
     NielsenId3Behavior: NotRequired[CmafNielsenId3BehaviorType]
@@ -5318,22 +5373,6 @@ class UpdateMultiplexProgramRequestTypeDef(TypedDict):
     ProgramName: str
     MultiplexProgramSettings: NotRequired[MultiplexProgramSettingsTypeDef]
 
-class AudioDescriptionOutputTypeDef(TypedDict):
-    AudioSelectorName: str
-    Name: str
-    AudioNormalizationSettings: NotRequired[AudioNormalizationSettingsTypeDef]
-    AudioType: NotRequired[AudioTypeType]
-    AudioTypeControl: NotRequired[AudioDescriptionAudioTypeControlType]
-    AudioWatermarkingSettings: NotRequired[AudioWatermarkSettingsTypeDef]
-    CodecSettings: NotRequired[AudioCodecSettingsOutputTypeDef]
-    LanguageCode: NotRequired[str]
-    LanguageCodeControl: NotRequired[AudioDescriptionLanguageCodeControlType]
-    RemixSettings: NotRequired[RemixSettingsOutputTypeDef]
-    StreamName: NotRequired[str]
-    AudioDashRoles: NotRequired[list[DashRoleAudioType]]
-    DvbDashAccessibility: NotRequired[DvbDashAccessibilityType]
-    AribDynamicAudioTrack: NotRequired[int]
-
 class UpdateChannelClassRequestTypeDef(TypedDict):
     ChannelClass: ChannelClassType
     ChannelId: str
@@ -5361,6 +5400,22 @@ class CaptionDescriptionTypeDef(TypedDict):
     LanguageDescription: NotRequired[str]
     CaptionDashRoles: NotRequired[Sequence[DashRoleCaptionType]]
     DvbDashAccessibility: NotRequired[DvbDashAccessibilityType]
+
+class AudioDescriptionOutputTypeDef(TypedDict):
+    AudioSelectorName: str
+    Name: str
+    AudioNormalizationSettings: NotRequired[AudioNormalizationSettingsTypeDef]
+    AudioType: NotRequired[AudioTypeType]
+    AudioTypeControl: NotRequired[AudioDescriptionAudioTypeControlType]
+    AudioWatermarkingSettings: NotRequired[AudioWatermarkSettingsTypeDef]
+    CodecSettings: NotRequired[AudioCodecSettingsOutputTypeDef]
+    LanguageCode: NotRequired[str]
+    LanguageCodeControl: NotRequired[AudioDescriptionLanguageCodeControlType]
+    RemixSettings: NotRequired[RemixSettingsOutputTypeDef]
+    StreamName: NotRequired[str]
+    AudioDashRoles: NotRequired[list[DashRoleAudioType]]
+    DvbDashAccessibility: NotRequired[DvbDashAccessibilityType]
+    AribDynamicAudioTrack: NotRequired[int]
 
 class MediaPackageGroupSettingsOutputTypeDef(TypedDict):
     Destination: OutputLocationRefTypeDef

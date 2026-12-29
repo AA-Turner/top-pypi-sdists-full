@@ -1,5 +1,5 @@
 from http import HTTPStatus
-from typing import Any
+from typing import Any, cast
 
 import httpx
 
@@ -34,9 +34,14 @@ def _get_kwargs(
     return _kwargs
 
 
-def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Response) -> Any | None:
+def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Response) -> Any | str | None:
+    if response.status_code == 200:
+        response_200 = response.text
+        return response_200
+
     if response.status_code == 302:
-        return None
+        response_302 = cast(Any, None)
+        return response_302
 
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
@@ -44,7 +49,7 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
         return None
 
 
-def _build_response(*, client: AuthenticatedClient | Client, response: httpx.Response) -> Response[Any]:
+def _build_response(*, client: AuthenticatedClient | Client, response: httpx.Response) -> Response[Any | str]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -59,13 +64,14 @@ def sync_detailed(
     state: str,
     code: str | Unset = UNSET,
     error: str | Unset = UNSET,
-) -> Response[Any]:
+) -> Response[Any | str]:
     """Google's return after consent (a browser redirect).
 
      Anonymous: Google redirects the person's browser here. Authorised by the signed `state` alone (15
-    minutes). Stores the grant in Vault and redirects to the WordPress page the consent started from,
-    with `zseo_google=connected|cancelled|scope|failed`. An unreadable state goes to the help page,
-    never to an address taken from the request.
+    minutes). Stores nothing: it shows a page that names the WordPress site and what it asks for, and
+    `confirmSeoGoogle` takes the answer. A refusal at Google redirects to that site with
+    `zseo_google=cancelled`. An unreadable state goes to the help page, never to an address taken from
+    the request.
 
     Args:
         state (str):
@@ -77,7 +83,7 @@ def sync_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Any]
+        Response[Any | str]
     """
 
     kwargs = _get_kwargs(
@@ -93,19 +99,20 @@ def sync_detailed(
     return _build_response(client=client, response=response)
 
 
-async def asyncio_detailed(
+def sync(
     *,
     client: AuthenticatedClient | Client,
     state: str,
     code: str | Unset = UNSET,
     error: str | Unset = UNSET,
-) -> Response[Any]:
+) -> Any | str | None:
     """Google's return after consent (a browser redirect).
 
      Anonymous: Google redirects the person's browser here. Authorised by the signed `state` alone (15
-    minutes). Stores the grant in Vault and redirects to the WordPress page the consent started from,
-    with `zseo_google=connected|cancelled|scope|failed`. An unreadable state goes to the help page,
-    never to an address taken from the request.
+    minutes). Stores nothing: it shows a page that names the WordPress site and what it asks for, and
+    `confirmSeoGoogle` takes the answer. A refusal at Google redirects to that site with
+    `zseo_google=cancelled`. An unreadable state goes to the help page, never to an address taken from
+    the request.
 
     Args:
         state (str):
@@ -117,7 +124,43 @@ async def asyncio_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Any]
+        Any | str
+    """
+
+    return sync_detailed(
+        client=client,
+        state=state,
+        code=code,
+        error=error,
+    ).parsed
+
+
+async def asyncio_detailed(
+    *,
+    client: AuthenticatedClient | Client,
+    state: str,
+    code: str | Unset = UNSET,
+    error: str | Unset = UNSET,
+) -> Response[Any | str]:
+    """Google's return after consent (a browser redirect).
+
+     Anonymous: Google redirects the person's browser here. Authorised by the signed `state` alone (15
+    minutes). Stores nothing: it shows a page that names the WordPress site and what it asks for, and
+    `confirmSeoGoogle` takes the answer. A refusal at Google redirects to that site with
+    `zseo_google=cancelled`. An unreadable state goes to the help page, never to an address taken from
+    the request.
+
+    Args:
+        state (str):
+        code (str | Unset):
+        error (str | Unset):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Response[Any | str]
     """
 
     kwargs = _get_kwargs(
@@ -129,3 +172,41 @@ async def asyncio_detailed(
     response = await client.get_async_httpx_client().request(**kwargs)
 
     return _build_response(client=client, response=response)
+
+
+async def asyncio(
+    *,
+    client: AuthenticatedClient | Client,
+    state: str,
+    code: str | Unset = UNSET,
+    error: str | Unset = UNSET,
+) -> Any | str | None:
+    """Google's return after consent (a browser redirect).
+
+     Anonymous: Google redirects the person's browser here. Authorised by the signed `state` alone (15
+    minutes). Stores nothing: it shows a page that names the WordPress site and what it asks for, and
+    `confirmSeoGoogle` takes the answer. A refusal at Google redirects to that site with
+    `zseo_google=cancelled`. An unreadable state goes to the help page, never to an address taken from
+    the request.
+
+    Args:
+        state (str):
+        code (str | Unset):
+        error (str | Unset):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Any | str
+    """
+
+    return (
+        await asyncio_detailed(
+            client=client,
+            state=state,
+            code=code,
+            error=error,
+        )
+    ).parsed

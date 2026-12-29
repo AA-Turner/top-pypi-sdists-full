@@ -647,6 +647,22 @@ class TestInterpolation(util.ColorAsserts, unittest.TestCase):
             Color('oklab(0.59484 0.17643 0.04352)')
         )
 
+    def test_interpolate_color_hint_at_stop(self):
+        """A hint at either end of a segment leaves both stop colors intact."""
+
+        for mid, expected in ((0, 'blue'), (1, 'red')):
+            with self.subTest(mid=mid):
+                gradient = Color.interpolate(['red', hint(mid), 'blue'], space='srgb')
+                self.assertColorEqual(gradient(0), Color('red'))
+                self.assertColorEqual(gradient(0.5), Color(expected))
+                self.assertColorEqual(gradient(1), Color('blue'))
+
+    def test_interpolate_hint_at_implicit_end(self):
+        """Spacing six intervals must not push the last stop past 1."""
+
+        gradient = Color.interpolate(['red'] * 6 + [hint(1), 'blue'], space='srgb')
+        self.assertColorEqual(gradient(1), Color('blue'))
+
     def test_interpolate_channel_all(self):
         """Test interpolating a specific channel differently, but setting the others via all."""
 
@@ -1028,6 +1044,13 @@ class TestInterpolation(util.ColorAsserts, unittest.TestCase):
             Color.interpolate(['red', 'blue'], out_space="lab", space="lab", progress=ease_in)(0),
             results[0]
         )
+
+    def test_steps_hint_at_last_stop(self):
+        """Sample the last stop exactly even when 49 * (1 / 49) falls short of 1."""
+
+        colors = Color.steps(['red', hint(1), 'blue'], space='srgb', steps=50)
+        self.assertColorEqual(colors[-2], Color('red'))
+        self.assertColorEqual(colors[-1], Color('blue'))
 
     def test_steps(self):
         """Test steps."""
@@ -1771,7 +1794,7 @@ class TestInterpolation(util.ColorAsserts, unittest.TestCase):
                 space='srgb',
                 method='bspline'
             )(0.75),
-            Color('rgb(0 61.094 132.81 / 0.5)')
+            Color('rgb(0 122.19 132.81 / 0.5)')
         )
 
         self.assertColorEqual(
@@ -1782,6 +1805,33 @@ class TestInterpolation(util.ColorAsserts, unittest.TestCase):
             )(0.75),
             Color('rgb(0 147.86 107.14 / 0.61979)')
         )
+
+    def test_undefined_alpha_premultiply_once(self):
+        """Test that an undefined alpha gives the same result as specifying the alpha it resolves to."""
+
+        cases = [
+            (['none'], ['0.5']),
+            (['none', 'none'], ['0.5', '0.5']),
+            (['none', '0.8'], ['0.65', '0.8']),
+            (['0.25', 'none'], ['0.25', '0.25'])
+        ]
+        for method in ('continuous', 'bspline', 'natural', 'monotone'):
+            for undefined, defined in cases:
+                i1, i2 = (
+                    Color.interpolate(
+                        [
+                            'rgb(255 0 0 / 0.5)',
+                            'rgb(0 255 0 / 0.5)',
+                            *[f'rgb(0 0 255 / {a})' for a in alphas]
+                        ],
+                        space='srgb',
+                        method=method
+                    )
+                    for alphas in (undefined, defined)
+                )
+                for r in range(11):
+                    with self.subTest(method=method, alphas=undefined, point=r / 10):
+                        self.assertColorEqual(i1(r / 10), i2(r / 10))
 
     def test_extrapolate_bspline(self):
         """

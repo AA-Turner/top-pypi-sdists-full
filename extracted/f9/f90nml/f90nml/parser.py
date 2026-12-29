@@ -77,6 +77,8 @@ class Parser(object):
         :type: ``int``
         :default: 1
 
+        This value applies to omitted lower bounds in every array dimension.
+
         Since Fortran allows users to set an arbitrary start index, it is not
         always possible to assign an index to values when no index range has
         been provided.
@@ -329,6 +331,9 @@ class Parser(object):
             except StopIteration:
                 break
 
+            # save whether & or $ is opening this group
+            opening_token = self.token
+
             # Create the next namelist
             try:
                 self._update_tokens()
@@ -340,7 +345,14 @@ class Parser(object):
             v_name = None
 
             # TODO: Edit `Namelist` to support case-insensitive `get` calls
-            grp_patch = nml_patch.pop(g_name.lower(), Namelist())
+            # NOTE: A patch may contain cogroups, i.e. repeated group names,
+            #   so the next group matching this name is popped.
+            g_key = g_name.lower()
+            for p_key in nml_patch.keys():
+                if p_key == g_key:
+                    g_key = p_key._key
+                    break
+            grp_patch = nml_patch.pop(g_key, Namelist())
 
             # Populate the namelist group
             while g_name:
@@ -362,20 +374,30 @@ class Parser(object):
                         patch_nml=grp_patch
                     )
 
+                    updated_in_place = False
                     if v_name in g_vars:
                         v_prior_values = g_vars[v_name]
-                        v_values = merge_values(v_prior_values, v_values)
+                        updated_in_place = v_values is v_prior_values
+                        if not updated_in_place:
+                            if (isinstance(v_prior_values, (list, dict)) or
+                                    isinstance(v_values, (list, dict)) or
+                                    v_name.lower() in g_vars.start_index):
+                                v_values = merge_values(v_prior_values,
+                                                        v_values)
+                            elif v_values is None:
+                                # Null input leaves an existing scalar alone.
+                                v_values = v_prior_values
 
-                    g_vars[v_name] = v_values
+                    # Only the assigned variable can need squeezing.
+                    if (
+                        isinstance(v_values, list)
+                        and len(v_values) == 1
+                        and v_name.lower() not in g_vars.start_index
+                    ):
+                        v_values = v_values[0]
 
-                    # Squeeze 1d list due to repeated variables
-                    for v_name, v_values in g_vars.items():
-                        if (
-                            isinstance(v_values, list)
-                            and len(v_values) == 1
-                            and v_name not in g_vars.start_index
-                        ):
-                            g_vars[v_name] = v_values[0]
+                    if not updated_in_place:
+                        g_vars[v_name] = v_values
 
                     # Deselect variable
                     v_name = None
@@ -383,6 +405,24 @@ class Parser(object):
 
                 # Finalise namelist group
                 if self.token in ('/', '&', '$'):
+
+                    if self.token in ('&', '$'):
+                        # Peek at the next non-whitespace token without
+                        # consuming it, to distinguish F77-style terminators
+                        # (&end or standalone &, or same with $) from
+                        # an unclosed group.
+                        self.tokens, peek_iter = itertools.tee(self.tokens)
+                        skip = self.comment_tokens + whitespace
+                        next_tok = next(
+                            (t for t in peek_iter if t[0] not in skip),
+                            None
+                        )
+                        if next_tok and next_tok.lower() not in ('end', '&', '$'):
+                            raise ValueError(
+                                "f90nml: error: Namelist group '{}{}' was not "
+                                "closed before the start of a new group or EOF."
+                                .format(opening_token, g_name)
+                            )
 
                     # Append any remaining patched variables
                     for v_name, v_val in grp_patch.items():
@@ -412,14 +452,17 @@ class Parser(object):
 
             # Now append the values to the output namelist
             for grp in nml_patch:
-                nmls[grp] = nml_patch[grp]
+                if grp._key.startswith('_grp_'):
+                    nmls.add_cogroup(str(grp), nml_patch[grp])
+                else:
+                    nmls[grp] = nml_patch[grp]
 
         return nmls
 
-    def _parse_variable(self, parent, patch_nml=None):
+    def _parse_variable(self, parent, patch_nml=None, in_place=True):
         """Parse a variable and return its name and values."""
         if not patch_nml:
-            patch_nml = Namelist()
+            patch_nml = {}
 
         v_name = self.prior_token
         v_values = []
@@ -430,35 +473,20 @@ class Parser(object):
         # Derived type parent index (see notes below)
         dt_idx = None
 
+        # Index bounds when the values of a derived-type array-section
+        # assignment should be scattered across a list of derived-type
+        # elements, e.g. `var(1:6)%attr = v1,...,v6` (see `_expand_section`).
+        scatter_idx_bounds = None
+
+        # Saved multidimensional index for single-element indexed assignment
+        single_idx_v_idx = None
+
+        v_idx_bounds = None
+
         if self.token == '(':
 
             v_idx_bounds = self._parse_indices()
-            v_idx = FIndex(v_idx_bounds, self.global_start_index)
-
-            # Update starting index against namelist record
-            if v_name.lower() in parent.start_index:
-                p_idx = parent.start_index[v_name.lower()]
-
-                for idx, pv in enumerate(zip(p_idx, v_idx.first)):
-                    if all(i is None for i in pv):
-                        i_first = None
-                    else:
-                        i_first = min(i for i in pv if i is not None)
-
-                    v_idx.first[idx] = i_first
-
-                # Resize vector based on starting index
-                parent[v_name] = prepad_array(parent[v_name], p_idx,
-                                              v_idx.first)
-            else:
-                # If variable already existed without an index, then assume a
-                #   1-based index
-                # FIXME: Need to respect undefined `None` starting indexes?
-                if v_name in parent:
-                    v_idx.first = [self.default_start_index
-                                   for _ in v_idx.first]
-
-            parent.start_index[v_name.lower()] = v_idx.first
+            v_idx = self._record_indexed_var(parent, v_name, v_idx_bounds)
 
             self._update_tokens()
 
@@ -466,12 +494,24 @@ class Parser(object):
             # NOTE: This assumes single-dimension derived type vectors
             #       (which I think is the only case supported in Fortran)
             if self.token == '%':
-                assert v_idx_bounds[0][1] - v_idx_bounds[0][0] == 1
-                dt_idx = v_idx_bounds[0][0] - v_idx.first[0]
-
-                # NOTE: This is the sensible play to call `parse_variable`
-                # but not yet sure how to implement it, so we currently pass
-                # along `dt_idx` to the `%` handler.
+                i_start, i_end, _ = v_idx_bounds[0]
+                is_single_elem = (
+                    i_start is not None
+                    and i_end is not None
+                    and i_end - i_start == 1
+                )
+                existing = parent.get(v_name.lower())
+                parent_is_dict = isinstance(existing, Namelist)
+                if is_single_elem and not parent_is_dict:
+                    # `var(N)%field`: a single element of a derived-type
+                    # vector, handled below via `dt_idx`.
+                    dt_idx = i_start - v_idx.first[0]
+                else:
+                    # `var(s:e)%field`: an array section of a derived-type
+                    # vector.
+                    scatter_idx_bounds = v_idx_bounds
+                    v_idx = None
+                    v_idx_bounds = None
 
         else:
             v_idx = None
@@ -500,37 +540,104 @@ class Parser(object):
             if v_name in patch_nml:
                 v_patch_nml = patch_nml.get(v_name.lower())
 
-            if parent:
-                vpar = parent.get(v_name.lower())
-                if vpar and isinstance(vpar, list):
-                    # If new element is not a list, then assume it's the first
-                    # element of the list.
-                    if dt_idx is None:
-                        dt_idx = self.default_start_index
+            if scatter_idx_bounds is not None:
+                # Walk the remaining component path `%a%b%...` that follows
+                # the array section.
+                v_att_path = []
+                while self.token == '%':
+                    self._update_tokens()
+                    v_att_path.append(self.token)
+                    self._update_tokens()
+                    if self.token == '(':
+                        raise ValueError(
+                            'f90nml: error: indexing an intermediate '
+                            'derived-type component of an array section '
+                            "('{0}') is not supported.".format(v_name)
+                        )
 
-                    try:
-                        v_parent = vpar[dt_idx]
-                    except IndexError:
+                # Parse the assigned values as a plain (unindexed) list; the
+                # section bounds decide how they map onto array elements.
+                scratch = Namelist()
+                _, raw_vals = self._parse_variable(
+                    scratch, patch_nml=v_patch_nml)
+                sec_vals = (raw_vals if isinstance(raw_vals, list)
+                            else [raw_vals])
+
+                self._expand_section(
+                    parent, v_name, scatter_idx_bounds, v_att_path, sec_vals)
+
+            else:
+                if parent:
+                    vpar = parent.get(v_name.lower())
+                    if vpar and isinstance(vpar, list):
+                        # If new element is not a list, then assume it's the first
+                        # element of the list.
+                        if dt_idx is None:
+                            dt_idx = self.default_start_index
+
+                        try:
+                            v_parent = vpar[dt_idx]
+                        except IndexError:
+                            v_parent = Namelist()
+
+                        if v_parent is None:
+                            # A gap left by an earlier, higher-indexed
+                            # element assignment (e.g. `var(2)%x` before
+                            # `var(1)%attr`).
+                            v_parent = Namelist()
+                        elif not isinstance(v_parent, Namelist):
+                            # `var(N) = "string"` and then
+                            # `var(N)%field = ...`:
+                            v_parent = _wrap_as_positional_row(v_parent)
+                            vpar[dt_idx] = v_parent
+                            parent.positional.add(v_name.lower())
+                    elif vpar and not isinstance(vpar, Namelist):
+                        # Unindexed case:
+                        # `f = 1` then
+                        # `f%x = 2`
+                        v_parent = _wrap_as_positional_row(vpar)
+                        parent[v_name] = v_parent
+                    elif vpar:
+                        v_parent = vpar
+                    else:
                         v_parent = Namelist()
-                elif vpar:
-                    v_parent = vpar
                 else:
                     v_parent = Namelist()
-            else:
-                v_parent = Namelist()
-                parent[v_name] = v_parent
+                    parent[v_name] = v_parent
 
-            self._update_tokens()
-            self._update_tokens()
+                self._update_tokens()
+                self._update_tokens()
 
-            v_att, v_att_vals = self._parse_variable(
-                v_parent,
-                patch_nml=v_patch_nml
-            )
+                # An indexed ancestor still builds a pending array update;
+                # its descendants must not also merge into the live object.
+                in_place = (in_place and v_idx is None and
+                            not isinstance(parent.get(v_name.lower()), list))
+                v_att, v_att_vals = self._parse_variable(
+                    v_parent,
+                    patch_nml=v_patch_nml,
+                    in_place=in_place,
+                )
 
-            next_value = Namelist()
-            next_value[v_att] = v_att_vals
-            self._append_value(v_values, next_value, v_idx)
+                if (in_place and
+                        (parent.get(v_name.lower()) is v_parent or
+                         not (v_parent.start_index or v_parent.positional or
+                              v_parent.sliced_attrs))):
+                    # Reuse the component container instead of constructing
+                    # another Namelist and merging it into this one later.
+                    # Keep fresh metadata-bearing containers on the existing
+                    # path, which determines how their metadata is retained.
+                    if v_att in v_parent:
+                        prior = v_parent[v_att]
+                        if (v_att_vals is not prior or
+                                not isinstance(prior, (list, dict))):
+                            v_parent[v_att] = merge_values(prior, v_att_vals)
+                    else:
+                        v_parent[v_att] = v_att_vals
+                    return v_name, v_parent
+
+                next_value = Namelist()
+                next_value[v_att] = v_att_vals
+                self._append_value(v_values, next_value, v_idx)
 
         else:
             # Construct the variable array
@@ -551,6 +658,28 @@ class Parser(object):
 
                 p_idx = 0
 
+            # `var(N) = v1, v2, ..., vK`: collect values flat and decide
+            # later whether to store as scalar (K=1) or as a Fortran
+            # positional derived-type row (K>1).
+            if v_idx is not None and _is_single_element_bound(v_idx_bounds):
+                single_idx_v_idx = v_idx
+                v_idx = None
+
+            preserve_nulls = False
+            if (v_idx is not None and len(v_idx.first) == 1
+                    and v_idx.step[0] > 0 and not patch_values
+                    and v_name.lower() not in parent.positional):
+                existing = parent.get(v_name.lower())
+                origin = v_idx.first[0]
+                if origin is None:
+                    origin = self.default_start_index
+                if (isinstance(existing, list)
+                        and v_idx.start[0] >= origin):
+                    # Apply a section directly to its stored vector. FIndex
+                    # still controls bounds, strides and excess-value handling.
+                    v_values = existing
+                    preserve_nulls = True
+
             # Add variables until next variable trigger
             while (self.token not in ('=', '(', '%') or
                    (self.prior_token, self.token) in (('=', '('), (',', '('))):
@@ -568,7 +697,8 @@ class Parser(object):
                     if (self.token in (',', '/', '&', '$') and
                             not (self.prior_token == ',' and
                                  self.token in ('/', '&', '$'))):
-                        self._append_value(v_values, None, v_idx, n_vals)
+                        self._append_value(v_values, None, v_idx, n_vals,
+                                           preserve_nulls=preserve_nulls)
 
                 elif self.prior_token == '*':
                     if self.token not in ('/', '&', '$'):
@@ -586,11 +716,13 @@ class Parser(object):
                     else:
                         next_value = self._parse_value()
 
-                    self._append_value(v_values, next_value, v_idx, n_vals)
+                    self._append_value(v_values, next_value, v_idx, n_vals,
+                                       preserve_nulls=preserve_nulls)
 
                 else:
                     next_value = self._parse_value()
-                    self._append_value(v_values, next_value, v_idx, n_vals)
+                    self._append_value(v_values, next_value, v_idx, n_vals,
+                                       preserve_nulls=preserve_nulls)
 
                 # Reset default repeat factor for subsequent values
                 n_vals = 1
@@ -599,21 +731,12 @@ class Parser(object):
                 if self.token in ('/', '&', '$', '='):
                     break
                 else:
-                    # NOTE: it is probably very inefficient to keep re-creating
-                    # iterators upon every element; this solution reflects the
-                    # absence of mature lookahead in the script.
-                    #
-                    # This is a temporary fix to address errors caused by
-                    # patches of different length from the original value, and
-                    # represents a direction to fully rewrite the parser using
-                    # `tee`.
-
-                    # NOTE: We may be able to assume that self.token is a value
-                    #       rather than prepending it to the iterator.
-                    self.tokens, pre_lookahead = itertools.tee(self.tokens)
-                    lookahead = itertools.chain([self.token], pre_lookahead)
-
                     if patch_values:
+                        # Look ahead only when matching input values to a
+                        # patch, whose length may differ from the input.
+                        self.tokens, pre_lookahead = itertools.tee(self.tokens)
+                        lookahead = itertools.chain([self.token], pre_lookahead)
+
                         # TODO: Patch indices that are not set in the namelist
                         if (p_idx < len(patch_values)
                                 and check_for_value(lookahead)
@@ -639,9 +762,123 @@ class Parser(object):
         if patch_values:
             v_values = patch_values
 
+        # Single-element indexed assignment
+        if single_idx_v_idx is not None:
+            collected = v_values
+            v_values = []
+            if len(collected) > 1 and v_name is not None:
+                # Positional struct row (K>1)
+                parent.positional.add(v_name.lower())
+                self._append_value(v_values, list(collected), single_idx_v_idx)
+            else:
+                # Scalar at the index (K=1)
+                scalar = collected[0] if collected else None
+                existing = parent.get(v_name.lower())
+                if (isinstance(existing, list)
+                        and v_name.lower() not in parent.positional):
+                    origin = single_idx_v_idx.first[0]
+                    if origin is None:
+                        origin = self.default_start_index
+                    offset = single_idx_v_idx.current[0] - origin
+                    if (offset >= 0 and
+                            (offset >= len(existing) or
+                             not isinstance(existing[offset], (list, dict)))):
+                        # Reuse the stored vector rather than constructing
+                        # and merging a padded temporary for one scalar.
+                        # Null input preserves an existing value, but can
+                        # still extend the represented array extent.
+                        if scalar is not None or offset >= len(existing):
+                            self._append_value(existing, scalar,
+                                               single_idx_v_idx)
+                        return v_name, existing
+                self._append_value(v_values, scalar, single_idx_v_idx)
+            v_idx = single_idx_v_idx
+
         if not v_idx:
             v_values = delist(v_values)
         return v_name, v_values
+
+    def _expand_section(self, parent, v_name, sec_bounds, path, values):
+        """Scatter `values` across a list of derived-type elements.
+
+        Distributes each value of an array-section assignment
+        `v_name(s:e)%path = values` to the corresponding element of a list of
+        Namelists under `v_name`, creating or extending the list as needed.
+        """
+        start, _end, stride = sec_bounds[0]
+        if start is None:
+            start = self.default_start_index
+        if stride is None:
+            stride = 1
+
+        existing = parent.get(v_name.lower())
+        if isinstance(existing, list):
+            vpar = existing
+            base = parent.start_index.get(
+                v_name.lower(), [self.default_start_index])[0]
+        else:
+            vpar = []
+            base = start
+
+        for k, val in enumerate(values):
+            pos = (start - base) + k * stride
+            while pos >= len(vpar):
+                vpar.append(None)
+            if not isinstance(vpar[pos], Namelist):
+                vpar[pos] = Namelist()
+
+            node = vpar[pos]
+            for name in path[:-1]:
+                child = node.get(name.lower())
+                if not isinstance(child, Namelist):
+                    child = Namelist()
+                    node[name] = child
+                node = child
+            if val is not None or path[-1] not in node:
+                node[path[-1]] = val
+
+        parent[v_name] = vpar
+        parent.start_index[v_name.lower()] = [base]
+
+        # Preserve the compact `v_name(s:e)%attr = ...` slice form on output
+        # for a terminal, single-level component.
+        if len(path) == 1:
+            parent.sliced_attrs.setdefault(
+                v_name.lower(), set()).add(path[0].lower())
+
+    def _record_indexed_var(self, parent, v_name, v_idx_bounds):
+        """Build the FIndex for an indexed assignment and update the parent."""
+        v_idx = FIndex(bounds=v_idx_bounds, first=self.global_start_index,
+                       default_start_index=self.default_start_index)
+
+        if v_name.lower() in parent.start_index:
+            p_idx = parent.start_index[v_name.lower()]
+
+            for idx, pv in enumerate(zip(p_idx, v_idx.first)):
+                if all(i is None for i in pv):
+                    i_first = None
+                else:
+                    i_first = min(i for i in pv if i is not None)
+
+                v_idx.first[idx] = i_first
+
+            # A one-dimensional vector with an unchanged origin needs no
+            # copying or padding. Multidimensional arrays retain the existing
+            # recursive handling.
+            if not (len(p_idx) == len(v_idx.first) == 1
+                    and p_idx == v_idx.first
+                    and isinstance(parent[v_name], list)):
+                parent[v_name] = prepad_array(parent[v_name], p_idx,
+                                              v_idx.first)
+        elif v_name in parent:
+            # If variable already existed without an index, then assume a
+            # 1-based index
+            # FIXME: Need to respect undefined `None` starting indexes?
+            # ^^ carried forward fixme from Parser._parse_variable
+            v_idx.first = [self.default_start_index for _ in v_idx.first]
+
+        parent.start_index[v_name.lower()] = v_idx.first
+        return v_idx
 
     def _parse_indices(self):
         """Parse a sequence of Fortran vector indices as a list of tuples."""
@@ -730,6 +967,13 @@ class Parser(object):
             self._update_tokens(write_token, override)
             v_str = '({0}, {1})'.format(v_re, v_im)
 
+        # Quoted strings need no numeric or logical conversion attempts.
+        if v_str[0] in ("'", '"'):
+            # Record terminators are not part of character input.  Keep the
+            # original token intact for patching, including its line endings.
+            v_str = v_str.replace('\r', '').replace('\n', '')
+            return pystr(v_str)
+
         recast_funcs = [int, pyfloat, pycomplex, pybool, pystr]
 
         for f90type in recast_funcs:
@@ -747,6 +991,14 @@ class Parser(object):
                        patch_skip=False):
         """Update tokens to the next available values."""
         next_token = next(self.tokens)
+
+        # Ordinary reads only need to skip padding and advance the tokens.
+        if not self.pfile:
+            skip = self.comment_tokens + whitespace
+            while next_token[0] in skip:
+                next_token = next(self.tokens)
+            self.token, self.prior_token = next_token, self.token
+            return
 
         patch_value = ''
         patch_tokens = ''
@@ -781,7 +1033,8 @@ class Parser(object):
         # Update tokens, ignoring padding
         self.token, self.prior_token = next_token, self.token
 
-    def _append_value(self, v_values, next_value, v_idx=None, n_vals=1):
+    def _append_value(self, v_values, next_value, v_idx=None, n_vals=1,
+                      preserve_nulls=False):
         """Update a list of parsed values with a new value."""
         for _ in range(n_vals):
             if v_idx:
@@ -827,6 +1080,9 @@ class Parser(object):
 
                 # On the deepest level, we explicitly assign the value
                 i_v, i_s = v_i[-1], v_s[-1]
+                if (preserve_nulls and next_value is None
+                        and i_v - i_s < len(v_subval)):
+                    continue
                 try:
                     v_subval[i_v - i_s] = next_value
                 except IndexError:
@@ -854,7 +1110,7 @@ def prepad_array(var, v_start_idx, new_start_idx):
 
     # Apply prepad rules to interior arrays
     for i, v in enumerate(var):
-        if isinstance(v, list):
+        if isinstance(v, list) and len(v_start_idx) > 1:
             prior_var[i] = prepad_array(v, v_start_idx[:-1],
                                         new_start_idx[:-1])
     return pad + prior_var
@@ -931,6 +1187,21 @@ def delist(values):
         return values[0]
 
     return values
+
+
+def _wrap_as_positional_row(value):
+    """Promote scalar/list value into a positional Namelist"""
+    nm = Namelist()
+    nm['_positional_row'] = list(value) if isinstance(value, list) else [value]
+    return nm
+
+
+def _is_single_element_bound(v_idx_bounds):
+    """Return True if `v_idx_bounds` describes a single fully-known index."""
+    if not v_idx_bounds or len(v_idx_bounds) != 1:
+        return False
+    start, end, _ = v_idx_bounds[0]
+    return start is not None and end is not None and end - start == 1
 
 
 def check_for_value(tokens):

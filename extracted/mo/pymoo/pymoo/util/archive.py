@@ -1,5 +1,7 @@
 """Archive and truncation strategies for maintaining solution collections."""
 
+import inspect
+
 import numpy as np
 
 from pymoo.core.duplicate import DefaultDuplicateElimination
@@ -9,7 +11,7 @@ from pymoo.util.nds.non_dominated_sorting import NonDominatedSorting
 
 
 class Truncation:
-    def __call__(self, sols, k):
+    def __call__(self, sols, k, random_state=None):
         pass
 
 
@@ -32,8 +34,8 @@ class SurvivalTruncation(Truncation):
 
         self.problem = problem
 
-    def __call__(self, sols, k):
-        return self.survival.do(self.problem, sols, n_survive=k)
+    def __call__(self, sols, k, random_state=None):
+        return self.survival.do(self.problem, sols, n_survive=k, random_state=random_state)
 
 
 class Archive(Population):
@@ -48,9 +50,7 @@ class Archive(Population):
 
         obj = super().__new__(cls, individuals)
         obj.max_size = max_size
-        obj.truncate_size = (
-            min(max_size, truncate_size) if truncate_size is not None else max_size
-        )
+        obj.truncate_size = min(max_size, truncate_size) if truncate_size is not None else max_size
         obj.truncation = truncation
         obj.duplicate_elimination = duplicate_elimination
 
@@ -63,18 +63,21 @@ class Archive(Population):
         max_size = getattr(obj, "max_size", None)
         truncate_size = getattr(obj, "truncate_size", None)
         truncation = getattr(obj, "truncation", RandomTruncation())
-        duplicate_elimination = getattr(
-            obj, "duplicate_elimination", DefaultDuplicateElimination(epsilon=1e-32)
-        )
+        duplicate_elimination = getattr(obj, "duplicate_elimination", DefaultDuplicateElimination(epsilon=1e-32))
 
         self.max_size = max_size
-        self.truncate_size = (
-            min(max_size, truncate_size) if truncate_size is not None else max_size
-        )
+        self.truncate_size = min(max_size, truncate_size) if truncate_size is not None else max_size
         self.truncation = truncation
         self.duplicate_elimination = duplicate_elimination
 
-    def add(self, sols):
+    def _truncate(self, opt, random_state):
+        # truncations written against the old (sols, k) signature keep working
+        params = inspect.signature(self.truncation).parameters
+        if "random_state" in params or any(p.kind is p.VAR_KEYWORD for p in params.values()):
+            return self.truncation(opt, self.truncate_size, random_state=random_state)
+        return self.truncation(opt, self.truncate_size)
+
+    def add(self, sols, random_state=None):
 
         if len(self) > 0:
             sols = merge(self, sols)
@@ -85,7 +88,7 @@ class Archive(Population):
             opt = self.duplicate_elimination.do(opt)
 
         if self.max_size and len(opt) > self.max_size:
-            opt = self.truncation(opt, self.truncate_size)
+            opt = self._truncate(opt, random_state)
 
         cls = self.__class__
         obj = cls.__new__(cls, individuals=opt, **self.view(Archive).__dict__)
@@ -96,7 +99,7 @@ class Archive(Population):
 
 
 class VoidArchive(Archive):
-    def add(self, sols):
+    def add(self, sols, random_state=None):
         return self
 
 
@@ -122,9 +125,7 @@ class SingleObjectiveArchive(Archive):
 
 class MultiObjectiveArchive(Archive):
     def __new__(cls, max_size=200, truncate_size=100, **kwargs):
-        return super().__new__(
-            cls, max_size=max_size, truncate_size=truncate_size, **kwargs
-        )
+        return super().__new__(cls, max_size=max_size, truncate_size=truncate_size, **kwargs)
 
     def _find_opt(self, sols):
         feas = sols.get("feas")
@@ -149,14 +150,10 @@ def default_archive(problem, **kwargs):
         from pymoo.algorithms.moo.sms import LeastHypervolumeContributionSurvival
 
         survival = LeastHypervolumeContributionSurvival()
-        return MultiObjectiveArchive(
-            truncation=SurvivalTruncation(survival, problem=problem), **kwargs
-        )
+        return MultiObjectiveArchive(truncation=SurvivalTruncation(survival, problem=problem), **kwargs)
 
     elif problem.n_obj >= 3:
         from pymoo.algorithms.moo.spea2 import SPEA2Survival
 
         survival = SPEA2Survival()
-        return MultiObjectiveArchive(
-            truncation=SurvivalTruncation(survival, problem=problem), **kwargs
-        )
+        return MultiObjectiveArchive(truncation=SurvivalTruncation(survival, problem=problem), **kwargs)

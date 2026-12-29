@@ -21,7 +21,9 @@ What it forbids
    will do. **This rule covers all of `native/`**: twelve examples each
    carried a `CHECK(` copied from the last one (#4136). Outside
    `native/tests/` only a macro that takes arguments counts, because a
-   validator's `CHECK_N` is a size.
+   validator's `CHECK_N` is a size. There a prefix hides nothing either:
+   `DP_CHECK(` and `EX_REQUIRE_MSG(` are the same copy, while `buffer.h`'s
+   `DP_ASSERT_2X(` names what it asserts and is its own macro.
 3. Re-implementing a helper the family exports (`dp_nearf`, `dp_cgauss`,
    `dp_dsss_capture`, ...), including under the historical names the
    consolidation retired.
@@ -35,6 +37,11 @@ What it forbids
    compiler's -- and gcc and clang really do disagree, which means such a
    line draws a different noise stream under `make test` (gcc) than under
    `make coverage` (clang).
+6. Drawing Gaussian noise with `dp_rng_test.h` in a file that is not on
+   `scripts/.harness-noise`. The library ships white noise (`dp_awgn_*`),
+   and a harness that makes its own never runs it (#937). The files that
+   did so when the rule arrived are listed, each with its reason; the list
+   may only shrink. A drawn bit or uniform is not noise and is not read.
 
 The forbidden list is DERIVED from the family on every run, not written here,
 so a macro added to any member -- or a whole new member -- is covered without
@@ -42,7 +49,7 @@ editing this file.
 
 Scope is per rule, not per script
 ---------------------------------
-Rules 4 and 5 -- the randomness pair -- scan `native/tests/` AND
+Rules 4, 5 and 6 -- the randomness rules -- scan `native/tests/` AND
 `native/validation/`. Everything else scans `native/tests/` only.
 
 That split is the point rather than an oversight. Rules 1-3 and the assertion
@@ -215,7 +222,8 @@ ASSERTION_LIKE = re.compile(r"^(CHECK|REQUIRE|EXPECT|ASSERT)\w*$")
 #: not define (rule 2).
 NATIVE = ROOT / "native"
 ASSERTION_MACRO = re.compile(
-    r"\s*#\s*define\s+((?:CHECK|REQUIRE|EXPECT|ASSERT)\w*)\("
+    r"\s*#\s*define\s+((?:CHECK|REQUIRE|EXPECT|ASSERT)\w*"
+    r"|\w+_(?:CHECK|REQUIRE|EXPECT|ASSERT)(?:_(?:MSG|FMT|EXIT|NEAR|EQ))?)\("
 )
 
 
@@ -915,6 +923,52 @@ def chunk_invariance() -> list[str]:
     return bad
 
 
+#: The files that draw Gaussian noise from `dp_rng_test.h` (rule 6), each
+#: with why: `<path> | reason`.
+NOISE_LIST = ROOT / "scripts" / ".harness-noise"
+NOISE_DRAW = re.compile(r"\bdp_(?:gauss|gauss64|cgauss)\s*\(")
+
+
+def noise_draws() -> set[str]:
+    """Every file across `RNG_DIRS` that draws Gaussian noise of its own."""
+    return {
+        _rel(path)
+        for path in sources(*RNG_DIRS)
+        if path.name != RNG_HOME
+        and NOISE_DRAW.search(strip_comments(_text(path)))
+    }
+
+
+def harness_noise() -> list[str]:
+    """Fail a file that draws its own Gaussian noise and is not listed.
+
+    A file, not a call, is what is held: a listed one may draw again, and
+    its noise is converted whole or not at all. An entry whose file draws
+    none any more fails as stale, and ratchet_added() fails one added since
+    the merge base.
+    """
+    held = read_ratchet(NOISE_LIST)
+    drawing = noise_draws()
+    where = _rel(NOISE_LIST)
+    bad = [
+        f"{rel}: draws its own Gaussian noise — use the library's "
+        "dp_awgn_generate(), its level from dp_awgn_amplitude_for_snr(); "
+        "for random input that is not noise, dp_uni() will do"
+        for rel in sorted(drawing - set(held))
+    ]
+    bad += [
+        f"{where}: '{rel}' has no reason"
+        for rel, entry in sorted(held.items())
+        if not entry.reason
+    ]
+    bad += [
+        f"{where}: '{rel}' draws no noise of its own now — the list went "
+        "stale. Delete the line."
+        for rel in sorted(set(held) - drawing)
+    ]
+    return bad
+
+
 def carry_refusals(
     before: Collection[str],
     now: Collection[str],
@@ -1519,6 +1573,7 @@ def main() -> int:
     bad += private_assertions()
     bad += generators()
     bad += double_draws()
+    bad += harness_noise()
     bad += unreported_checks()
     bad += state_roundtrips()
     bad += chunk_invariance()
@@ -1539,6 +1594,7 @@ def main() -> int:
         added = (
             ratchet_added(STATE_RATCHET, base)
             + ratchet_added(CHUNK_RATCHET, base)
+            + ratchet_added(NOISE_LIST, base)
             + mutator_list_added(base)
             if base
             else []
@@ -1598,6 +1654,10 @@ def main() -> int:
             if held
             else ", and none held on the ratchet"
         )
+    )
+    print(
+        f"  noise: {len(read_ratchet(NOISE_LIST))} file(s) draw their own "
+        "Gaussian noise, all listed (may only shrink)"
     )
     have = serializable()
     print(

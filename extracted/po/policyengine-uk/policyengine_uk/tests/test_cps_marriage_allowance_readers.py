@@ -499,6 +499,10 @@ def test_pension_credit_reads_current_personal_reliefs_after_profit_changes():
 REVIEWED_READERS = {
     "personal_allowance": {
         "allowances.py": 1,
+        # Held at its settled value, transfers included, on a branch.
+        "gift_aid_charge.py": 1,
+        # Trade profits, pensions and benefits sheltered after the transfer.
+        "uc_income_tax.py": 1,
         "council_tax_reduction_scotland_self_employment_deductions.py": 1,
         # ESA's notional tax on profit, and its tax on pay (regs 96 and 99).
         "esa_exempt_work_earnings.py": 2,
@@ -526,6 +530,10 @@ REVIEWED_READERS = {
         "income_tax_allocation.py": 1,
         "makes_marriage_allowance_election.py": 1,
         "marriage_allowance_tax_reduction.py": 1,
+        # Looks only for an entered amount, to refuse it beside a claim for
+        # Married Couple's Allowance. No tax is worked out from it, and a
+        # reform's own amount is not an entry.
+        "married_couples_allowance_from_claim.py": 1,
     },
     "allowances": {
         # Route the raw aggregate, check its provenance for comparisons,

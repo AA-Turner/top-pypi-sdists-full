@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: optiprofiler
-Version: 2.1.0
+Version: 2.1.1
 Summary: Benchmarking optimization solvers
 Author-email: Cunxin Huang <cun-xin.huang@connect.polyu.hk>, "Tom M. Ragonneau" <tom.ragonneau@polyu.edu.hk>, Zaikun Zhang <zaikun.zhang@polyu.edu.hk>
 Maintainer-email: Cunxin Huang <cun-xin.huang@connect.polyu.hk>, "Tom M. Ragonneau" <tom.ragonneau@polyu.edu.hk>, Zaikun Zhang <zaikun.zhang@polyu.edu.hk>

@@ -19,7 +19,15 @@ from filelock import Timeout as FileLockTimeout
 from .. import cloud_cell, state_paths, vault_backup, writer_lease
 from ..cli_ops import OpError
 from ..collection_store import admission as collection_admission
-from ..collection_store import authority, capability, connection, preflight, served_import, takeover
+from ..collection_store import (
+    authority,
+    capability,
+    connection,
+    handoff_state,
+    preflight,
+    served_import,
+    takeover,
+)
 from ..governance.principal import library_scope
 from . import availability, mode, ownership
 from . import migrate as vault_migrate
@@ -89,7 +97,8 @@ def downtime_estimate(vault_root: Path) -> dict:
     """The page count and expected downtime of a move that can succeed, or the refusal that it would meet.
 
     A managed upgrade asks this while the new worker runs, and stops that worker again only for an answer. So
-    it runs the move's own checks, which change nothing, and raises what they raise. Requests wait meanwhile, so
+    it runs the move's own checks, which change nothing, and raises what they raise. The one that needs each page's
+    text asks the word index here, and reads the pages after the stop, before anything moves. Requests wait, so
     the backup's configuration and record, which are local reads, come before the walk, and the repository, which
     can be remote, comes last. A supervisor of an earlier release calls it by this name too and reads a failed
     call as a refusal.
@@ -101,7 +110,7 @@ def downtime_estimate(vault_root: Path) -> dict:
         # First, so that nobody configures a backup only to learn that the vault stays on files anyway.
         refuse_against_the_owner(root)
         vault_backup.require_recent(root)
-        pages = vault_migrate.preflight(root, creates_store=True)["pages"]
+        pages = vault_migrate.preflight(root, creates_store=True, while_serving=True)["pages"]
         preflight.candidates(root)
         preflight.coordinator_capability()
         vault_backup.require_ready(root)
@@ -110,7 +119,8 @@ def downtime_estimate(vault_root: Path) -> dict:
 
 def in_store(vault_root: Path) -> dict:
     """What the records say lives in the store now: whether the pages do, how many collections do, and whether the
-    step that moves the collections still has to finish, because the vault refuses every collection until then."""
+    step that moves the collections still has to finish, because the vault refuses every collection until then.
+    ``collections_set_aside`` is present only when a stopped swap left no live store beside the one it set aside."""
     root = Path(vault_root).resolve()
     with library_scope():
         marker = authority.read_marker(root)
@@ -118,6 +128,7 @@ def in_store(vault_root: Path) -> dict:
             "pages": mode.store_mode_active(root),
             "collections": 0 if marker is None else len(authority.parse_marker(root, marker)["collections"]),
             "collections_unfinished": collections_unfinished(root),
+            **({"collections_set_aside": True} if handoff_state.left(root)[1] == handoff_state.ASIDE else {}),
         }
 
 
@@ -156,8 +167,26 @@ def migration_plan(vault_root: Path) -> dict:
     }
 
 
-def new_vault_refusal() -> str | None:
-    """Why this process cannot put a new vault in the store, or None when it can."""
+def _lease_of_another_vault(root: Path) -> str | None:
+    """Why this process's lease settings belong to a vault other than the new one, or None when they are unused.
+
+    A new store takes the coordinator's fence for its lease id. A file-mode vault that saves under the same id
+    could then never save again, and no command gives it the id back. A false refusal leaves the new vault in files.
+    """
+    named = os.environ.get("EVERMATTER_VAULT_PATH", "").strip()
+    if named and Path(named).expanduser().resolve() != root:
+        return ("EVERMATTER_VAULT_PATH names another vault, whose saves use these lease settings; "
+                "run init with the new vault's own settings")
+    # A lease id that no vault ever saved under has no fencing token.
+    lease = writer_lease.LeaseCoordinatorClient(writer_lease.LeaseConfig.from_env()).status()
+    if lease.fencing_token or lease.collection_store_fence_generation is not None:
+        return ("a vault already saves under this EVERMATTER_WRITER_LEASE_VAULT_ID; "
+                "give the new vault an id of its own")
+    return None
+
+
+def new_vault_refusal(vault_root: Path) -> str | None:
+    """Why this process cannot put the new vault ``vault_root`` in the store, or None when it can."""
     if not capability.vault_store_enabled():
         return f"this release has not enabled {capability.VAULT_STORE_V1}"
     if capability.vault_store_migration_platform_refusal() is not None:
@@ -170,9 +199,11 @@ def new_vault_refusal() -> str | None:
         availability.require_supported_lease()
         # Creating the store sets the coordinator's fence, which only the operator credential may do.
         writer_lease.configured_schema_fence_operator_client()
-    except (connection.CollectionStoreError, OpError) as error:
+        return _lease_of_another_vault(Path(vault_root).resolve())
+    except connection.CollectionStoreError as error:
+        return error.reason
+    except OpError as error:
         return str(error)
-    return None
 
 
 def _unfinished_import(root: Path) -> dict | None:

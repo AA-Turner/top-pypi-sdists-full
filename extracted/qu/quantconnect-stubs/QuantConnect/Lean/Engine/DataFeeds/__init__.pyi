@@ -1340,6 +1340,15 @@ class FileSystemDataFeed(System.Object, QuantConnect.Lean.Engine.DataFeeds.IData
         """Send an exit signal to the thread."""
         ...
 
+    def get_warmup_configuration(self, request: QuantConnect.Data.UniverseSelection.SubscriptionRequest, fill_forward: typing.Optional[bool] = None) -> QuantConnect.Data.SubscriptionDataConfig:
+        """
+        Gets the configuration to use to warmup the given subscription request, respecting the algorithm warmup resolution
+        
+        
+        This Class is protected.
+        """
+        ...
+
     def initialize(self, algorithm: QuantConnect.Interfaces.IAlgorithm, job: QuantConnect.Packets.AlgorithmNodePacket, result_handler: QuantConnect.Lean.Engine.Results.IResultHandler, map_file_provider: QuantConnect.Interfaces.IMapFileProvider, factor_file_provider: QuantConnect.Interfaces.IFactorFileProvider, data_provider: QuantConnect.Interfaces.IDataProvider, subscription_manager: QuantConnect.Lean.Engine.DataFeeds.IDataFeedSubscriptionManager, data_feed_time_provider: QuantConnect.Lean.Engine.DataFeeds.IDataFeedTimeProvider, data_channel_provider: QuantConnect.Interfaces.IDataChannelProvider) -> None:
         """Initializes the data feed for the specified job and algorithm"""
         ...

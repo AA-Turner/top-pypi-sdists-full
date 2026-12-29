@@ -10,7 +10,7 @@ STAC_CATALOGS = {
     "brazil_data_cube": "https://data.inpe.br/bdc/stac/v1/"
 }
 
-from typing import List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, List, Mapping, Optional, Sequence, Tuple, Union
 import xarray as xr
 
 import concurrent.futures
@@ -20,6 +20,7 @@ import re
 import threading
 import warnings
 from collections import Counter
+from datetime import timedelta
 
 import numpy as np
 import pandas as pd
@@ -647,10 +648,66 @@ def _latest_processing(items):
     return [i for i in items if _s2_datastrip(i) is None or best[_s2_datastrip(i)] is i]
 
 
+#: HLS v2.0 ids (``HLS.S30.T33UUV.2023156T101601.v2.0``): the product and the time, which in S30 is the start of the
+#: datatake, the same in every tile of it.
+_HLS_ID = re.compile(r"^HLS\.(L30|S30)\.T\w{5}\.(\d{7}T\d{6})\.")
+_LANDSAT_ID = re.compile(r"^(LC08|LC09|LE07|LT05|LT04)_")
+#: Scenes of one path follow each other by seconds, successive orbits by 99 minutes and Landsat 8 and 9 by 50.
+_SAME_PASS = timedelta(minutes=20)
+
+
+def _overpasses(items) -> dict:
+    """``{id: key}`` of the items that say which overpass they are part of; an item left out is a date of its own.
+
+    Sentinel-1 and Sentinel-2 by their datatake, HLS S30 by the start of the datatake in its id. Landsat (Collection 2)
+    and HLS L30 have no datatake: the scenes of one platform and WRS path (HLS has none) that follow each other within
+    20 minutes. Not the UTC day, which changes during a pass over eastern Australia. L30 and S30 are never joined.
+    """
+    keys, timed = {}, {}
+    for item in items:
+        name, props = str(item.id), _item_props(item)
+        hls = name.upper().startswith(("HLS.L30.", "HLS.S30."))
+        platform = _norm_platform(props.get("platform", ""))
+        path = props.get("landsat:wrs_path")
+        if hls:
+            product = name[4:7].upper()
+            token = _HLS_ID.match(name)
+            if product == "S30" and token:
+                keys[item.id] = ("hls-s30", token.group(2))
+                continue
+            family = (f"hls-{product.lower()}", platform, "")
+        else:
+            datatake = _datatake(item)
+            if datatake is not None:
+                keys[item.id] = ("datatake", datatake)
+                continue
+            scene = _LANDSAT_ID.match(name.upper())
+            if path is None and not platform.startswith("landsat-") and scene is None:
+                continue
+            if not platform and scene:
+                platform = f"landsat-{int(scene.group(1)[2:])}"
+            family = ("landsat", platform, "" if path is None else str(int(path)))
+        time = _item_time(item)
+        if time is not None:
+            timed.setdefault(family, []).append((time, name, item.id))
+    for family, scenes in timed.items():
+        start = previous = None
+        for time, _, item_id in sorted(scenes):
+            if previous is None or time - previous > _SAME_PASS:
+                start = time
+            previous = time
+            keys[item_id] = family + (start,)
+    return keys
+
+
 def _merge_granules(cube: xr.DataArray, items) -> xr.DataArray:
-    """One date per Sentinel-1 or Sentinel-2 overpass: the granules (slices) of the same datatake become one image, the
-    latest on top (as `zeit.gee` does), filled with the others where it has no data. Lazy, chunk by chunk and band by
-    band.
+    """One date per overpass (`_overpasses`): the Sentinel-2 granules, Sentinel-1 slices, Landsat scenes of
+    neighbouring rows or HLS tiles of the same one become one image, the latest on top (as `zeit.gee` does), filled
+    with the others where it has no data. Lazy, chunk by chunk and band by band.
+
+    No data is NaN (float) or 0 (integer), and also the fill values of the QA bands, which would otherwise cover the
+    scene below: 1 in Landsat's QA_PIXEL (the fill bit; 0 and 1 are never a valid QA) and 255 in HLS's Fmask. A 0 of
+    an Fmask is "clear", so in an integer cube it is fill only where the other bands of the scene are 0 too.
 
     The coordinates are those of the first granule; ``granules`` lists the ids of all, separated by commas. In a cube
     of digital numbers, only granules of the same scale and offset are joined.
@@ -659,24 +716,41 @@ def _merge_granules(cube: xr.DataArray, items) -> xr.DataArray:
 
     if "id" not in cube.coords or cube.coords["id"].dims != ("time",):
         return cube
-    by_id = {item.id: item for item in items}
+    keys = {str(item_id): key for item_id, key in _overpasses(items).items()}
     ids = [str(v) for v in cube.coords["id"].values]
     integer = np.issubdtype(cube.dtype, np.integer)
     scaled = integer and "scale" in cube.coords
     groups = {}
     for k, name in enumerate(ids):
-        datatake = _datatake(by_id[name]) if name in by_id else None
-        key = (k,) if datatake is None else (datatake, tuple(cube.scale.values[k]) + tuple(cube.offset.values[k]) if scaled else ())
+        overpass = keys.get(name)
+        key = (k,) if overpass is None else (overpass, tuple(cube.scale.values[k]) + tuple(cube.offset.values[k]) if scaled else ())
         groups.setdefault(key, []).append(k)
     if len(groups) == len(ids):
         return cube
+    bands = [str(b).lower() for b in np.atleast_1d(cube.band.values)]
+    pixel_qa = np.array([b == "qa_pixel" for b in bands])
+    fmask = np.array([b == "fmask" for b in bands])
+
+    def empty(layer):   # (band, y, x): where the layer has no data
+        out = layer == 0 if integer else da.isnan(layer)
+        if pixel_qa.any():
+            out = out | (pixel_qa[:, None, None] & ((layer == 0) | (layer == 1)))
+        if fmask.any():
+            qa = fmask[:, None, None]
+            if integer:   # 0 is also "clear": fill only where the rest of the scene is 0
+                blank = (layer[np.flatnonzero(~fmask)] == 0).all(axis=0)
+                out = (out & ~qa) | (qa & ((layer == 255) | ((layer == 0) & blank)))
+            else:
+                out = out | (qa & (layer == 255))
+        return out
+
     times = cube.time.values
     layers = []
     for members in groups.values():
         first, *rest = sorted(members, key=lambda k: (times[k], ids[k]), reverse=True)
         layer = cube.data[first]
         for k in rest:
-            layer = da.where(layer == 0 if integer else da.isnan(layer), cube.data[k], layer)
+            layer = da.where(empty(layer), cube.data[k], layer).rechunk(cube.data.chunks[1:])
         layers.append(layer)
     out = cube.isel(time=[members[0] for members in groups.values()]).copy(data=da.stack(layers))
     print(f"Joined the overlapping granules: {len(ids)} scenes, {len(groups)} overpasses")
@@ -700,17 +774,75 @@ def _item_native(item) -> Optional[Tuple[int, Tuple[float, ...]]]:
     return None
 
 
-def _native_lattice(items, epsg: int, resolution: float) -> Optional[Tuple[float, float]]:
+def _told_epsg(item) -> Optional[int]:
+    """The EPSG code in the properties of a STAC item, None without one."""
+    props = _item_props(item)
+    told = str(props.get("proj:epsg") or props.get("proj:code") or "").split(":")[-1]
+    return int(told) if told.isdigit() else None
+
+
+def _utm_zone(epsg: int) -> Optional[int]:
+    return epsg % 100 if 32601 <= epsg <= 32660 or 32701 <= epsg <= 32760 else None
+
+
+def _file_epsg(told: Optional[int], crs) -> Optional[int]:
+    """The code of a file from that of its item: HLS files have a CRS without one ("Unknown datum based
+    upon..."). The hemisphere of a UTM zone is the file's: Planetary Computer tells 32720 for HLS files whose
+    northings are those of 32620."""
+    if told is None:
+        return crs.to_epsg() if crs else None
+    if _utm_zone(told) is not None and crs:
+        proj = crs.to_dict()
+        if proj.get("proj") in ("tmerc", "etmerc"):
+            return (32700 if proj.get("y_0", 0) == 10_000_000 else 32600) + _utm_zone(told)
+        if proj.get("proj") == "utm":
+            return (32700 if proj.get("south") else 32600) + _utm_zone(told)
+        if (crs.to_epsg() or 0) in (32600 + _utm_zone(told), 32700 + _utm_zone(told)):
+            return crs.to_epsg()
+    return told
+
+
+def _file_native(items, names: Optional[Sequence[str]], epsg: int) -> Optional[Tuple[int, Tuple[float, ...]]]:
+    """``(epsg, transform)`` of the first of the items whose raster opens, from its header: for the
+    catalogs that leave ``proj:transform`` out of some items (Planetary Computer's older HLS). The items
+    told to be in another CRS than ``epsg`` (a neighbouring UTM zone) are left out."""
+    import rasterio
+
+    def same(told):
+        return told is None or told == epsg or (_utm_zone(told) is not None and _utm_zone(told) == _utm_zone(epsg))
+
+    for item in [i for i in items if same(_told_epsg(i))][:3]:
+        assets = getattr(item, "assets", None) or {}
+        for name in names or list(assets):
+            href = getattr(assets.get(name), "href", None)
+            if not href or not str(href).split("?")[0].lower().endswith((".tif", ".tiff", ".jp2")):
+                continue
+            try:
+                with GDAL_ENV.open, rasterio.open(href) as src:
+                    code = _file_epsg(_told_epsg(item), src.crs)
+                    if code is not None:
+                        return code, tuple(src.transform)[:6]
+            except rasterio.errors.RasterioError:
+                pass
+            break  # one file per item
+    return None
+
+
+def _native_lattice(items, epsg: int, resolution: float,
+                    names: Optional[Sequence[str]] = None) -> Optional[Tuple[float, float]]:
     """The offsets ``(x, y)``, in ``[0, resolution)``, of the pixel edges of the items' own grid expressed in
     ``epsg``, or None when the items are not on a grid of ``resolution`` in (a CRS equivalent to) ``epsg``.
 
     Equivalent CRSs: the same one, or the two hemispheres of one UTM zone (326zz and 327zz differ by a false
     northing of 10,000,000 m, so a scene in one is a pure shift of the other: Planetary Computer keeps the
     Southern Hemisphere's Landsat scenes in the northern zone, with negative northings). Landsat's pixel edges
-    are at 15 mod 30 m in x and y of its own zone. When the items disagree the most common lattice wins."""
+    are at 15 mod 30 m in x and y of its own zone. When the items disagree the most common lattice wins.
+    When no item tells its grid, the header of one of the rasters ``names`` does."""
     offsets = Counter()
-    for item in items:
-        native = _item_native(item)
+    natives = [_item_native(item) for item in items]
+    if items and not any(natives):
+        natives = [_file_native(items, names, epsg)]
+    for native in natives:
         if native is None:
             continue
         code, t = native
@@ -740,6 +872,22 @@ def _snap_to_lattice(bounds, lattice: Tuple[float, float], resolution: float) ->
             math.floor((miny - ly) / resolution + eps) * resolution + ly,
             math.ceil((maxx - lx) / resolution - eps) * resolution + lx,
             math.ceil((maxy - ly) / resolution - eps) * resolution + ly)
+
+
+def _parts_with_images(parts: List[Any]) -> List[xr.DataArray]:
+    """The cubes that ``parts`` build, without the collections that have no image in the period (a
+    few weeks may have Landsat alone); an error when none has."""
+    cubes = []
+    for build in parts:
+        try:
+            cubes.append(build())
+        except ValueError as e:
+            if "No images found" not in str(e):
+                raise
+            missing = e
+    if not cubes:
+        raise missing
+    return cubes
 
 
 def build_time_series(
@@ -777,7 +925,8 @@ def build_time_series(
     source: A string from STAC_CATALOGS or a custom STAC API URL.
     collection: The dataset collection ID (e.g., "sentinel-2-l2a", "CBERS4A_WFI_L4_SR"). For
         HLS (Harmonized Landsat Sentinel-2: "hls2-l30", "hls2-s30" on Planetary Computer),
-        a list of both builds each and joins them into one series sorted by time.
+        a list of both builds each and joins them into one series sorted by time (one alone when
+        the other has no image in the period).
     bbox: [minx, miny, maxx, maxy] in WGS84 (EPSG:4326).
     vector_path: Path to a shapefile or geojson to derive the bounding box.
     tiles: List of specific MGRS/WRS tiles to fetch (e.g., ["20LKP"]). Not for Sentinel-1, which has no tiling
@@ -844,10 +993,11 @@ def build_time_series(
         was done, and `bandpass_adjust` refuses such a cube.
     fit: ``"rma"`` (default, reduced major axis, as LT-GEE 0.1) or ``"ols"``: the fit of the lines of
         ``harmonize`` in Roy et al. (2016).
-    merge_granules: Sentinel-1 and Sentinel-2 (default True): count each overpass once. Of the processings of a
-        Sentinel-2 scene that the catalog keeps, the latest is read, and the granules of an overpass that overlap (MGRS
-        tiles) become one date, as do the slices of a Sentinel-1 pass. False keeps every item of the catalog as a date
-        of its own.
+    merge_granules: Sentinel-1, Sentinel-2, Landsat Collection 2 and HLS (default True): count each overpass once. Of
+        the processings of a Sentinel-2 scene that the catalog keeps, the latest is read, and the images of an overpass
+        that overlap (MGRS tiles of Sentinel-2 and HLS, neighbouring WRS rows of Landsat) become one date, as do the
+        slices of a Sentinel-1 pass, before the mask. The ``granules`` coordinate lists their ids. HLS L30 and S30 are
+        not joined to each other. False keeps every item of the catalog as a date of its own.
     relative_orbit: Sentinel-1 only. A relative orbit number (1 to 175), filtered by the catalog, or ``"auto"``: of
         the items found, the orbit and pass direction with the most passes. Without it, a warning lists the
         combinations when there is more than one, since the backscatter depends on the viewing geometry.
@@ -894,13 +1044,14 @@ def build_time_series(
             added_blue = "blue" not in bands
             added_qa = bool(apply_cloud_mask) and "Fmask" not in bands
             part_bands = list(bands) + (["blue"] if added_blue else []) + (["Fmask"] if added_qa else [])
-            parts = [build_time_series(source=source, collection=c, bbox=bbox, vector_path=vector_path, tiles=tiles,
+            parts = [lambda c=c: build_time_series(source=source, collection=c, bbox=bbox, vector_path=vector_path, tiles=tiles,
                                        start_date=start_date, end_date=end_date, cloud_cover_max=cloud_cover_max,
                                        bands=list(part_bands), apply_cloud_mask=False, resolution=resolution,
                                        epsg=epsg, validate_items=validate_items, access_token=access_token,
                                        chunksize=chunksize, dtype=dtype, platforms=platforms, slc_off=slc_off,
-                                       align=align, mask=None, buffer=None, noise=None) for c in collection]
-            joined = join_in_time(parts)
+                                       align=align, mask=None, buffer=None, noise=None,
+                                       merge_granules=merge_granules) for c in collection]
+            joined = join_in_time(_parts_with_images(parts))
             integer_output = np.issubdtype(np.dtype(dtype), np.integer)
             joined = _apply_qa_and_noise(
                 joined, "Fmask" if apply_cloud_mask else None, mask, buf_map, resolution,
@@ -910,13 +1061,14 @@ def build_time_series(
             if drop:
                 joined = joined.drop_sel(band=drop)
             return joined
-        parts = [build_time_series(source=source, collection=c, bbox=bbox, vector_path=vector_path, tiles=tiles,
+        parts = [lambda c=c: build_time_series(source=source, collection=c, bbox=bbox, vector_path=vector_path, tiles=tiles,
                                    start_date=start_date, end_date=end_date, cloud_cover_max=cloud_cover_max,
                                    bands=list(bands), apply_cloud_mask=apply_cloud_mask, resolution=resolution,
                                    epsg=epsg, validate_items=validate_items, access_token=access_token,
                                    chunksize=chunksize, dtype=dtype, platforms=platforms, slc_off=slc_off,
-                                   align=align, mask=mask, buffer=buffer) for c in collection]
-        return join_in_time(parts)
+                                   align=align, mask=mask, buffer=buffer,
+                                   merge_granules=merge_granules) for c in collection]
+        return join_in_time(_parts_with_images(parts))
     renames = {}
     if hls[0] and bands:   # roles -> this product's assets, named back after the roles below
         roles = HLS_ROLES[hls[0]]
@@ -1121,7 +1273,9 @@ def build_time_series(
         stack_kwargs.update(rescale=False, fill_value=np.dtype(dtype).type(np.nan))
     if bbox is not None:
         stack_kwargs["bounds_latlon"] = bbox
-        lattice = _native_lattice(items_list, epsg, resolution) if align == "native" and resolution else None
+        lattice = None
+        if align == "native" and resolution:
+            lattice = _native_lattice(items_list, epsg, resolution, stack_kwargs.get("assets"))
         if lattice is not None:
             # The scenes' own pixel edges, not multiples of the resolution: stackstac takes the bounds as given.
             from stackstac.geom_utils import reproject_bounds
@@ -1233,7 +1387,8 @@ def _apply_qa_and_noise(cube: xr.DataArray, qa_band: Optional[str], mask, buf_ma
 
 def join_in_time(cubes: Sequence[xr.DataArray]) -> xr.DataArray:
     """Cubes on one grid with the same bands (one per collection, say) as one series sorted by
-    time, with the coordinates they all have."""
+    time, with the coordinates they all have. ``granules`` is kept when only some cubes joined any: in the others
+    each date lists its own id."""
     first = cubes[0]
     for cube in cubes[1:]:
         for d in ("y", "x"):
@@ -1242,6 +1397,10 @@ def join_in_time(cubes: Sequence[xr.DataArray]) -> xr.DataArray:
                                  "bbox, resolution and epsg in build_time_series, or zeit.load_raster(..., like=)")
         if "band" in first.dims and list(map(str, cube.band.values)) != list(map(str, first.band.values)):
             raise ValueError(f"the cubes have other bands: {list(first.band.values)} and {list(cube.band.values)}")
+    if any("granules" in c.coords for c in cubes):
+        cubes = [c.assign_coords(granules=("time", c.coords["id"].values))
+                 if "granules" not in c.coords and "id" in c.coords and c.coords["id"].dims == ("time",) else c
+                 for c in cubes]
     shared = set.intersection(*(set(c.coords) for c in cubes))
     cubes = [c.drop_vars([k for k in c.coords if k not in shared]) for c in cubes]
     out = xr.concat(cubes, "time", coords="minimal", compat="override", combine_attrs="drop_conflicts")
@@ -1931,8 +2090,9 @@ def build_annual_composites(
         (default, as LT-GEE 0.1 did for Collection 1) or ``"ols"``. The default None is what the
         current LT-GEE (0.2.0, Collection 2) does: no harmonization. Only for the Landsat Collection 2.
         ``attrs["harmonized"]`` says what was done.
-    merge_granules: Sentinel-2 only (default True): count each overpass once. Of the processings of a scene that the
-        catalog keeps, the latest is read, and the granules of an overpass that overlap (MGRS tiles) become one date.
+    merge_granules: Sentinel-2, Landsat Collection 2 and HLS (default True): count each overpass once. Of the
+        processings of a Sentinel-2 scene that the catalog keeps, the latest is read, and the images of an overpass that
+        overlap (MGRS tiles, neighbouring WRS rows) become one date.
         False keeps every item of the catalog as a date of its own, as before.
     noise: Optional ``(above, below)`` thresholds for FORCE's noise filter (`zeit.screen_noise`), e.g. ``(3, 1)``,
         as in `build_time_series`. Runs after QA masking (and ``buffer=``) on raw unmasked blue reflectance × 10000;
@@ -2079,8 +2239,9 @@ def build_spectral_temporal_metrics(
         (default, as LT-GEE 0.1 did for Collection 1) or ``"ols"``. The default None is what the
         current LT-GEE (0.2.0, Collection 2) does: no harmonization. Only for the Landsat Collection 2.
         ``attrs["harmonized"]`` says what was done.
-    merge_granules: Sentinel-2 only (default True): count each overpass once. Of the processings of a scene that the
-        catalog keeps, the latest is read, and the granules of an overpass that overlap (MGRS tiles) become one date.
+    merge_granules: Sentinel-2, Landsat Collection 2 and HLS (default True): count each overpass once. Of the
+        processings of a Sentinel-2 scene that the catalog keeps, the latest is read, and the images of an overpass that
+        overlap (MGRS tiles, neighbouring WRS rows) become one date.
         False keeps every item of the catalog as a date of its own, as before.
     noise: Optional ``(above, below)`` thresholds for FORCE's noise filter (`zeit.screen_noise`), e.g. ``(3, 1)``,
         as in `build_time_series`. Runs after QA masking (and ``buffer=``) on raw unmasked blue reflectance × 10000

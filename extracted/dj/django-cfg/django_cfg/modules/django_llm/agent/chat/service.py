@@ -34,10 +34,12 @@ from django.utils import timezone
 from pydantic import BaseModel, ValidationError
 from pydantic_ai.models import Model
 
+from django_cfg.modules.django_llm import money
 from django_cfg.modules.django_llm.agent.bus.events import RunEvent, encode_sse
-from django_cfg.modules.django_llm.agent.chat import contract, kind as kinds, profile
+from django_cfg.modules.django_llm.agent.chat import answering, contract, kind as kinds, profile
 from django_cfg.modules.django_llm.agent.chat.actor import as_actor, hook_actor, supports_visitors
 from django_cfg.modules.django_llm.agent.chat.admission import MonetaryPolicy, SpendDenied, SpendTicket
+from django_cfg.modules.django_llm.agent.chat.answer_language import own_words
 from django_cfg.modules.django_llm.agent.chat.cancel import CacheCancelSignal, CancelSignal
 from django_cfg.modules.django_llm.agent.chat import turn as rules
 from django_cfg.modules.django_llm.agent.chat.errors import Forbidden, InvalidContext, InvalidKind, InvalidTurn, NotFound, QuotaExceeded, RateLimited, ServiceUnavailable, SignInRequired
@@ -49,12 +51,14 @@ from django_cfg.modules.django_llm.agent.chat.request import card_notes
 from django_cfg.modules.django_llm.agent.chat.runner import build_model, kind_source, replay_events
 from django_cfg.modules.django_llm.agent.chat.store import DjangoTurnStore
 from django_cfg.modules.django_llm.agent.chat.tail import Cursor, Tailer, follow
-from django_cfg.modules.django_llm.agent.runtime.cost import Pricer, PriceRow, price_run
+from django_cfg.modules.django_llm.agent.runtime.cost import Pricer, PriceRow, PriceTable, price_reported, price_run
 from django_cfg.modules.django_llm.agent.runtime.driver import DriverConfig, RunDriver, RunHooks, RunLock, RunOutcome, RunState
 from django_cfg.modules.django_llm.agent.runtime.detach import detached
 from django_cfg.modules.django_llm.agent.runtime.streaming import StreamRunResult
 from django_cfg.modules.django_llm.agent.runtime.tally import UsageTally
 from django_cfg.modules.django_llm.agent.trace import MessageJsonSink, Recorder, TraceSink
+from django_cfg.modules.django_llm.catalog.prices import PRICES
+from django_cfg.modules.django_llm.catalog.tasks import task_policy
 from django_cfg.modules.django_llm.core.errors import LLMBudgetError, LLMPurposeBudgetSpent
 from django_cfg.modules.django_llm.governance import check_paused, default_purpose
 
@@ -123,6 +127,12 @@ def parse_chain(raw: str | tuple[str, ...] | list[str] | None) -> tuple[str, ...
     return chain or None
 
 
+def chain_of(chat_kind: ChatKind, policy: "ChatPolicy") -> tuple[str, ...]:
+    """The models that answer: the policy's, else the kind's. A paid chat asks no fallback, so of a task it takes the first model alone."""
+    named = parse_chain(policy.models)
+    return named or (chat_kind.chain[:1] if chat_kind.task and policy.spend is not None else chat_kind.chain)
+
+
 @dataclass(frozen=True)
 class ChatPolicy:
     """The host's numbers. Everything has a default; none is product-specific."""
@@ -132,7 +142,7 @@ class ChatPolicy:
     stale_run_seconds: float = 150.0  # a `running` row older than this is dead (keep above every kind's timeout_s)
     ping_s: float = 15.0
     tail_poll_s: float = 0.5  # how often a stream that follows a running answer from storage (`attach`) looks at its row
-    models: str | tuple[str, ...] | None = None  # overrides every kind's chain (ops switch; an env string "a/b, c/d" is parsed); None = each kind's own
+    models: str | tuple[str, ...] | None = None  # overrides every kind's chain (ops switch; an env string "a/b, c/d" is parsed); None = each kind's own. A kind with a `task` keeps its data rules
     price_timeout_s: float = 3.0
     admit: Admit | None = None  # who may write here (a plan, a role, a banned account): `(actor, thread, now)`, asked on every send, a retry too, before the caps and before a file is taken; raise `Forbidden(...)` or return False for 403 `forbidden`. How often is `check_quota`'s business
     check_quota: QuotaCheck | None = None  # replaces the built-in daily message cap (`messages_per_day` is then ignored)
@@ -166,8 +176,13 @@ class ChatPolicy:
 
             if not isinstance(self.provider, ChatProviderConfig):
                 raise TypeError("provider must be ChatProviderConfig or None")
-            if parse_chain(self.title_models):
-                raise ValueError("Explicit chat providers do not yet support LLM titles; leave title_models unset.")
+
+    def price_table(self) -> PriceTable | None:
+        """The prices of a chat behind a forwarder (`provider.base_url`), which looks none up. None for every other one. A kind with a
+        `task` brings its own: `ChatService.prices_of`."""
+        if self.provider is None or not self.provider.base_url:
+            return None
+        return PriceTable(self.fallback_prices, self.default_price)
 
 
 @dataclass(frozen=True)
@@ -210,6 +225,23 @@ def owners_thread(service: "ChatService", actor, thread_id: uuid.UUID):
     return service.thread_model.objects.for_actor(actor).filter(pk=thread_id).first()
 
 
+def _no_scope(actor: Any) -> dict:
+    return {}
+
+
+def _made_with(scope: dict) -> dict:
+    """What a new thread gets: of several values the first."""
+    return {name: value[0] if isinstance(value, tuple) else value for name, value in scope.items()}
+
+
+def _asked_for(scope: dict) -> dict:
+    return {f"{name}__in" if isinstance(value, tuple) else name: value for name, value in scope.items()}
+
+
+def _is_within(thread: Any, scope: dict) -> bool:
+    return all(getattr(thread, name) in (value if isinstance(value, tuple) else (value,)) for name, value in scope.items())
+
+
 class ChatService:
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -224,6 +256,7 @@ class ChatService:
         pricer: Pricer | None = None,
         lock: RunLock | None = None,
         resolve_thread: ResolveThread | None = None,
+        thread_scope: Callable[[Any], dict | None] | None = None,
         on_answer: OnAnswer | None = None,
         title_job: Callable[..., None] | None = None,
         on_ui_payload_accepted: OnUiPayloadAccepted | None = None,
@@ -231,9 +264,12 @@ class ChatService:
         cancel_signal: CancelSignal | None = None,
     ):
         """`policy` may be a `ChatPolicy` or a zero-argument callable returning one, read on every use (rates from settings,
-        swapped in tests). `resolve_thread(service, actor, id)` is the tenancy rule (default: the owner's thread); `on_answer`
+        swapped in tests). `resolve_thread(service, actor, id)` is the tenancy rule (default: the owner's thread). `thread_scope(actor)`
+        narrows it to one part of the host, for one person who works in several: the columns and values (`{"project_id": 7}`) that a new thread
+        gets and that listing, opening and claiming ask for. It receives what `actor_of(request)` returned. None: nothing is found or made. A tuple
+        (`{"site": ("north", "")}`): a new thread gets the first value, any of them is found. `on_answer`
         runs after each stored answer; `title_job(thread_model, thread_id, models)` runs the LLM title off the request (default:
-        a daemon thread; a host may enqueue a job instead). `on_ui_payload_accepted(answer, index, part)` runs after `ack_part`
+        a daemon thread; a host may enqueue a job instead); with an explicit `ChatPolicy.provider` it also gets `provider=` and `prices=`. `on_ui_payload_accepted(answer, index, part)` runs after `ack_part`
         stored a browser's verdict on a part (`{"applied": bool, "reason": str}` under `part["ack"]`). `trace_sink(store, message_id)`
         returns where a kind's trace goes (default: `MessageJsonSink`, the message row's `trace` column). `cancel_signal` carries a cancel
         request to the worker that streams the answer (default: a flag on Django's cache, so workers must share one)."""
@@ -245,6 +281,7 @@ class ChatService:
         self.pricer = pricer
         self.lock = lock
         self.resolve_thread = resolve_thread or owners_thread
+        self.thread_scope = thread_scope or _no_scope
         self.on_answer = on_answer
         self.title_job = title_job
         self.on_ui_payload_accepted = on_ui_payload_accepted
@@ -256,7 +293,7 @@ class ChatService:
     @property
     def model_factory(self) -> Callable[[ChatKind], Model] | None:
         """A TEST hook: it replaces the kind's model chain, so the fallbacks and the error classification never run. Production sets
-        `ChatKind.models` or `ChatPolicy.models`; a factory set outside a test run is logged as a warning."""
+        `ChatKind.task`, `ChatKind.models` or `ChatPolicy.models`; a factory set outside a test run is logged as a warning."""
         return self._model_factory
 
     @model_factory.setter
@@ -320,21 +357,26 @@ class ChatService:
             who = {"owner": None, "visitor": actor.visitor}
         else:
             raise NotFound("thread")
+        within = self.thread_scope(owner)
+        if within is None:
+            raise NotFound("thread")
         return self.thread_model.objects.create(
-            **{**(fields or {}), **who, "kind": chat_kind.name, "title": title[:200], "context": stored_context(chat_kind, parse_context(chat_kind, context or {}))}
+            **{**(fields or {}), **_made_with(within), **who, "kind": chat_kind.name, "title": title[:200], "context": stored_context(chat_kind, parse_context(chat_kind, context or {}))}
         )
 
     def get(self, owner, thread_id: uuid.UUID):
         """The actor's thread (`resolve_thread`; by default the owner's). A stranger's thread and a missing one raise the same `NotFound`."""
-        found = self.resolve_thread(self, hook_actor(owner), thread_id)
-        if found is None:
+        within = self.thread_scope(owner)
+        found = None if within is None else self.resolve_thread(self, hook_actor(owner), thread_id)
+        if found is None or not _is_within(found, within):
             raise NotFound(str(thread_id))
         return found
 
     def list_for(self, owner, *, kind: str | None = None, limit: int = 50, nonempty: bool = False, only_with_messages: bool = False) -> list:
         """The owner's threads, newest first. `nonempty` (alias `only_with_messages`) leaves out empty "new chat" rows and
         orders by last activity; it reads `message_count` / `last_message_at` from the thread row, with no join over messages."""
-        threads = self.thread_model.objects.for_actor(owner)
+        within = self.thread_scope(owner)
+        threads = self.thread_model.objects.none() if within is None else self.thread_model.objects.for_actor(owner).filter(**_asked_for(within))
         if nonempty or only_with_messages:
             qs = threads.nonempty()
             if kind:
@@ -352,10 +394,13 @@ class ChatService:
         owner, guest = as_actor(user), as_actor(visitor)
         if owner is None or not owner.is_user or guest is None or not guest.is_visitor or not supports_visitors(self.thread_model):
             raise NotFound(str(thread_id))
+        within = self.thread_scope(user)
+        if within is None:
+            raise NotFound(str(thread_id))
         now = timezone.now()
         stamp = {"claimed_at": now} if any(f.name == "claimed_at" for f in self.thread_model._meta.get_fields()) else {}
         with transaction.atomic():
-            moved = self.thread_model.objects.filter(pk=thread_id, owner__isnull=True, visitor=guest.visitor).update(
+            moved = self.thread_model.objects.filter(pk=thread_id, owner__isnull=True, visitor=guest.visitor, **_asked_for(within)).update(
                 owner=owner.user, visitor="", updated_at=now, **stamp
             )
         if moved != 1:
@@ -495,6 +540,26 @@ class ChatService:
         except LLMBudgetError as err:  # paused, or a budget whose ledger cannot be read
             raise ServiceUnavailable() from err
 
+    def can_answer(self, kind: str, *, visitor: bool = False) -> bool:
+        """For the line that a chat shows when it is opened (see `answering`). Closes nothing."""
+        try:
+            self.ensure_available(VISITOR_PURPOSE if visitor else CHAT_PURPOSE)
+        except ServiceUnavailable:
+            return False
+        try:
+            self._check_approved(kinds.get(kind), self.policy)
+        except ServiceUnavailable:
+            return False
+        except (kinds.UnknownKind, ValueError):
+            pass  # the send says what is wrong
+        allocation = self.policy.visitor_spend if visitor and self.policy.visitor_spend is not None else self.policy.spend
+        try:
+            if allocation is not None and allocation.spent(timezone.now()):
+                return False
+        except Exception:  # noqa: BLE001 - the send stays the authority; a line must not say more than is known
+            log.warning("chat: the allocation could not be read", exc_info=True)
+        return not answering.cannot(kind, visitor)
+
     def reap_stale(self, now: datetime | None = None) -> int:
         """Close every answer left `running` past the window, in all threads (a periodic job; `begin` also reaps its own thread)."""
         cutoff = (now or timezone.now()) - timedelta(seconds=self.policy.stale_run_seconds)
@@ -531,7 +596,31 @@ class ChatService:
             raise ServiceUnavailable()
         if self.model_factory is not None:
             return self.model_factory(chat_kind)
-        return build_model(parse_chain(policy.models) or chat_kind.models, provider=policy.provider, purpose=CHAT_PURPOSE)
+        return build_model(chain_of(chat_kind, policy), provider=policy.provider, purpose=CHAT_PURPOSE, prices=self.prices_of(chat_kind), task=chat_kind.task)
+
+    def _check_approved(self, chat_kind: ChatKind, policy: ChatPolicy) -> None:
+        """A budget is approved for one model at one price. When the task has another, nobody is asked: the chat pauses and the admins are told."""
+        if policy.spend is None or not chat_kind.task or parse_chain(policy.models):
+            return  # a chain that the policy names is held to the approved model by `validate_paid_kind`
+        why = policy.spend.not_approved(chat_kind.task)
+        if why:
+            money.rate_not_approved(chat_kind.name, why)
+            raise ServiceUnavailable()
+
+    def prices_of(self, chat_kind: ChatKind) -> PriceTable | None:
+        """What an answer costs when the provider does not say it. With a task: the catalogue's prices, those of the policy for models that the
+        policy added, and nobody looks a price up. None: the live catalogue is asked. Raises for a chat behind a forwarder without any price."""
+        policy = self.policy
+        if chat_kind.task:
+            own = task_policy(chat_kind.task)
+            return PriceTable({**PRICES, **(policy.fallback_prices or {}), **own.prices}, policy.default_price or own.max_price)
+        table = policy.price_table()
+        if table is not None and not policy.fallback_prices and policy.default_price is None:
+            raise ValueError(
+                f"chat kind {chat_kind.name!r}: provider.base_url needs a price, because this process looks none up. Name a task in the kind, "
+                'or set ChatPolicy(default_price={"input": ..., "output": ...}), USD per million tokens.'
+            )
+        return table
 
     def begin(
         self, owner, thread, text: str, client_id: uuid.UUID | None, turn_context: dict | None = None, *, now: datetime | None = None,
@@ -558,8 +647,10 @@ class ChatService:
             money = policy.visitor_spend  # a visitor's thread books to the visitors' own allocation, never the users'
             if money is None:
                 raise ServiceUnavailable()
+        self._check_approved(chat_kind, policy)
+        self.prices_of(chat_kind)  # raises before anything is stored
         if policy.provider is not None:
-            for model in parse_chain(policy.models) or chat_kind.models:
+            for model in chain_of(chat_kind, policy):
                 policy.provider.model_name(model)
             if chat_kind.attachments is not None:
                 raise ValueError("Explicit chat providers do not yet support attachment inference.")
@@ -577,7 +668,7 @@ class ChatService:
             files = self.attachment_store.lock_staged(scope_user, chat_kind.name, list(attachments), chat_kind.attachments)
             from django_cfg.modules.django_llm.agent.chat.attachments.delivery import can_read_everything
 
-            if not can_read_everything(chat_kind.attachments, parse_chain(self.policy.models) or chat_kind.models, files):
+            if not can_read_everything(chat_kind.attachments, chain_of(chat_kind, self.policy), files):
                 raise InvalidTurn("attachments", "model_cannot_read")  # `on_unreadable="refuse"`: before anything is stored
         if not resend:
             self.check_quota(owner, now, thread)  # the legacy message quota counts user messages; paid RETRY attempts reserve separately below
@@ -596,7 +687,7 @@ class ChatService:
             policy,
             spend=money,
             visitor_spend=None,
-            models=parse_chain(policy.models) or chat_kind.models,
+            models=chain_of(chat_kind, policy),
             provider=policy.provider.model_copy(deep=True) if policy.provider is not None else None,
         ) if policy.spend is not None else None
         try:
@@ -628,7 +719,7 @@ class ChatService:
                 deps = deps if replaced is None else replaced
             person = facts_of(chat_kind.about_user, scope_user) if started.runs_model else None
             learner = None
-            if started.runs_model and chat_kind.learns_user and scope_user is not None and profile.takes_tools(parse_chain(policy.models) or chat_kind.models):
+            if started.runs_model and chat_kind.learns_user and scope_user is not None and profile.takes_tools(chain_of(chat_kind, policy)):
                 spoken = "\n".join([str(h.get("content") or "") for h in prior if h.get("role") == "user"] + [started.user.text or ""])
                 learner = profile.tool_for(scope_user, spoken)
             return Opened(thread, chat_kind, started, deps, prior, store, bound, snapshot, ticket, page, client, person, learner)
@@ -653,7 +744,7 @@ class ChatService:
             raise ServiceUnavailable()  # no alternate/factory route around paid dispatch
         self._money_call(
             validate_paid_kind, policy.spend.config, policy.provider, chat_kind,
-            parse_chain(policy.models) or chat_kind.models,
+            chain_of(chat_kind, policy),
         )
 
     @staticmethod
@@ -664,6 +755,8 @@ class ChatService:
             # Accounting exceptions can contain DB parameters. Keep diagnostics
             # to sanitized classifications, never exception bodies/tracebacks.
             code = exc.code if isinstance(exc, SpendDenied) else "accounting_unavailable"
+            if code == "allocation_spent":
+                money.budget_spent("the chat's own allocation")
             log.warning("chat monetary admission refused code=%s", code)
             refused = ServiceUnavailable()
             refused.spend_code = code  # sanitized classification only (SpendDenied codes are a fixed vocabulary)
@@ -680,9 +773,21 @@ class ChatService:
             )
             return False
 
-    def fallback_pricer(self) -> Pricer | None:
-        """The registry pricer with the policy's tables behind it, so an unknown slug is estimated, not free. None without tables."""
+    def _reported_or(self, chat_kind: ChatKind, *, offline: bool) -> Pricer:
+        """Prices from the table alone, where nobody is to look one up; else the price list with the table behind it."""
         policy = self.policy
+        table = self.prices_of(chat_kind)
+        if table is not None and (policy.price_table() is not None or policy.spend is None):
+            return functools.partial(price_reported, prices=table)
+        table = table or PriceTable(policy.fallback_prices, policy.default_price)
+        return functools.partial(price_run, offline=offline, fallback_prices=table.fallback_prices, default_price=table.default_price)
+
+    def fallback_pricer(self, chat_kind: ChatKind | None = None) -> Pricer | None:
+        """The registry pricer with the policy's tables behind it, so an unknown slug is estimated, not free. None without tables.
+        A kind with a task, and any chat behind a forwarder: what the provider reported, else the table."""
+        policy = self.policy
+        if chat_kind is not None and (chat_kind.task or policy.price_table() is not None):
+            return self._reported_or(chat_kind, offline=False)
         if policy.fallback_prices is None and policy.default_price is None:
             return None
         return functools.partial(price_run, fallback_prices=policy.fallback_prices, default_price=policy.default_price)
@@ -703,7 +808,10 @@ class ChatService:
             try:
                 from django_cfg.modules.django_llm.agent.chat import titles
 
-                (self.title_job or titles.spawn)(self.thread_model, opened.thread.pk, models)
+                # A job that takes no `provider` fails here and the fallback title stays: it would ask with the global key.
+                provider = completion_policy.provider
+                connection = {} if provider is None else {"provider": provider, "prices": self.prices_of(opened.kind)}
+                (self.title_job or titles.spawn)(self.thread_model, opened.thread.pk, models, **connection)
             except Exception:  # noqa: BLE001 - the fallback title stays
                 log.exception("chat: could not start the title job")
 
@@ -757,10 +865,9 @@ class ChatService:
             poll_s=policy.tail_poll_s, ping_s=policy.ping_s, is_stale=lambda row: self._stale(row, timezone.now()), reap=reap,
         )
 
-    def _price_tally(self, tally: UsageTally) -> float | None:
+    def _price_tally(self, chat_kind: ChatKind, tally: UsageTally) -> float | None:
         """The cost of a run that ended without the source's usage. Offline: this runs while the run is closing and must not wait on a catalogue fetch."""
-        policy = self.policy
-        pricer = self.pricer or functools.partial(price_run, offline=True, fallback_prices=policy.fallback_prices, default_price=policy.default_price)
+        pricer = self.pricer or self._reported_or(chat_kind, offline=True)
         return pricer(tally, tally.model).cost_usd
 
     async def frames(self, opened: Opened, *, driver_config: DriverConfig | None = None) -> AsyncIterator[str]:
@@ -856,7 +963,7 @@ class ChatService:
             raise
 
         def parts_of(state: RunState) -> list[dict]:
-            return [{"kind": p.kind, "data": p.data, "event_seq": p.event_seq} for p in state.payloads]
+            return [{"kind": p.kind, "data": p.data, "event_seq": p.event_seq, "text_offset": p.text_offset} for p in state.payloads]
 
         def on_flush(state: RunState) -> None:
             rules.flush(store, answer.id, text=state.text, parts=parts_of(state), tool_calls=list(out.tool_calls))
@@ -877,6 +984,11 @@ class ChatService:
                 tokens_in=state.tokens_in or 0, tokens_out=state.tokens_out or 0, cost_usd=state.cost_usd,
                 latency_ms=outcome.latency_ms, model=state.model or "", prompt_version=chat_kind.prompt_version,
             )
+            if status is rules.Status.DONE:
+                answering.learn(chat_kind.name, bool(getattr(opened.thread, "visitor", "")), works=True)
+                money.works(state.model or "")
+            elif status is rules.Status.ERROR and code == "unavailable" and not outcome.retryable:
+                answering.learn(chat_kind.name, bool(getattr(opened.thread, "visitor", "")), works=False)
             try:
                 self.cancel_signal.clear(answer.id)
             except Exception:  # noqa: BLE001 - the flag expires on its own
@@ -895,7 +1007,7 @@ class ChatService:
             cfg = driver_config or DriverConfig(ping_s=self.policy.ping_s, max_run_s=chat_kind.limits.timeout_s)
             driver = RunDriver(cfg, lock=self.lock, hooks=RunHooks(on_flush=on_flush, on_finish=on_finish))
             paid_model = None if attempt is None else build_model(
-                parse_chain(paid_policy.models) or chat_kind.models,
+                chain_of(chat_kind, paid_policy),
                 provider=paid_policy.provider, paid_attempt=attempt,
             )
 
@@ -904,14 +1016,15 @@ class ChatService:
                 # counts, and whatever fails here ends in one `error` frame instead of a connection that just breaks.
                 model = paid_model if paid_model is not None else self.model_for(chat_kind)
                 prompt, history = turn.user.text, opened.history
+                words = own_words(history, prompt)  # before the files are read into both
                 if chat_kind.attachments is not None and self.attachment_store is not None and (opened.attachments or any(h.get("attachments") for h in history)):
                     from django_cfg.modules.django_llm.agent.chat.attachments.delivery import resolve
 
-                    prompt, history = await resolve(opened, self.attachment_store, parse_chain(self.policy.models) or chat_kind.models, recorder)
+                    prompt, history = await resolve(opened, self.attachment_store, chain_of(chat_kind, self.policy), recorder)
                 events = kind_source(
                     chat_kind, opened.deps, history, prompt, model=model, out=out,
-                    pricer=self.pricer or self.fallback_pricer(), price_timeout_s=self.policy.price_timeout_s,
-                    trace=recorder, page=opened.page, client=opened.client if chat_kind.client_in_prompt else None, person=opened.person, learner=opened.learner, **({"paid_attempt": attempt} if attempt is not None else {}),
+                    pricer=self.pricer or self.fallback_pricer(chat_kind), price_timeout_s=self.policy.price_timeout_s,
+                    trace=recorder, page=opened.page, client=opened.client if chat_kind.client_in_prompt else None, person=opened.person, learner=opened.learner, words=words, **({"paid_attempt": attempt} if attempt is not None else {}),
                 )
                 async with aclosing(events):
                     async for event in events:
@@ -923,7 +1036,7 @@ class ChatService:
             source = under_purpose(source, turn_purpose(opened.thread))
             driven = await driver.open(
                 source, run=run, key=f"chat:{opened.thread.pk}" if self.lock else None, feed=recorder,
-                tally=out.usage, price_tally=self._price_tally, cancel=self._cancel_probe(answer.id),
+                tally=out.usage, price_tally=functools.partial(self._price_tally, chat_kind), cancel=self._cancel_probe(answer.id),
             )
         except BaseException:
             try:

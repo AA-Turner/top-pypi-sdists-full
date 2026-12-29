@@ -1,23 +1,22 @@
-import platform
 import doctest
+import os
 import unittest
 
 from pytest import raises
 from urlobject import urlobject as urlobject_module
 from urlobject import URLObject
-from urlobject.six import text_type, u, print_
 
 
 def dictsort(d):
     """``repr()`` a dictionary with sorted key/value pairs, for doctests."""
     items = sorted(d.items())
-    print_('{' + ', '.join('%r: %r' % (k, v) for k, v in items) + '}')
+    print('{' + ', '.join('%r: %r' % (k, v) for k, v in items) + '}')
 
 
 class URLObjectTest(unittest.TestCase):
 
     def setUp(self):
-        self.url_string = u("https://github.com/zacharyvoase/urlobject?spam=eggs#foo")
+        self.url_string = "https://github.com/zacharyvoase/urlobject?spam=eggs#foo"
 
     def test_urlobject_preserves_equality_with_the_original_string(self):
         assert URLObject(self.url_string) == self.url_string
@@ -25,11 +24,11 @@ class URLObjectTest(unittest.TestCase):
     def test_urlobject_preserves_the_hash_of_the_original_string(self):
         assert hash(URLObject(self.url_string)) == hash(self.url_string)
 
-    def test_calling_unicode_on_a_urlobject_returns_a_normal_string(self):
+    def test_calling_str_on_a_urlobject_returns_a_normal_string(self):
         url = URLObject(self.url_string)
         # Normally `type(x) is Y` is a bad idea, but it's exactly what we want.
-        assert type(text_type(url)) is text_type
-        assert text_type(url) == self.url_string
+        assert type(str(url)) is str
+        assert str(url) == self.url_string
 
 
 class SphinxDoctestsTest(unittest.TestCase):
@@ -37,13 +36,17 @@ class SphinxDoctestsTest(unittest.TestCase):
     def test__doctest(self):
         result = doctest.testmod(urlobject_module,
                                  extraglobs={'dictsort': dictsort})
-        if platform.python_version() < '3.2':
-            # Don't run doctests on pre-3.2.
-            return
         failed = result.failed
         attempted = result.attempted
         self.assertTrue(attempted > 0, "No doctests were found")
         self.assertEqual(failed, 0, "There are failed doctests")
+
+    def test_quickstart_doctest(self):
+        quickstart = os.path.join(os.path.dirname(__file__), os.pardir,
+                                  'doc', 'quickstart.rst')
+        result = doctest.testfile(quickstart, module_relative=False)
+        self.assertTrue(result.attempted > 0, "No doctests were found")
+        self.assertEqual(result.failed, 0, "There are failed doctests")
 
 
 class URLObjectRelativeTest(unittest.TestCase):
@@ -340,36 +343,91 @@ class URLObjectModificationTest(unittest.TestCase):
 
 class IRITest(unittest.TestCase):
     def test_encode_hostname_idna(self):
-        assert (URLObject.from_iri(u('https://\xe9xample.com/')) ==
+        assert (URLObject.from_iri('https://\xe9xample.com/') ==
                 'https://xn--xample-9ua.com/')
 
     def test_port_maintained(self):
-        assert (URLObject.from_iri(u('https://\xe9xample.com:80/')) ==
+        assert (URLObject.from_iri('https://\xe9xample.com:80/') ==
                 'https://xn--xample-9ua.com:80/')
 
+    def test_auth_is_preserved_when_encoding_hostname(self):
+        assert (URLObject.from_iri('https://user:pass@\xe9xample.com/p\xe5th') ==
+                'https://user:pass@xn--xample-9ua.com/p%C3%A5th')
+
+    def test_auth_and_port_are_preserved_when_encoding_hostname(self):
+        assert (URLObject.from_iri('https://user:pass@\xe9xample.com:443/') ==
+                'https://user:pass@xn--xample-9ua.com:443/')
+
+    def test_ipv6_hostname_is_preserved(self):
+        assert (URLObject.from_iri('https://[::1]:8080/p\xe5th') ==
+                'https://[::1]:8080/p%C3%A5th')
+
+    def test_ipv6_hostname_with_auth_is_preserved(self):
+        assert (URLObject.from_iri('https://user:pass@[::1]:8080/p\xe5th') ==
+                'https://user:pass@[::1]:8080/p%C3%A5th')
+
     def test_encode_path(self):
-        assert (URLObject.from_iri(u('https://example.com/p\xe5th/path2')) ==
+        assert (URLObject.from_iri('https://example.com/p\xe5th/path2') ==
                 'https://example.com/p%C3%A5th/path2')
 
     def test_encode_query(self):
-        assert (URLObject.from_iri(u('https://example.com/?k\xe9y=v\xe5l&key2=val2')) ==
+        assert (URLObject.from_iri('https://example.com/?k\xe9y=v\xe5l&key2=val2') ==
                 'https://example.com/?k%C3%A9y=v%C3%A5l&key2=val2')
 
     def test_encode_fragment(self):
-        assert (URLObject.from_iri(u('https://example.com/#fr\xe5gment')) ==
+        assert (URLObject.from_iri('https://example.com/#fr\xe5gment') ==
                 'https://example.com/#fr%C3%A5gment')
 
     def test_path_params(self):
-        assert (URLObject.from_iri(u('https://example.com/foo;p\xe5rameter')) ==
+        assert (URLObject.from_iri('https://example.com/foo;p\xe5rameter') ==
                 'https://example.com/foo;p%C3%A5rameter')
 
     def test_quoted_iri(self):
         """
         If an IRI already has some quoted characters, they will be maintained as is.
         """
-        assert (URLObject.from_iri(u('https://example.com/foo%20b\xe5r/')) ==
+        assert (URLObject.from_iri('https://example.com/foo%20b\xe5r/') ==
             'https://example.com/foo%20b%C3%A5r/')
 
     def test_quote_other_special_characters(self):
-        assert (URLObject.from_iri(u('https://example.com/foo bar/')) ==
+        assert (URLObject.from_iri('https://example.com/foo bar/') ==
             'https://example.com/foo%20bar/')
+
+    def test_non_ascii_userinfo_is_percent_encoded(self):
+        assert (URLObject.from_iri('https://j\xf6s\xe9@\xe9xample.com/') ==
+                'https://j%C3%B6s%C3%A9@xn--xample-9ua.com/')
+
+    def test_reserved_characters_are_not_quoted(self):
+        assert (URLObject.from_iri("https://example.com/a:b@c!$'()*+,;=/d?q=a+b&r=c/d:e?#/route?x=1") ==
+                "https://example.com/a:b@c!$'()*+,;=/d?q=a+b&r=c/d:e?#/route?x=1")
+
+    def test_characters_not_allowed_in_urls_are_quoted(self):
+        assert (URLObject.from_iri('https://example.com/a"b<c>?d{e}|f#g^h`i') ==
+                'https://example.com/a%22b%3Cc%3E?d%7Be%7D%7Cf#g%5Eh%60i')
+
+
+class IPv6Test(unittest.TestCase):
+
+    def test_netloc_modifications_keep_brackets(self):
+        url = URLObject('http://user@[::1]:8080/x')
+        assert url.without_port() == 'http://user@[::1]/x'
+        assert url.with_port(9090) == 'http://user@[::1]:9090/x'
+        assert url.without_auth() == 'http://[::1]:8080/x'
+        assert url.with_hostname('::2') == 'http://user@[::2]:8080/x'
+        assert url.without_port().hostname == '::1'
+
+
+class EmptyPathTest(unittest.TestCase):
+
+    def test_path_less_url_can_be_inspected(self):
+        url = URLObject('http://example.com')
+        assert not url.path.is_absolute
+        assert url.with_port(80) == 'http://example.com:80'
+
+
+class FragmentTest(unittest.TestCase):
+
+    def test_with_fragment_keeps_allowed_characters(self):
+        url = URLObject('http://example.com/').with_fragment('/route?x=1 y')
+        assert url == 'http://example.com/#/route?x=1%20y'
+        assert url.fragment == '/route?x=1 y'

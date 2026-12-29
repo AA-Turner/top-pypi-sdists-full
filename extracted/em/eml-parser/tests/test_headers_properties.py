@@ -154,6 +154,15 @@ def test_sender(mailbox: Mailbox) -> None:
     assert parse(message([f'From: {mailbox.text}', 'Subject: test']))['header']['from'] == mailbox.address
 
 
+@hypothesis.given(st.lists(addresses, min_size=1, max_size=3), addresses, st.sampled_from(('{} <{}>', '"{} <{}>', '{}\n <{}>', '{} <{}> x', 'g: {} <{}>;')))
+def test_address_in_brackets_is_the_sender(spoofed: list[str], real: str, form: str) -> None:
+    """H2: addresses in front of the one in brackets are its display name, also without quotes."""
+    header = parse(message([f'From: {form.format(" ".join(spoofed), real)}', 'Subject: test']))['header']
+
+    assert header['from'] == real.lower()
+    assert header.get('from_addresses', [real.lower()]) == list(dict.fromkeys(address.lower() for address in (*spoofed, real)))
+
+
 @hypothesis.given(addresses, addresses, st.sampled_from(('quoted', 'encoded', 'comment', 'angle-in-name')))
 def test_spoofed_display_name(real: str, spoofed: str, form: str) -> None:
     """H2: an address in the display name or a comment (`"ceo@bank.example" <evil@x.example>`) is never reported as the sender."""
@@ -262,7 +271,10 @@ def out_of_range_dates(draw: st.DrawFn) -> str:
     values = {'day': naive.day, 'hour': naive.hour, 'minute': naive.minute, 'second': naive.second, 'zone hours': 1, 'zone minutes': 0}
     # beyond the range: the day after the last one of the month (or 0), hour 24, minute 60, second 61 (60 is a leap second), offset 24 h, 60 min
     first_invalid = {'day': 32, 'hour': 24, 'minute': 60, 'second': 61, 'zone hours': 24, 'zone minutes': 60}
-    values[part] = draw(st.sampled_from((0, 99)) if part == 'day' and draw(st.booleans()) else st.integers(first_invalid[part], 99))
+    invalid = st.integers(first_invalid[part], 99)
+    if not part.startswith('zone'):
+        invalid |= st.integers(2**31, 2**64)  # beyond a C int, for which datetime raises another exception
+    values[part] = draw(st.sampled_from((0, 99)) if part == 'day' and draw(st.booleans()) else invalid)
     sign = draw(st.sampled_from('+-'))
     return (
         f'{values["day"]} {naive:%b %Y} {values["hour"]:02d}:{values["minute"]:02d}:{values["second"]:02d} '

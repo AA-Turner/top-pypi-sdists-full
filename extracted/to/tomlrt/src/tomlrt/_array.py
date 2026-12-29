@@ -12,8 +12,6 @@ if sys.version_info >= (3, 12):
 else:  # pragma: no cover -- backport for Python < 3.12
     from typing_extensions import override
 
-from copy import deepcopy
-
 from tomlrt import _container, _layout_ops
 from tomlrt._array_comments import _ArrayAdapter
 from tomlrt._comma_comments import (
@@ -22,7 +20,6 @@ from tomlrt._comma_comments import (
     CommaLeadingView,
 )
 from tomlrt._comma_ops import (
-    clear_items,
     reorder_owned,
     separator,
     splice_in,
@@ -36,12 +33,13 @@ from tomlrt._format import (
     set_comma_value_multiline,
 )
 from tomlrt._list_ops import replace_range, replacement_indices
+from tomlrt._scalar import ATOMIC_TYPES, deepcopy_payload
 from tomlrt._typecheck import _require_mapping, _validate_mapping
 from tomlrt._values import (
     ArrayItem,
     ArrayValue,
 )
-from tomlrt._view import _View
+from tomlrt._view import View, _ViewBase
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -65,7 +63,7 @@ if TYPE_CHECKING:
 _T = TypeVar("_T")
 
 
-class Array(_View, list[Any]):
+class Array(_ViewBase, list[Any]):
     """An inline TOML array.
 
     `Array` is a `list` subclass, so ``isinstance(arr, list)`` holds and
@@ -138,16 +136,27 @@ class Array(_View, list[Any]):
 
     def to_list(self) -> list[Any]:
         """Return a deep copy as a plain Python list."""
-        out = _container._to_python(self)  # noqa: SLF001
+        out = _container._to_python(self, {})  # noqa: SLF001
         assert isinstance(out, list)
         return out
 
     @override
     def __copy__(self) -> Array:
-        _container._validate_input(self, inline_only=True)  # noqa: SLF001
         cloned = _container._copy_input(self)  # noqa: SLF001
         assert isinstance(cloned, Array)
         return cloned
+
+    @override
+    def _deepcopy_scalars(self, memo: dict[int, object]) -> None:
+        for i, child in enumerate(self):
+            if type(child) in ATOMIC_TYPES:
+                continue
+            if isinstance(child, View):
+                child._deepcopy_scalars(memo)  # noqa: SLF001
+                continue
+            new = deepcopy_payload(child, memo)
+            list.__setitem__(self, i, new)
+            _container._replace_payload(self._value.items[i], new)  # noqa: SLF001
 
     def array(self, index: SupportsIndex) -> Array:
         """Return ``self[index]`` typed as a nested `Array`."""
@@ -189,11 +198,6 @@ class Array(_View, list[Any]):
     @override
     def _view_children(self) -> Iterator[object]:
         return list.__iter__(self)
-
-    @override
-    def _reset_displaced(self) -> None:
-        # ``_value`` stays: it's reused if this view is attached elsewhere.
-        self._layout_root = None
 
     @property
     def multiline(self) -> bool:
@@ -326,15 +330,11 @@ class Array(_View, list[Any]):
 
     @override
     def clear(self) -> None:
-        if not self:
-            return
-        _layout_ops.reset_displaced_views(*self)
-        clear_items(self._value)
-        list.clear(self)
+        del self[:]
 
     @override
     def pop(self, index: SupportsIndex = -1) -> Any:
-        i = _norm_index(index, len(self), "pop")
+        i = _norm_index(self, index, "pop")
         decoded = self[i]
         del self[i]
         return decoded
@@ -366,7 +366,9 @@ class Array(_View, list[Any]):
 
     @override
     def reverse(self) -> None:
-        self._reorder(list(reversed(range(len(self)))))
+        items = self._value.items
+        reorder_owned(self._value, range(len(items)), items[::-1], self._doc_newline)
+        list.reverse(self)
 
     @override
     def sort(
@@ -375,20 +377,17 @@ class Array(_View, list[Any]):
         key: Callable[[Any], SupportsRichComparison] | None = None,
         reverse: bool = False,
     ) -> None:
-        n = len(self)
         order = sorted(
-            range(n),
-            key=lambda i: self[i] if key is None else key(self[i]),
+            range(len(self)),
+            key=self.__getitem__ if key is None else lambda i: key(self[i]),
             reverse=reverse,
         )
-        self._reorder(order)
-
-    def _reorder(self, order: list[int]) -> None:
-        """Apply index permutation to items, decoded list, and per-item comments."""
         items = self._value.items
         if not items:
             return
         new_items = [items[j] for j in order]
+        if new_items == items:
+            return
         new_decoded = [self[j] for j in order]
         reorder_owned(self._value, range(len(items)), new_items, self._doc_newline)
         list.__init__(self, new_decoded)
@@ -428,7 +427,7 @@ class Array(_View, list[Any]):
             return
         # int index: reject before synthesising or mutating any CST, to
         # match the IndexError ``list.__setitem__`` raises for a bad index.
-        i = _norm_index(index, len(self._value.items), "list assignment")
+        i = _norm_index(self._value.items, index, "list assignment")
         self._validate_item(value)
         if self[i] is value:
             return
@@ -437,16 +436,12 @@ class Array(_View, list[Any]):
 
     @override
     def __delitem__(self, index: SupportsIndex | slice) -> None:
-        items = self._value.items
-        if isinstance(index, slice):
-            removed = list(range(*index.indices(len(items))))
-            if not removed:
-                return
-        else:
-            removed = [_norm_index(index, len(items), "list assignment")]
-        _layout_ops.reset_displaced_views(*(self[i] for i in removed))
-        list.__delitem__(self, index if isinstance(index, slice) else removed[0])
-        splice_out(self._value, removed, self._doc_newline)
+        selection = _deletion_slice(self._value.items, index)
+        if selection is not None:
+            for item in list.__getitem__(self, selection):
+                _layout_ops.reset_displaced_views(item)
+            list.__delitem__(self, selection)
+            splice_out(self._value, selection, self._doc_newline)
 
     @override
     def __iadd__(self, values: Iterable[Any]) -> Self:
@@ -470,7 +465,7 @@ class Array(_View, list[Any]):
         def copies() -> Iterator[tuple[Value, DecodedValue]]:
             for _ in range(n - 1):
                 for src in src_items:
-                    cst = deepcopy(src.value)
+                    cst = src.value.clone()
                     yield cst, _decode_value(cst, self._layout_root, self)
 
         self._extend_prepared(copies())
@@ -492,19 +487,46 @@ def _norm_insert_index(index: SupportsIndex, n: int) -> int:
     return max(0, n + i) if i < 0 else min(i, n)
 
 
-def _norm_index(index: SupportsIndex, n: int, action: str) -> int:
+def _norm_index(target: Sequence[object], index: SupportsIndex, action: str) -> int:
     """Return non-negative in-range index, or raise IndexError.
 
     ``action`` is used verbatim in the error message
     (e.g. ``"pop"`` → ``"pop index out of range"``).
     """
     i = operator.index(index)
+    n = len(target)
     if i < 0:
         i += n
     if i < 0 or i >= n:
         msg = f"{action} index out of range"
         raise IndexError(msg)
     return i
+
+
+def _slice_indices(target: Sequence[object], index: slice) -> range:
+    """Coerce in list order before measuring a target that __index__ can resize."""
+    step = 1 if index.step is None else operator.index(index.step)
+    if step == 0:
+        msg = "slice step cannot be zero"
+        raise ValueError(msg)
+    start = None if index.start is None else operator.index(index.start)
+    stop = None if index.stop is None else operator.index(index.stop)
+    return range(len(target))[start:stop:step]
+
+
+def _deletion_slice(
+    target: Sequence[object], index: SupportsIndex | slice
+) -> slice | None:
+    """Resolve user indices once and visit the selected positions in file order."""
+    if not isinstance(index, slice):
+        i = _norm_index(target, index, "list assignment")
+        return slice(i, i + 1, 1)
+    indices = _slice_indices(target, index)
+    if not indices:
+        return None
+    if indices.step < 0:
+        indices = indices[::-1]
+    return slice(indices.start, indices.stop, indices.step)
 
 
 def _prepare_slice_assignment(
@@ -516,9 +538,8 @@ def _prepare_slice_assignment(
     except TypeError as exc:
         msg = "can only assign an iterable"
         raise TypeError(msg) from exc
-    start, stop, step = index.indices(len(target))
-    indices = range(start, stop, step)
-    if step != 1 and len(values) != len(indices):
+    indices = _slice_indices(target, index)
+    if indices.step != 1 and len(values) != len(indices):
         msg = (
             f"attempt to assign sequence of size {len(values)} "
             f"to extended slice of size {len(indices)}"
@@ -527,7 +548,7 @@ def _prepare_slice_assignment(
     return indices, values
 
 
-class AoT(_View, list["Table"]):
+class AoT(_ViewBase, list["Table"]):
     """An array of tables, written as repeated headers such as ``[[products]]``.
 
     `AoT` is a `list[Table]` subclass, so ``isinstance(aot, list)`` holds
@@ -561,7 +582,7 @@ class AoT(_View, list["Table"]):
 
     def to_list(self) -> list[dict[str, Any]]:
         """Return a deep copy as a list of plain Python dictionaries."""
-        out = _container._to_python(self)  # noqa: SLF001
+        out = _container._to_python(self, {})  # noqa: SLF001
         assert isinstance(out, list)
         return out
 
@@ -571,6 +592,11 @@ class AoT(_View, list["Table"]):
         cloned = _container._copy_input(self)  # noqa: SLF001
         assert isinstance(cloned, AoT)
         return cloned
+
+    @override
+    def _deepcopy_scalars(self, memo: dict[int, object]) -> None:
+        for entry in self:
+            entry._deepcopy_scalars(memo)  # noqa: SLF001
 
     def add(self, entry: Mapping[str, TomlInput] | None = None) -> Table:
         """Append a table and return it.
@@ -586,35 +612,24 @@ class AoT(_View, list["Table"]):
 
     @override
     def pop(self, index: SupportsIndex = -1) -> Table:
-        i = _norm_index(index, len(self), "pop")
+        i = _norm_index(self, index, "pop")
         if self._layout_root is None:
             return list.pop(self, i)
-        return _layout_ops.remove_aot_entries(self, (i,))[0]
+        return _layout_ops.remove_aot_entries(self, slice(i, i + 1))[0]
 
     @override
     def __delitem__(self, index: SupportsIndex | slice) -> None:
-        if isinstance(index, slice):
-            if self._layout_root is None:
-                list.__delitem__(self, index)
-                return
-            indices = sorted(range(*index.indices(len(self))))
-            if indices:
-                _layout_ops.remove_aot_entries(self, indices)
+        selection = _deletion_slice(self, index)
+        if selection is None:
             return
-        i = _norm_index(index, len(self), "list assignment")
         if self._layout_root is None:
-            list.__delitem__(self, i)
-            return
-        _layout_ops.remove_aot_entries(self, (i,))
+            list.__delitem__(self, selection)
+        else:
+            _layout_ops.remove_aot_entries(self, selection)
 
     @override
     def clear(self) -> None:
-        if self._layout_root is None:
-            list.clear(self)
-            return
-        n = len(self)
-        if n:
-            _layout_ops.remove_aot_entries(self, range(n))
+        del self[:]
 
     @overload
     def __setitem__(
@@ -645,7 +660,7 @@ class AoT(_View, list["Table"]):
                 return
             _layout_ops.assign_aot_entries(self, indices, typed_values)
             return
-        i = _norm_index(index, len(self), "list assignment")
+        i = _norm_index(self, index, "list assignment")
         entry = self._prepare_entries((value,))[0]
         if self._layout_root is None:
             if self[i] is not entry:
@@ -666,11 +681,18 @@ class AoT(_View, list["Table"]):
         entries = list(values)
         for entry in entries:
             _require_mapping(entry, label="AoT entry")
+        seen: set[int] = set()
         for i, entry in enumerate(entries):
             _container._validate_mapping_items(entry, inline_only=False)  # noqa: SLF001
-            independent = _container._independent_of(entry, self)  # noqa: SLF001
-            assert isinstance(independent, Mapping)
-            entries[i] = independent
+            body = _container._independent_of(entry, self)  # noqa: SLF001
+            if self._layout_root is not None:
+                body = _container._snapshot(body, self)  # noqa: SLF001
+                if id(body) in seen:
+                    # The first occurrence may become an entry, and be changed.
+                    body = _container._copy_input(body)  # noqa: SLF001
+                seen.add(id(body))
+            assert isinstance(body, Mapping)
+            entries[i] = body
         return entries
 
     def _append_validated(self, entry: Mapping[str, TomlInput]) -> Table:

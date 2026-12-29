@@ -13,10 +13,11 @@ from typing import Any
 
 import pytest
 
-from shipmill import config
+from shipmill.commands import script_fleet_queue
+from shipmill.domain import ShipmillError
 from shipmill.domain.gate.gate_records import Action
+from shipmill.domain.grammar import RepoName
 from shipmill.domain.items import closed_rules, triage_rows, triage_text
-from shipmill.state import triage as triage_state
 
 from . import questions, threads, triage_rules, verdicts, watch_out
 from .in_process import gh_answering, triage_run
@@ -43,11 +44,6 @@ def load(name: str, path: Path) -> ModuleType:
     sys.modules[spec.name] = module  # dataclasses look their module up by name
     spec.loader.exec_module(module)
     return module
-
-
-@pytest.fixture(scope="module")
-def ts() -> ModuleType:
-    return triage_state
 
 
 @pytest.fixture(scope="module")
@@ -222,15 +218,16 @@ def test_s038_15_the_watch_passes_the_product_home_as_home(tmp_path: Path) -> No
     ("text", "home"),
     [
         ('[product]\nhome = "acme/product"\n', HOME),  # a component: its home routes its reports
-        ('[product]\nrepos = ["acme/api"]\n', "o/r"),  # the home repo: its own coordinator does (#1487)
+        (
+            '[agents]\napp_id = 7\n[product]\nrepos = ["acme/api"]\n',
+            "o/r",
+        ),  # the home repo: its own coordinator does (#1487)
         ("[product]\nstandalone = true\n", None),  # stands alone: no coordinator
         ('[agents]\nprompt = "x"\n', None),  # no [product]: none
     ],
 )
-def test_1487_triage_reads_with_the_coordinators_repo_as_home(
-    ws: ModuleType, tmp_path: Path, text: str, home: str | None
-) -> None:
-    assert ws.triage_home(text, tmp_path / "shipmill.toml", "o/r") == home
+def test_1487_triage_reads_with_the_coordinators_repo_as_home(ws: ModuleType, text: str, home: str | None) -> None:
+    assert script_fleet_queue.triage_home(ws.settings_read(text), RepoName("o/r")) == home
 
 
 @pytest.mark.parametrize(
@@ -242,15 +239,15 @@ def test_1487_triage_reads_with_the_coordinators_repo_as_home(
         'product = "acme/product"\n',
     ],
 )
-def test_s038_15_a_malformed_home_is_refused(ws: ModuleType, tmp_path: Path, text: str) -> None:
-    with pytest.raises(config.Refused):
-        config.product_home(text, tmp_path / "shipmill.toml")
+def test_s038_15_a_malformed_home_is_refused(ws: ModuleType, text: str) -> None:
+    with pytest.raises(ShipmillError):
+        ws.settings_read(text)
 
 
 @pytest.mark.parametrize("text", ['[[product]]\nhome = "acme/product"\n', '[product]\nhome.x = "acme/product"\n'])
-def test_s038_15_a_home_tomllib_refuses_is_refused(ws: ModuleType, tmp_path: Path, text: str) -> None:
-    with pytest.raises(config.Refused):
-        config.product_home(text, tmp_path / "shipmill.toml")
+def test_s038_15_a_home_tomllib_refuses_is_refused(ws: ModuleType, text: str) -> None:
+    with pytest.raises(ShipmillError):
+        ws.settings_read(text)
 
 
 def test_s038_15_an_upstream_report_is_listed_in_issues_open_only(ws: ModuleType) -> None:
@@ -405,6 +402,7 @@ def test_773_the_script_prints_the_coordinator_note_with_home(tmp_path: Path) ->
                     {"kind": "blocker", "on": f"{HOME}#11", "state": "open", "until": None, "vetoed": None, "pr": None}
                 ],
             },
+            "depends": [f"{HOME}#11"],  # S-094-18: its mark, whose unread state still holds
         }
     ]
     assert "needs-decision" not in proc.stdout

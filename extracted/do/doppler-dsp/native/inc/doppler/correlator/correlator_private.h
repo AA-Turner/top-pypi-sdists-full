@@ -839,4 +839,15 @@ typedef struct
 #define DP_CORRELATOR_SEARCH_EXTRA_OFF                                       \
   (sizeof (dp_state_hdr_t) + sizeof (uint64_t))
 
+/**
+ * @brief dp_correlator_dwell_fill() as it was @p back samples ago; 0 before
+ *        the engine's first sample.
+ *
+ * @param state  The engine.
+ * @param back   Samples to look back from the newest one taken, >= 0.
+ * @return The fill, as dp_correlator_dwell_fill() gives it.
+ */
+double dp__correlator_dwell_fill_at (const dp_correlator_state_t *state,
+                                     double back);
+
 #endif /* DP_CORRELATOR_PRIVATE_H */

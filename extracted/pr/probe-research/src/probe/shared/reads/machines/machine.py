@@ -26,6 +26,8 @@ EVENT_COLUMNS = ["when", "what happened"]
 GPU_COLUMNS = ["GPU", "utilization", "free VRAM", "temperature", "power", "slowed in the last hour", "memory errors in 24 h"]
 DISK_COLUMNS = ["disk", "used", "free", "reading", "writing", "busy"]
 CARD_COLUMNS = ["network card", "type", "in", "out", "errors in the last hour", "dropped"]
+#: probe-node sends an Ethernet card's errors, and its traffic only as the machine's total.
+NOT_PER_CARD = "Not per card"
 #: The server stops counting here.
 MAX_COUNT = 1000
 
@@ -149,11 +151,23 @@ def _build_card_row(card: Mapping[str, Any]) -> list[Any]:
     return [
         card.get("name"),
         card.get("kind"),
-        format_rate(get_number(card, "received_bytes_per_second")),
-        format_rate(get_number(card, "sent_bytes_per_second")),
+        _format_card_rate(card, "received_bytes_per_second"),
+        _format_card_rate(card, "sent_bytes_per_second"),
         format_count(get_number(card, "error_count")),
-        format_count(get_number(card, "dropped_count")),
+        _format_dropped(card),
     ]
+
+
+def _format_card_rate(card: Mapping[str, Any], field: str) -> str:
+    """Ethernet traffic is read for the whole machine only: the summary has it (twin: the page's `health.tsx`)."""
+    rate = get_number(card, field)
+    return NOT_PER_CARD if rate is None and card.get("kind") == "Ethernet" else format_rate(rate)
+
+
+def _format_dropped(card: Mapping[str, Any]) -> int | str:
+    """Only an Ethernet card counts what it drops."""
+    dropped = get_number(card, "dropped_count")
+    return "–" if dropped is None and card.get("kind") != "Ethernet" else format_count(dropped)
 
 
 def format_count(value: float | None) -> int | str:

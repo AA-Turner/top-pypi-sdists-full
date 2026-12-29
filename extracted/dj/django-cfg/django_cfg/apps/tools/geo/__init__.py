@@ -31,6 +31,10 @@ Features:
 
 Management Commands:
     python manage.py geo_populate  # Load initial data
+    python manage.py geo_populate --source geonames --check  # Places of GeoConfig(sources=[...]); --apply writes
+    python manage.py geo_populate --source own --check  # Places of GeoConfig(own_places="..."); --apply writes
+
+    python manage.py geo_map  # What waits for the outside map of GeoConfig(map=...) and what it answered
 
 Configuration (in settings.py):
     DJANGO_CFG = {
@@ -40,6 +44,8 @@ Configuration (in settings.py):
         }
     }
 """
+
+from django_cfg.models.django.geo import OwnPlace
 
 from .apps import GeoAppConfig
 from .fields import CityField, CountryField, LocationField
@@ -53,17 +59,29 @@ from .services import (
     CountryDTO,
     GeoDatabase,
     GeoSearchService,
+    Located,
     LocationDTO,
     NearbyResult,
+    PlaceDTO,
+    PointCheck,
+    Resolution,
     StateDTO,
+    answers,
+    check,
+    check_many,
     coordinates_to_string,
     distance,
     find_nearby,
     format_location,
+    geo_attribution,
     get_geo_db,
     get_search_service,
+    locate,
+    locate_later,
     parse_coordinates,
+    resolve,
     resolve_location,
+    resolve_many,
     validate_coordinates,
 )
 from .widgets import CitySelectWidget, CountrySelectWidget, GeoAutocompleteWidget, LocationFieldWidget
@@ -71,7 +89,7 @@ from .widgets import CitySelectWidget, CountrySelectWidget, GeoAutocompleteWidge
 
 def __getattr__(name: str):
     """Lazy import for models to avoid AppRegistryNotReady."""
-    if name in ("Country", "State", "City"):
+    if name in ("Country", "State", "City", "Place", "PlaceName", "MapAnswer", "MapRequest"):
         from . import models
         return getattr(models, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -83,6 +101,10 @@ __all__ = [
     "Country",
     "State",
     "City",
+    "Place",
+    "PlaceName",
+    "MapAnswer",
+    "MapRequest",
     # Fields
     "CountryField",
     "CityField",
@@ -97,6 +119,24 @@ __all__ = [
     "CityDTO",
     "LocationDTO",
     "NearbyResult",
+    "PlaceDTO",
+    "Resolution",
+    # Which place an address names
+    "resolve",
+    "resolve_many",
+    # The point of an address, from the tables or the outside map
+    "locate",
+    "locate_later",
+    "answers",
+    "Located",
+    # Whether a point fits its address
+    "check",
+    "check_many",
+    "PointCheck",
+    # An entry of GeoConfig(own_places=...)
+    "OwnPlace",
+    # Credit line of the sources
+    "geo_attribution",
     # Database service
     "GeoDatabase",
     "get_geo_db",

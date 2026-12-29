@@ -1,5 +1,6 @@
-"""The `.probeallow` line `probe run allow-file` writes: later runs send the file too. Only for a file committed at HEAD
-with these bytes, so the hash it publishes is one the repo already does (E10; twin: app/files/artifacts)."""
+"""The line `probe run allow-file` writes so later runs send the file too (twin: app/files/artifacts): in `.probeallow` for
+a file committed at HEAD with these bytes, so the hash it publishes is one the repo already does (E10); in the clone's
+private list for any other."""
 
 from __future__ import annotations
 
@@ -13,9 +14,8 @@ RUN_ONLY_ASKED = "you passed --this-run-only"
 RUN_ONLY_FENCED = "a sandboxed agent's `probe` runs no git, so it cannot tell the file is committed"
 RUN_ONLY_NOT_WRITTEN = "the `.probeallow` line could not be written"
 RUN_ONLY_KEY_LIKE_PATH = "its path looks like it holds a key, and a `.probeallow` line would write that path down"
-RUN_ONLY_NOT_AT_HEAD = (
-    "it is not committed at HEAD with these bytes, and a line would publish the hash of a file the repo does not hold"
-)
+RUN_ONLY_NO_GIT = "this folder is in no git repository to keep a line for later runs in"
+RUN_ONLY_IN_REMOVED = "the version it changes may hold a key too, so later runs hold it again until it is committed and allowed"
 
 
 def save_allow_line(
@@ -34,14 +34,19 @@ def save_allow_line(
     if mask_path(rel) != rel:
         return None, RUN_ONLY_KEY_LIKE_PATH
     try:
-        if not _snapshot.is_same_as_head(root, rel, sha256):
-            return None, RUN_ONLY_NOT_AT_HEAD
         allow = _snapshot.AllowList.load(root)
-        allow.save_line(rel, sha256, _make_note(record))
+        if _snapshot.is_same_as_head(root, rel, sha256):
+            allow.save_line(rel, sha256, _make_note(record))
+            return allow.path, None
+        if allow.private_path is None:
+            return None, RUN_ONLY_NO_GIT
+        if record.get("in_removed"):
+            return None, RUN_ONLY_IN_REMOVED
+        allow.save_private_line(rel, sha256, _make_note(record))
     except (OSError, errors.RosError) as exc:
         # The upload is done and confirmed: a line that could not be written never turns it into a failure.
         return None, f"{RUN_ONLY_NOT_WRITTEN}: {exc}"
-    return allow.path, None
+    return allow.private_path, None
 
 
 def _make_note(record: dict) -> str:

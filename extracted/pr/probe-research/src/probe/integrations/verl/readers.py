@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..task_label import DATASET_NAME_FIELD
 from .rows import INFERENCE_ARRAYS, LIVE_KEY_FIELD, STOP_REASON_FIELD, TRAINER_ARRAYS, Split, VerlRow, make_sample_key
 from .tool_loop import ROLLOUT_EVAL_FIELD, ROLLOUT_FIELD, read_stamp
 
@@ -19,7 +20,7 @@ ARRAY_FIELDS = (*INFERENCE_ARRAYS, *TRAINER_ARRAYS)
 CORE_FIELDS = ("prompts", "responses", "response_mask", "rm_scores")
 #: V1 fields a row may have: the dataset's own columns ride with it (`v1/agent_loop_tq.py:197-208`).
 OPTIONAL_FIELDS = (*ARRAY_FIELDS, "extra_info", "data_source", "reward_model", "extra_fields", "num_turns", "raw_prompt",
-                   "agent_name")
+                   "agent_name", DATASET_NAME_FIELD)
 #: A TransferQueue key is `{uid}_{session_id}_{index}` (`v1/agent_loop_tq.py:182-198`).
 KEY_PARTS = 3
 #: The reward extra verl's math scorers set to whether the answer was right (`utils/reward_score/math_dapo.py`).
@@ -28,10 +29,12 @@ VERDICT_FIELD = "acc"
 
 @dataclass
 class PromptFacts:
-    """What a validation pass knows of one prompt only from its dataset row: `extra_info` and the reference answer."""
+    """What a validation pass knows of one prompt only from its dataset row: `extra_info`, the reference answer and
+    its `dataset_name` column."""
 
     extra_info: Mapping[str, Any] | None = None
     ground_truth: Any = None
+    dataset_name: Any = None
 
 
 @dataclass
@@ -88,6 +91,7 @@ def read_dataproto_rows(batch: Any) -> list[VerlRow]:
             passed=get_verdict(extras),
             extra_info=_as_mapping(_pick(_get_column(columns, "extra_info"), row)),
             data_source=_as_text(_pick(_get_column(columns, "data_source"), row)),
+            dataset_name=_pick(_get_column(columns, DATASET_NAME_FIELD), row),
             ground_truth=_get_ground_truth(_pick(_get_column(columns, "reward_model"), row)),
             turn_count=_as_int(_pick(_get_column(columns, "__num_turns__"), row)),
             min_version=_as_int(_pick(_get_column(columns, "min_global_steps"), row)),
@@ -172,6 +176,7 @@ def read_transfer_queue_rows(keys: Sequence[str], tags: Sequence[Mapping[str, An
             passed=get_verdict(reward_info),
             extra_info=_as_mapping(_pick(columns["extra_info"], row)),
             data_source=_as_text(_pick(columns["data_source"], row)),
+            dataset_name=_pick(columns[DATASET_NAME_FIELD], row),
             ground_truth=_get_ground_truth(_pick(columns["reward_model"], row)),
             turn_count=_as_int(_pick(columns["num_turns"], row)),
             min_version=_as_int(tag.get("min_global_steps")),
@@ -196,10 +201,20 @@ def read_prompt_facts(columns: Mapping[str, Any]) -> dict[str, PromptFacts]:
     uids = _get_column(columns, "uid")
     extras = _get_column(columns, "extra_info")
     answers = _get_column(columns, "reward_model")
+    names = _get_column(columns, DATASET_NAME_FIELD)
     return {
-        str(uid): PromptFacts(extra_info=_as_mapping(_pick(extras, row)), ground_truth=_get_ground_truth(_pick(answers, row)))
+        str(uid): PromptFacts(extra_info=_as_mapping(_pick(extras, row)), dataset_name=_pick(names, row),
+                              ground_truth=_get_ground_truth(_pick(answers, row)))
         for row, uid in enumerate(uids)
     }
+
+
+def read_dataset_names(batch: Any) -> dict[str, Any]:
+    """uid -> the row's own `dataset_name`, from a `DataProto` about to be generated; `{}` when the dataset has no
+    such column. verl moves the column off the batch there, and its agent loop drops it when rewards run in their own
+    workers (`ray_trainer.py:572-588`, `agent_loop.py:1192`)."""
+    columns = batch.non_tensor_batch
+    return dict(zip(map(str, _get_column(columns, "uid")), _get_column(columns, DATASET_NAME_FIELD)))
 
 
 def read_generated(batch: Any, count: int | None = None) -> tuple[list[str], list[str]]:
@@ -277,6 +292,7 @@ def build_validation_rows(validation: ValidationPass, prompts: Mapping[str, Prom
             passed=get_verdict(row_extras),
             extra_info=facts.extra_info,
             data_source=_as_text(_pick(sources, row)),
+            dataset_name=facts.dataset_name,
             ground_truth=facts.ground_truth,
             turn_count=_as_int(turns[row]) if len(turns) == count else None,
             attempt_key=carried[row] or None if carried else None,

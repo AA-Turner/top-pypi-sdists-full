@@ -16,6 +16,7 @@ use super::{
     changes, context_read, fork, import, input_terms, output, pattern, prepared_changes, quad_read,
     read_input, term_output, union_read,
 };
+use crate::document::Document;
 use crate::inference::InferenceOptions;
 use crate::{error, format};
 
@@ -106,7 +107,9 @@ impl NativeStore {
                 self.policy()?.request().clone(),
             ))
         });
-        policy.finish_with(result, error)
+        let shapes = policy.finish_with(result, error)?;
+        shacl_bindings::log_shape_warnings(py, &shapes.shared_program());
+        Ok(shapes)
     }
 
     pub(super) fn insert_terms(
@@ -243,6 +246,11 @@ impl NativeStore {
         py.detach(|| lock(&self.control)?.close()).map_err(error)
     }
 
+    /// Close under the open transaction of the caller (ADR 0094).
+    fn _retire(&self, py: Python<'_>) -> PyResult<()> {
+        py.detach(|| lock(&self.control)?.retire()).map_err(error)
+    }
+
     pub(super) fn __len__(&self, py: Python<'_>) -> PyResult<usize> {
         py.detach(|| self.snapshot()?.len().map_err(runtime))
             .map_err(error)
@@ -261,11 +269,12 @@ impl NativeStore {
     fn load(
         &self,
         py: Python<'_>,
-        source: String,
+        source: &Bound<'_, PyAny>,
         rdf_format: &str,
         base: Option<String>,
     ) -> PyResult<Vec<String>> {
         let format = format(rdf_format)?;
+        let source = Document::extract(source, None)?;
         py.detach(|| {
             self.load_document(Operation::Load {
                 source,
@@ -320,17 +329,19 @@ impl NativeStore {
         )
     }
 
-    #[pyo3(signature = (source, bindings=None, graph=None))]
+    #[pyo3(signature = (source, bindings=None, graph=None, union=false))]
     fn update(
         &self,
         py: Python<'_>,
         source: String,
         bindings: Option<String>,
         graph: Option<String>,
+        union: bool,
     ) -> PyResult<()> {
         py.detach(|| {
             self.mutate(match graph {
                 Some(graph) => Operation::UpdateGraph(source, graph, bindings),
+                None if union => Operation::UpdateUnion(source, bindings),
                 None => Operation::Update(source, bindings),
             })
         })

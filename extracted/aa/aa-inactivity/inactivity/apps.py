@@ -1,9 +1,11 @@
-from django.apps import AppConfig
+"""App config for Inactivity."""
 
-from inactivity import __version__
+from django.apps import AppConfig
 
 
 class InactivityConfig(AppConfig):
+    """App config for Inactivity."""
+
     name = "inactivity"
     label = "inactivity"
-    verbose_name = f"Inactivity v{__version__}"
+    verbose_name = "Inactivity"

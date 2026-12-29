@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: python-jobspy
-Version: 1.5.0
+Version: 1.5.1
 Summary: JobSpy: job scraper for LinkedIn, Indeed, Glassdoor, ZipRecruiter, Bayt, Naukri, BDJobs, HelloWork & SEEK
 License-Expression: MIT
 License-File: LICENSE
@@ -322,8 +322,8 @@ This searches the description/title and must include software, summer, 2025, one
 **Q: Received a response code 429?**  
 **A:** The board blocked you for sending too many requests. All of the job board sites are aggressive with blocking. We recommend:
 
-- Wait some time between scrapes (site-dependent).
 - Try using the proxies param to change your IP address.
+- Wait some time between scrapes (site-dependent).
 
 ---
 

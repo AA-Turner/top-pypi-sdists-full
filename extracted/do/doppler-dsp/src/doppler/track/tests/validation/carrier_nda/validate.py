@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import sys
 from dataclasses import dataclass, field
-from math import sqrt
+from math import isinf, sqrt
 from pathlib import Path
 
 import numpy as np
@@ -54,12 +54,25 @@ from doppler.detection import det_ema_alpha
 from doppler.mpsk import mpsk_map
 from doppler.telemetry import Telemetry
 from doppler.tests import loop_reference as ll
-from doppler.tests._validation_common import Report, cli
+from doppler.tests._repo import build_dir, exe, repo_root
+from doppler.tests._validation_common import (
+    Report,
+    cli,
+    harness_blocks,
+    wilson,
+)
 from doppler.track import CarrierNda
 from doppler.wfm import PN, Synth
 
 HERE = Path(__file__).parent
 DATA = HERE / "data"
+ROOT = repo_root(__file__)
+#: The composed loop at the CCSDS 415.1 point, an update a code period: its
+#: update takes a noise power and an arm sum, which no binding passes.
+FADE = exe(build_dir(__file__) / "native/validation/validate_carrier_nda_fade")
+DETECTORS = exe(
+    build_dir(__file__) / "native/validation/validate_carrier_nda_detectors"
+)
 
 #: The shipped geometry, and the one every table defaults to: 8 samples per
 #: symbol with `n = 4`, i.e. a **2-sample** moving-average arm. Both the arm
@@ -95,12 +108,17 @@ CLEAN = 100.0
 
 NSYM = 8000
 
-#: §2.2's realisations. A tracking verdict holds on EVERY seed or it is not
-#: one, the same rule as the seeding sweep; a single seed at a marginal
-#: point flipped with the compiler (#2952). Telemetry is decimated by
-#: `ESNO_DECIM` to read the loop's own frequency probe.
+#: §2.1's and §2.2's realisations. A verdict from a few draws near an edge
+#: is the draws' and the build's, not the loop's (#2952, #4153), so these
+#: tables print how many draws passed and never a yes or no. Telemetry is
+#: decimated by `ESNO_DECIM` to read the loop's own frequency probe.
 ESNO_SEEDS = (7, 11, 13, 17, 19, 23, 29, 31)
 ESNO_DECIM = 64
+
+#: The draws where the report states a rate: M = 8's tracking edge, and how
+#: often an RRC stream declares. 400 at about 2 ms each; none missing in 400
+#: is under 1 % at 95 % confidence.
+EDGE_SEEDS = tuple(range(101, 501))
 
 #: The lock EMA's shipped coefficient (`DP_CARRIER_NDA_LOCK_ALPHA`) and the
 #: analytic H0 standard deviation the header derives from it:
@@ -289,6 +307,45 @@ def run(x, m: int, *, n: int = N_ARM, bn: float = BN, decim: int = 0):
         c.set_telemetry(tlm, "car", decim)
     y = np.asarray(c.steps(x))
     return c, y, (tlm.read_dict() if tlm is not None else {})
+
+
+def draws(
+    m: int, seeds: tuple[int, ...], **stimulus
+) -> tuple[list[float], list[float], list[bool]]:
+    """One M-PSK stream a seed, each through a loop started cold at zero.
+
+    Parameters
+    ----------
+    m : int
+        Constellation order.
+    seeds : tuple of int
+        One noise and data realisation each.
+    **stimulus
+        Passed to `psk`: the pulse or the Es/N0.
+
+    Returns
+    -------
+    tuple of list
+        The mean tracked-frequency error over the second half of each record,
+        read from the object's own `car.freq` probe; the lock statistic at
+        its end; and whether the loop declares there.
+    """
+    errs, stats, decl = [], [], []
+    for s in seeds:
+        c, _, t = run(
+            psk(m, F0, NSYM, seed=s, **stimulus), m, decim=ESNO_DECIM
+        )
+        f = np.asarray(t["car.freq"])
+        errs.append(abs(float(np.mean(f[len(f) // 2 :])) - F0))
+        stats.append(c.lock)
+        decl.append(bool(c.locked))
+    return errs, stats, decl
+
+
+def rate(k: int, n: int) -> str:
+    """`k` of `n` as a percentage with its 95 % interval."""
+    lo, hi = wilson(k, n)
+    return f"{k / n:.1%} ({lo:.1%} to {hi:.1%} at 95 % confidence)"
 
 
 def acquired(c, f0: float, *, rel: float = 0.05, floor: float = 1e-5) -> bool:
@@ -658,7 +715,7 @@ CLAIM_MAP: list[tuple[str, str, str]] = [
     ),
     (
         "C21",
-        "four telemetry probes at the sample rate, `decim` the throttle, and "
+        "seven telemetry probes at the sample rate, `decim` the throttle, and "
         "the attach fails WHOLE",
         "C telemetry + §2.11",
     ),
@@ -680,6 +737,43 @@ CLAIM_MAP: list[tuple[str, str, str]] = [
         "one of m carrier phases",
         "§2.1 §2.3 — and the unstable equilibrium it implies, "
         f"{R.ref('fold_ambiguity_sharp_edge_worth')}",
+    ),
+    (
+        "C25",
+        "`set_order(3, bn)` changes a live loop's order: the frequency and "
+        "the hold point's go with it, and every refusal changes nothing",
+        "C §23a, and `test_carrier_nda_order3.py` for the exceptions",
+    ),
+    (
+        "C26",
+        "at order 3 the loop follows a frequency ramp with no steady error",
+        "C §23b + §2.14",
+    ),
+    (
+        "C27",
+        "at order 3 a coast goes on along the marked ramp, one `hold()` or "
+        "`update()` a period, and a second coast in the same dropout is the "
+        "first one continued, with a `hold_here()` or without",
+        "C §23c, §23f + §2.15",
+    ),
+    (
+        "C28",
+        "a loop back from a coast holds its rate until lock, or for `5/bn` "
+        "updates",
+        "C §23d, §23e (a blob inside it) + §2.16",
+    ),
+    (
+        "C29",
+        "the third order has a lower gain edge, which a detector gain far "
+        "under 1 crosses",
+        f"§2.14 — measured, see {R.ref('slope_under_the_floor')}",
+    ),
+    (
+        "C30",
+        "on a steep ramp a third-order loop has to be given the rate: at the "
+        "CCSDS 415.1 point within 10 % or 100 Hz/s is enough, and with none "
+        "it does not pull in",
+        "§2.15",
     ),
 ]
 
@@ -786,8 +880,11 @@ class Data:
     """Everything phase 1 measured, handed to review and limits."""
 
     cold: list = field(default_factory=list)
+    step: dict = field(default_factory=dict)
     esno: list = field(default_factory=list)
     esno_grid: tuple = ()
+    edge: dict = field(default_factory=dict)
+    rrc: dict = field(default_factory=dict)
     cap_map: dict = field(default_factory=dict)
     edges: dict = field(default_factory=dict)
     edge_bn: list = field(default_factory=list)
@@ -808,6 +905,8 @@ class Data:
     life: dict = field(default_factory=dict)
     interval: tuple[float, float, int] = (0.0, 0.0, 0)
     hold: dict = field(default_factory=dict)
+    fade: dict = field(default_factory=dict)
+    detectors: dict = field(default_factory=dict)
 
 
 def characterise() -> Data:
@@ -834,7 +933,9 @@ def characterise() -> Data:
         f"`n = {N_ARM}`, so a {SPS // N_ARM}-sample arm) and `bn = {BN:g}`. "
         f"The modulated rows carry random M-PSK with **no timing alignment "
         f"of any kind** — the arm is free-running and knows nothing of "
-        f"symbol boundaries."
+        f"symbol boundaries. The figures are one record's; `locked` counts "
+        f"the records that declare, one for the tone and "
+        f"{len(ESNO_SEEDS)} of random data for the others."
     )
     R.md()
     rows = []
@@ -846,6 +947,11 @@ def characterise() -> Data:
         ):
             c, y, _ = run(x, m)
             res = residual_carrier(y, m)
+            if name == "unmodulated tone":
+                stats, decl = [c.lock], [bool(c.locked)]
+            else:
+                pulse = "rrc" if "RRC" in name else "rect"
+                _, stats, decl = draws(m, ESNO_SEEDS, pulse=pulse)
             d.cold.append(
                 (
                     m,
@@ -853,8 +959,8 @@ def characterise() -> Data:
                     len(x),
                     len(y),
                     c.norm_freq,
-                    c.lock,
-                    bool(c.locked),
+                    min(stats),
+                    all(decl),
                     res,
                 )
             )
@@ -865,7 +971,7 @@ def characterise() -> Data:
                     f"{c.norm_freq:.6f}",
                     f"{c.norm_freq - F0:+.2e}",
                     f"{c.lock:+.4f}",
-                    "yes" if c.locked else "**no**",
+                    f"{sum(decl)}/{len(decl)}",
                     f"{res:+.1e}",
                     "yes" if len(y) == len(x) else "**no**",
                 ]
@@ -897,13 +1003,20 @@ def characterise() -> Data:
         f"changed."
     )
     R.md()
+    d.rrc = {m: draws(m, EDGE_SEEDS, pulse="rrc") for m in (4, 8)}
+    _nd = len(EDGE_SEEDS)
     R.md(
         "An RRC-shaped stream is the outlier and it is charged twice. Its "
         "steady-state accuracy drops by four orders — the M-th power of a "
         "pulse-shaped sample carries the pulse's own amplitude excursions "
-        "into the discriminator — and its lock statistic falls far enough "
-        "that M = 8 does not declare at all while M = 4 clears the "
-        "threshold by 5%. Acquisition is unaffected. That the loop can be "
+        "into the discriminator — and its lock statistic falls to where the "
+        "threshold is. At the end of a record the loop declares in "
+        f"{rate(sum(d.rrc[4][2]), _nd)} of {_nd} at M = 4 and in "
+        f"{rate(sum(d.rrc[8][2]), _nd)} at M = 8, with no noise at all. "
+        "Acquisition is unaffected: averaged over the second half of each "
+        f"record, the worst of those {2 * _nd} has the carrier to "
+        f"{max(d.rrc[4][0] + d.rrc[8][0]):.1e} cycles/sample, where the table "
+        "reads the loop at one record's last sample. That the loop can be "
         "working while `locked` says otherwise is the subject of §2.2, and "
         "it is the single most important thing a caller can take from this "
         "report."
@@ -936,30 +1049,21 @@ def characterise() -> Data:
         f"Each point runs {len(ESNO_SEEDS)} noise realisations. "
         f"`|freq error|` is the worst seed's mean tracked-frequency error "
         f"over the second half of the record, read from the object's own "
-        f"`car.freq` probe; a point TRACKS only if every seed is inside "
-        f"{TRACK_TOL:g}, half the offset. `locked` counts the seeds that "
-        f"declare, and a point DECLARES "
-        f"only if every seed does; near the threshold that count is a "
-        f"probability, so it is reported as one. `lock` is the median "
-        f"end-of-record statistic. One seed's last sample is not a verdict: "
-        f"at a marginal point it flips with the build (#2952)."
+        f"`car.freq` probe; `inside` counts the seeds within "
+        f"{TRACK_TOL:g}, half the offset, and `locked` those that declare. "
+        f"Below, a point tracks, or declares, only if every seed does. "
+        f"Near an edge a count is a probability, so it is printed as one. "
+        f"`lock` is the median end-of-record statistic."
     )
     R.md()
-    d.esno_grid = (30.0, 20.0, 15.0, 10.0, 6.0, 3.0)
+    d.esno_grid = (30.0, 20.0, 17.0, 16.0, 15.0, 10.0, 6.0, 3.0)
     rows = []
     for m in MS:
         for e in d.esno_grid:
-            errs, stats, decl = [], [], []
-            for s in ESNO_SEEDS:
-                c, _, t = run(
-                    psk(m, F0, NSYM, snr_db=e, seed=s), m, decim=ESNO_DECIM
-                )
-                f = np.asarray(t["car.freq"])
-                errs.append(abs(float(np.mean(f[len(f) // 2 :])) - F0))
-                stats.append(c.lock)
-                decl.append(bool(c.locked))
+            errs, stats, decl = draws(m, ESNO_SEEDS, snr_db=e)
             err = max(errs)
-            tracks = err < TRACK_TOL
+            inside = sum(x < TRACK_TOL for x in errs)
+            tracks = inside == len(errs)
             lock = float(np.median(stats))
             locked = all(decl)
             d.esno.append((m, e, err, lock, locked, tracks))
@@ -968,13 +1072,13 @@ def characterise() -> Data:
                     m,
                     f"{e:g}",
                     f"{err:.1e}",
-                    "yes" if tracks else "**no**",
+                    f"{inside}/{len(errs)}",
                     f"{lock:+.4f}",
                     f"{sum(decl)}/{len(decl)}",
                 ]
             )
     R.table(
-        ["M", "Es/N0 (dB)", "|freq error|", "tracking", "lock", "locked"],
+        ["M", "Es/N0 (dB)", "|freq error|", "inside", "lock", "locked"],
         rows,
     )
     _csv(
@@ -1005,20 +1109,26 @@ def characterise() -> Data:
         f"(**{R.ref('track_vs_declare_envelopes')}**)."
     )
     R.md()
-    _e8 = next(r for r in d.esno if r[0] == 8 and r[1] == 15.0)
-    _e8_20 = next(r for r in d.esno if r[0] == 8 and r[1] == 20.0)
+    d.edge = {e: draws(8, EDGE_SEEDS, snr_db=e)[0] for e in (15.0, 16.0, 17.0)}
+    _miss = {e: sum(x >= TRACK_TOL for x in v) for e, v in d.edge.items()}
+    _e8 = {r[1]: r[3] for r in d.esno if r[0] == 8}
+    _low = max(r[2] for r in d.esno if r[0] <= 4 and r[1] >= 15.0)
     R.md(
-        f"**M = 8 meets its tracking edge at 15 dB.** Its lock statistic "
-        f"there is {_e8[3]:+.2f}, near zero, against {_e8_20[3]:+.2f} at "
-        f"20 dB, and the error is bimodal: a seed either tracks "
-        f"(near 1e-05) or wanders as at 10 dB (near 1e-03), so whether the "
-        f"worst of 8 seeds lands inside {TRACK_TOL:g} is the draw's and "
-        f"the build's. Here it read {_e8[2]:.1e}. On the Windows clang-cl "
-        f"leg the tracking limit failed as then written (CI run 45313556202, "
-        f"#3298); that log did not print the row or its value, so which "
-        f"seed missed is not known. The tracking claim below therefore stops "
-        f"where the statistic still has margin: every M at 20 dB and "
-        f"above, and M of 4 and below at 15 dB."
+        f"**M = 8 meets its tracking edge at 15 to 16 dB.** Over "
+        f"{len(EDGE_SEEDS)} further draws at each, "
+        f"{rate(_miss[15.0], len(EDGE_SEEDS))} miss {TRACK_TOL:g} at 15 dB, "
+        f"{rate(_miss[16.0], len(EDGE_SEEDS))} at 16 and "
+        f"{rate(_miss[17.0], len(EDGE_SEEDS))} at 17. The errors at "
+        f"15 dB run without a gap from {np.median(d.edge[15.0]):.1e} at the "
+        f"median to {max(d.edge[15.0]):.1e}, so whether a few draws all pass "
+        f"there is the draws' and the compiler's (#4153). At 16 dB the "
+        f"largest is {max(d.edge[16.0]):.1e}, too near the limit to say that "
+        f"no draw misses; at 17 dB it is {max(d.edge[17.0]):.1e}. The lock "
+        f"statistic is near zero at 15 and 16 dB, {_e8[15.0]:+.2f} and "
+        f"{_e8[16.0]:+.2f}, against {_e8[20.0]:+.2f} at 20 dB. The tracking "
+        f"claim below stops where every draw holds with room to spare: "
+        f"M = 8 from 17 dB, and M of 4 and below from 15 dB, where the "
+        f"largest error in the table is {_low:.1e}."
     )
     R.md()
 
@@ -1306,6 +1416,7 @@ def characterise() -> Data:
     R.md()
     d.seed_budgets = TCS = (2, 5, 10, 30, 100)
     rows = []
+    near = 0.0
     for m in MS:
         for bn in (0.02, 0.01, 0.005):
             vals = [u_max_for(t, m, bn) for t in TCS]
@@ -1313,14 +1424,12 @@ def characterise() -> Data:
             # u at the arm's absolute wall, for this bn: the wall is a
             # frequency, so in these units it moves.
             wall = d.edges[SPS // N_ARM][1] * 4 / bn
+            near = max(near, vals[-1] / wall)
             rows.append(
                 [
                     m,
                     f"{bn:g}",
-                    *[
-                        f"{v:.2f}" + (" (wall)" if v > 0.95 * wall else "")
-                        for v in vals
-                    ],
+                    *[f"{v:.2f}" for v in vals],
                     f"{wall:.1f}",
                 ]
             )
@@ -1349,7 +1458,8 @@ def characterise() -> Data:
         "Buying more budget buys surprisingly little reach — a 50x longer "
         "wait moves the window by about 4x, which is the quadratic law seen "
         "from the other side — and past a point it buys nothing at all, "
-        "because the arm's wall arrives. Marked *(wall)* above."
+        "because the arm's wall arrives. No budget here gets that far: the "
+        f"nearest is at {near:.0%} of it."
     )
     R.md()
     R.md(
@@ -1851,6 +1961,25 @@ def characterise() -> Data:
         f"`lock_interval` reads {d.interval[1]:g}."
     )
     R.md()
+    # A phase step on a settled loop, at both orders.
+    d.step = {}
+    for order in (2, 3):
+        c = loop(2)
+        c.set_order(order, BN)
+        nsamp = int(40 / BN)
+        c.steps(np.ones(nsamp, np.complex64))
+        said = c.settle_time
+        y = c.steps(np.full(nsamp, np.exp(0.1j), np.complex64))
+        took = int(np.flatnonzero(np.abs(np.angle(y)) > 0.002)[-1]) + 1
+        d.step[order] = (said, took)
+    R.md(
+        "`settle_time` is the samples after which a phase step's error stays "
+        "within 2 %. After a step of 0.1 rad at M = 2, no noise and `bn` "
+        f"{BN:g}, the second-order loop took {d.step[2][1]} samples and "
+        f"`settle_time` reads {d.step[2][0]:g}; the third-order one took "
+        f"{d.step[3][1]} and it reads {d.step[3][0]:g}."
+    )
+    R.md()
 
     R.md("### 2.13 Held through a dropout")
     R.md()
@@ -1907,7 +2036,328 @@ def characterise() -> Data:
         "mark. While held the lock is down."
     )
     R.md()
+    third_order(d)
+    detectors(d)
     return d
+
+
+def third_order(d: Data) -> None:
+    """§2.14 to §2.16: the third order, from the C harness."""
+    b = d.fade = harness_blocks(
+        FADE, "carrier_nda", ROOT, ("--check", "--emit")
+    )
+    R.md("### 2.14 The third order: the detector's slope, and a ramp")
+    R.md()
+    R.md(
+        "§2.14 to §2.16 are `native/validation/carrier_nda_fade.c`: the "
+        "loop a receiver composes, one update a code period, at the CCSDS "
+        "415.1 numbers (2.8 GHz, Es/N0 4 dB, the receiver's own bandwidth "
+        "and lock rule). The Doppler rates are the pass geometry's: "
+        "overhead from 350 km, and what a prediction leaves of it. "
+        "`make validate-c` runs both carriers and the whole grid."
+    )
+    R.md()
+    floor = b["slope"][0]["floor"]
+    R.table(
+        [
+            "signal under the point",
+            "limiter",
+            "averaged",
+            "unit",
+            "unit, once its average has followed",
+        ],
+        [
+            [
+                f"{u['drop_db']:g} dB",
+                *(
+                    f"{r['at_drop']:.3f}"
+                    for r in b["slope"]
+                    if r["m"] == 2 and r["drop_db"] == u["drop_db"]
+                ),
+                f"{u['settled']:.3f}",
+            ]
+            for u in b["slope"]
+            if u["denominator"] == "unit"
+        ],
+    )
+    R.md(
+        f"The slope at M = 2, as a share of a clean signal's. The "
+        f"third-order loop is unstable under **{floor:.3f}**."
+    )
+    R.md()
+    R.table(
+        ["signal over the point", "M = 4", "M = 8"],
+        [
+            [
+                f"{abs(r4['drop_db']):g} dB",
+                f"{r4['at_drop']:.3f}",
+                f"{r8['at_drop']:.3f}",
+            ]
+            for r4, r8 in zip(
+                (r for r in b["slope"] if r["m"] == 4),
+                (r for r in b["slope"] if r["m"] == 8),
+            )
+        ],
+    )
+    R.md(
+        "M = 4 and 8 have the limiter only, and need a stronger arm sum "
+        "before the third order is stable:"
+    )
+    R.md()
+    R.table(
+        [
+            "M",
+            "Es/N0 the third order needs, dB",
+            "the arm sum's SNR there, dB",
+        ],
+        [
+            [
+                f"{r['m']:.0f}",
+                f"{r['esn0_db']:.1f}",
+                f"{r['snr_update_db']:.1f}",
+            ]
+            for r in b["need"]
+        ],
+    )
+    R.table(
+        ["order", "rate, Hz/s", "mean error, deg", "rms, deg", "slips"],
+        [
+            [
+                f"{r['order']:.0f}",
+                f"{r['rate_hz_s']:.1f}",
+                f"{r['mean_deg']:.2f}",
+                f"{r['rms_deg']:.2f}",
+                f"{r['slips']:.0f}",
+            ]
+            if _follows(r)
+            else [
+                f"{r['order']:.0f}",
+                f"{r['rate_hz_s']:.1f}",
+                "does not follow",
+                "",
+                "",
+            ]
+            for r in b["ramp"]
+        ],
+    )
+    R.md(f"On a ramp for {b['ramp'][0]['seconds']:.0f} s.")
+    R.md()
+
+    R.md("### 2.15 The third order through a fade")
+    R.md()
+    R.table(
+        [
+            "order",
+            "rate, Hz/s",
+            "coasts",
+            "lost",
+            "error at the return, Hz: median",
+            "95%",
+        ],
+        [
+            [
+                f"{r['order']:.0f}",
+                f"{r['rate_hz_s']:.1f}",
+                f"{r['coasts']:.0f}",
+                f"{r['lost']:.0f} of {r['draws']:.0f}",
+                f"{r['err50_hz']:.2f}",
+                f"{r['err95_hz']:.2f}",
+            ]
+            for r in b["fade"]
+        ],
+    )
+    R.md(
+        "The signal is gone for half a second. **Every row includes the "
+        "flag's delay:** the coast starts only when the loop's own lock has "
+        "had time to fall, 7 missed blocks and the one the signal ended in, "
+        "86 ms. Until then the loop runs on noise and is still marked. The "
+        "harness checks that the lock falls within it. With two coasts, a "
+        "flag rises on noise in the middle and the loop runs as long again."
+    )
+    R.md()
+    R.md(
+        "**Above, and in §2.14's ramps, an order-3 loop is given the ramp's "
+        "exact rate before it starts.** The same fade against what it is "
+        "given:"
+    )
+    R.md()
+    R.table(
+        [
+            "rate, Hz/s",
+            "rate, `bn`^2 cycles an update squared",
+            "rate given",
+            "lost",
+            "error at the return, Hz: median",
+        ],
+        [
+            [
+                f"{r['rate_hz_s']:.1f}",
+                f"{r['rate_bn2']:.2f}",
+                r["told"],
+                f"{r['lost']:.0f} of {r['draws']:.0f}",
+                f"{r['err50_hz']:.2f}",
+            ]
+            for r in b["told"]
+        ],
+    )
+    R.md(
+        "The loop finds the slow ramp from nothing and never the fast one. A "
+        "receiver takes the rate from its acquisition."
+    )
+    R.md()
+
+    R.md("### 2.16 Coming back")
+    R.md()
+    R.table(
+        [
+            "rate error, Hz/s",
+            "lost, third order as it is",
+            "lost, rate held to lock",
+            "lost, `CarrierNda`",
+        ],
+        [
+            [
+                f"{r['dr_hz_s']:+.0f}",
+                f"{r['as_is_lost']:.0f}",
+                f"{r['held_lost']:.0f}",
+                f"{r['shipped_lost']:.0f}",
+            ]
+            for r in b["pullin"]
+        ],
+    )
+    R.md(
+        f"Of {b['pullin'][0]['draws']:.0f} draws a row, a coast that ends "
+        "15 Hz off. An error of the opposite sign to the frequency's is "
+        "where the loop as it is learns a wrong rate; one of 50 Hz/s of the "
+        "same sign is where a rate held without limit never lets it pull in. "
+        f"Where the hold stops paying is {R.ref('hold_turns_on_same_sign')}."
+    )
+    R.md()
+    R.md(
+        "A start that is not told the rate spends one budget on two errors "
+        "(`dp_carrier_nda_start_share()`): the rate, as a share of 0.1 "
+        "`bn`^2 cycles an update squared, and the frequency, as a share of "
+        "0.38 `bn` cycles an update."
+    )
+    R.md()
+    R.table(
+        ["rate's share", "frequency's share", "sum", "never pulled in"],
+        [
+            [
+                f"{r['x'] / 0.1:.1f}",
+                f"{r['e']:.1f}",
+                f"{_share(r):.1f}",
+                f"{r['lost']:.0f} of {r['draws']:.0f}",
+            ]
+            for r in b["norate"]
+        ],
+    )
+    R.md(
+        "At `bn` 0.04. `carrier_nda_fade.c norate 1000` runs three "
+        "bandwidths, both carriers and 35 pairs of errors, and fails if a "
+        "start inside the budget is lost. A start inside it may slip a cycle "
+        "before its lock is declared."
+    )
+    R.md()
+
+
+def detectors(d: Data) -> None:
+    """§2.17: the detectors a loop could use, from the C harness."""
+    b = d.detectors = harness_blocks(
+        DETECTORS, "carrier_nda", ROOT, ("--check", "--emit")
+    )
+    R.md("### 2.17 The slope through a fade, and other detectors")
+    R.md()
+    R.md(
+        "`native/validation/carrier_nda_detectors.c`. The slope is the "
+        "loop's gain. A fade lowers it at once, the unit form's average "
+        "brings part of it back, and the signal's return raises it until the "
+        "average has followed. SNR is the arm's."
+    )
+    R.md()
+    R.table(
+        ["`M`", "form", "SNR", "fade", "begins", "settled", "ends"],
+        [
+            [
+                f"{r['m']:.0f}",
+                str(r["form"]),
+                f"{r['snr_db']:.0f} dB",
+                f"{r['drop_db']:.0f} dB",
+                f"{r['at_drop']:.2f}",
+                f"{r['settled']:.2f}",
+                f"{r['at_return']:.2f}",
+            ]
+            for r in b["swing"]
+            if r["drop_db"] in (0, 3, 6)
+        ],
+    )
+    R.md(
+        "Seven detectors, each with a slope of 1 on a clean signal. `/k` is "
+        "divided by its own slope at the measured SNR, `dd` is "
+        "decision-directed. Loss is the noise over the slope, against "
+        "1/(2 SNR); jitter is the third-order loop's at `bn*t` 0.01."
+    )
+    R.md()
+    rms = {(r["m"], r["snr_db"], r["form"]): r for r in b["jitter"]}
+    R.table(
+        ["`M`", "SNR", "form", "slope", "loss, dB", "jitter", "slips"],
+        [
+            [
+                f"{r['m']:.0f}",
+                f"{r['snr_db']:.0f} dB",
+                str(r["form"]),
+                f"{r['settled']:.2f}",
+                f"{r['loss_db']:.1f}",
+                f"{j['rms_deg']:.1f}°",
+                f"{j['slips']:.0f}",
+            ]
+            for r in b["slope"]
+            if r["drop_db"] == 0
+            and (r["m"], r["snr_db"]) in ((2, 3), (4, 10), (8, 16))
+            for j in (rms[r["m"], r["snr_db"], r["form"]],)
+        ],
+    )
+    R.md(
+        "The locks each keeps through a fade, and the offsets each pulls in "
+        "from, take more draws than a report runs: `make validate-c` prints "
+        'them, and `docs/design/carrier-nda.md` quotes them under "Which '
+        'detector".'
+    )
+    R.md()
+
+
+def _follows(r: dict) -> bool:
+    """A ramp row whose loop tracks: not a slip in a run."""
+    return r["slips"] == 0
+
+
+def _fade(d: Data, order: int, coasts: int) -> dict:
+    """§2.15's row on the steepest pass."""
+    rows = [
+        r
+        for r in d.fade["fade"]
+        if r["order"] == order and r["coasts"] == coasts
+    ]
+    return max(rows, key=lambda r: r["rate_hz_s"])
+
+
+def _share(r: dict) -> float:
+    """A `norate` row's share of the start's budget."""
+    return r["x"] / 0.1 + r["e"]
+
+
+def _pullin(d: Data, dr: float) -> dict:
+    """§2.16's row at a rate error."""
+    return next(r for r in d.fade["pullin"] if r["dr_hz_s"] == dr)
+
+
+def _slope(d: Data, m: int, den: str, drop: float) -> dict:
+    """§2.14's row."""
+    return next(
+        r
+        for r in d.fade["slope"]
+        if (r["m"], r["denominator"], r["drop_db"]) == (m, den, drop)
+    )
 
 
 # ═════════════════════════════════════════════════ 3. REVIEW
@@ -2083,6 +2533,39 @@ def review(d: Data) -> None:
         "`native/validation/carrier_nda_lock.c` documents the same trap "
         "from the other side.",
     )
+    _at = {
+        r["drop_db"]: r
+        for r in d.fade["slope"]
+        if r["m"] == 2 and r["denominator"] == "unit"
+    }
+    R.find(
+        "slope_under_the_floor",
+        "BY DESIGN",
+        f"A fade takes the third-order loop under its lower gain edge: at an "
+        f"8 dB drop the unit form's slope is {_at[8.0]['at_drop']:.2f} of "
+        f"nominal against a floor of {_at[8.0]['floor']:.2f}, until its "
+        f"average follows ({_at[8.0]['settled']:.2f}), and at 12 dB it stays "
+        f"under ({_at[12.0]['settled']:.2f}). An unstable loop needs time to "
+        f"leave, and the caller's flags stop it first, which is what "
+        f"`set_coast()` is for. In `carrier_nda_fade.c fade 1000`, half a "
+        f"second with no signal loses 41 to 43 of 1000 third-order loops "
+        f"left to run, against 4 second-order ones at 29.4 Hz/s. Coasted, "
+        f"the third order loses none, in any fade of the sweep. **At order "
+        f"3, coast a fade; do not run through it.**",
+    )
+    R.find(
+        "hold_turns_on_same_sign",
+        "BY DESIGN",
+        "Holding the rate on the way back is not better everywhere. In "
+        "`carrier_nda_fade.c pullin 1000` at 15 Hz off, it loses none where "
+        "the free loop loses 26, for a rate error of -50 Hz/s. For one of "
+        "the frequency's own sign it turns between 30 and 40 Hz/s: 3 lost "
+        "against 5 at +30, 9 against 8 at +40, and 18 against 8 at +50. A "
+        "rate held to lock with no limit loses 47, 668 and 980 there. An "
+        "averaged rate of a receiver at this point is well inside: "
+        "`carrier_nda_fade.c rate 1000` prints its error at the end of a "
+        "fade.",
+    )
     R.find(
         "track_vs_declare_envelopes",
         "BY DESIGN",
@@ -2090,8 +2573,10 @@ def review(d: Data) -> None:
         f"wide: of {len(d.esno)} points in §2.2, "
         f"{sum(1 for r in d.esno if r[5])} track the carrier and "
         f"{sum(1 for r in d.esno if r[4])} declare lock. An RRC-shaped "
-        f"stream at M = 8 tracks to 1e-6 and reads `locked = False` at "
-        f"every Es/N0 swept. This is consistent with `docs/design/mpsk.md`, "
+        f"stream at M = 8 is tracked to {max(d.rrc[8][0]):.0e}, averaged "
+        f"over the second half of a record, and declares in "
+        f"{sum(d.rrc[8][2])} of {len(EDGE_SEEDS)} records with no noise "
+        f"at all (§2.1). This is consistent with `docs/design/mpsk.md`, "
         f"which rules that `lock`/`locked` are telemetry and user "
         f"reassurance and NEVER control — but a caller who gates a receiver "
         f"on `locked` has built exactly the control path that rule "
@@ -2125,9 +2610,9 @@ def limits(d: Data) -> None:
         "and emits exactly one de-rotated sample per input sample on every "
         "one of them — the arm is a moving average, not a decimator",
     )
-    # Keyed on the STIMULUS, not on `locked`. The RRC row at M = 4 declares
-    # by 5% of the threshold and the one at M = 8 does not, so a limit
-    # written "wherever it declares" would change meaning with the seed.
+    # Keyed on the STIMULUS, not on `locked`: the RRC rows declare in some
+    # draws and not in others, so a limit written "wherever it declares"
+    # would change meaning with the seed.
     _cm = [r for r in d.cold if "RRC" not in r[1]]
     R.limit(
         all(abs(r[7]) < 1e-6 for r in _cm),
@@ -2146,8 +2631,10 @@ def limits(d: Data) -> None:
     )
     R.limit(
         all(r[5] > 0.8 and r[6] for r in d.cold if "RRC" not in r[1]),
-        "a rect-pulse or unmodulated input declares lock at every M, with "
-        "the statistic above 0.8",
+        f"a rect-pulse or unmodulated input declares lock at every M, in "
+        f"every draw of §2.1, with the statistic above 0.8 where "
+        f"{UP_THRESH:g} declares (least "
+        f"{min(r[5] for r in d.cold if 'RRC' not in r[1]):.2f})",
     )
 
     # --- tracking vs declaring ------------------------------------------
@@ -2161,14 +2648,13 @@ def limits(d: Data) -> None:
         f"whether the loop is working ({R.ref('track_vs_declare_envelopes')})",
     )
     R.limit(
-        all(
-            r[5]
-            for r in d.esno
-            if r[1] >= 20.0 or (r[1] >= 15.0 and r[0] <= 4)
-        ),
+        all(r[5] for r in d.esno if r[1] >= (17.0 if r[0] == 8 else 15.0))
+        and max(d.edge[17.0]) < TRACK_TOL <= max(d.edge[15.0]),
         f"and every M tracks to better than {TRACK_TOL:g} cycles/sample (half "
-        f"the offset) at Es/N0 of 20 dB and above, and M of 4 and below at "
-        f"15 dB (M = 8's edge is 15 dB, §2.2)",
+        f"the offset): M of 4 and below at Es/N0 of 15 dB and above, and "
+        f"M = 8 at 17 dB and above, there in all of {len(EDGE_SEEDS)} draws "
+        f"(worst {max(d.edge[17.0]):.1e}); at 15 dB "
+        f"{sum(x >= TRACK_TOL for x in d.edge[15.0])} of them miss (§2.2)",
     )
 
     # --- the acquisition contract ---------------------------------------
@@ -2488,8 +2974,16 @@ def limits(d: Data) -> None:
     )
     R.limit(
         d.life["probes"]
-        == ["car.e", "car.freq", "car.lock", "car.locked", "car.nco"],
-        f"the loop publishes exactly five probes "
+        == [
+            "car.e",
+            "car.freq",
+            "car.freq_rate",
+            "car.freq_rate_held",
+            "car.lock",
+            "car.locked",
+            "car.nco",
+        ],
+        f"the loop publishes exactly seven probes "
         f"({', '.join(d.life['probes'])})",
     )
     R.limit(
@@ -2507,6 +3001,15 @@ def limits(d: Data) -> None:
         f"`lock_interval` is the samples between two block-lock decisions "
         f"({d.interval[0]:g} counted over {d.interval[2]} decisions)",
     )
+    (two, two_took), (three, three_took) = d.step[2], d.step[3]
+    R.limit(
+        abs(two / two_took - 1) < 0.01
+        and abs(three / three_took - 1) < 0.01
+        and three_took > 2 * two_took,
+        f"`settle_time` is the time a phase step takes to come within 2 %, to "
+        f"1 %, at both orders ({two:g} said and {two_took} measured, "
+        f"{three:g} and {three_took})",
+    )
     h = d.hold
     R.limit(
         h["marked"] == h["back"] == h["held"]
@@ -2522,6 +3025,117 @@ def limits(d: Data) -> None:
         "`set_coast(False)` lets it follow the signal again: back at "
         f"{h['moved']:g}, it is found to "
         f"{abs(h['again'] - h['moved']):.1e}",
+    )
+
+    # --- the third order ---------------------------------------------------
+    r2, r3 = (
+        max(
+            (r for r in d.fade["ramp"] if r["order"] == k and _follows(r)),
+            key=lambda r: r["rate_hz_s"],
+        )
+        for k in (2, 3)
+    )
+    R.limit(
+        r3["rate_hz_s"] > 50 * r2["rate_hz_s"]
+        and abs(r3["mean_deg"]) < 0.1 * r2["mean_deg"],
+        f"order 3 follows {r3['rate_hz_s']:.0f} Hz/s with "
+        f"{abs(r3['mean_deg']):.2f} deg of steady error; order 2 stands "
+        f"{r2['mean_deg']:.1f} deg off at {r2['rate_hz_s']:.0f} Hz/s and "
+        "does not follow the other",
+    )
+    one, two, gone = _fade(d, 3, 1), _fade(d, 3, 2), _fade(d, 2, 1)
+    R.limit(
+        one["lost"] == two["lost"] == 0 and gone["lost"] == gone["draws"],
+        f"half a second without a signal at {one['rate_hz_s']:.0f} Hz/s "
+        f"loses {one['lost']:.0f} of {one['draws']:.0f} at order 3 given "
+        f"the rate, {two['lost']:.0f} with the coast broken in two, and all "
+        f"{gone['draws']:.0f} at order 2",
+    )
+    steep = [r for r in d.fade["told"] if r["rate_hz_s"] > 1000]
+    slow = [r for r in d.fade["told"] if r["rate_hz_s"] < 1000]
+    none = next(r for r in steep if r["told"] == "nothing")
+    R.limit(
+        all(r["lost"] == 0 for r in slow)
+        and all(r["lost"] == 0 for r in steep if r is not none)
+        and none["lost"] == none["draws"],
+        f"order 3 through that fade needs its rate to 10 % or 100 Hz/s, and "
+        f"loses all {none['draws']:.0f} given none; at "
+        f"{slow[0]['rate_hz_s']:.0f} Hz/s it needs none",
+    )
+    p30, p50, m50 = _pullin(d, 30.0), _pullin(d, 50.0), _pullin(d, -50.0)
+    R.limit(
+        m50["shipped_lost"] == p30["shipped_lost"] == 0
+        and p50["shipped_lost"] < 0.1 * p50["held_lost"],
+        "a return 15 Hz off pulls in on a rate 30 Hz/s wrong either way, "
+        f"and at 50 Hz/s the limit of `5/bn` updates loses "
+        f"{p50['shipped_lost']:.0f} where a hold without one loses "
+        f"{p50['held_lost']:.0f}",
+    )
+    inside = [r for r in d.fade["norate"] if _share(r) < 1.0 + 1e-9]
+    both = next(r for r in d.fade["norate"] if _share(r) > 1.5)
+    R.limit(
+        len(inside) == 3
+        and all(r["lost"] == 0 for r in inside)
+        and both["lost"] > 0,
+        "a start not told the rate pulls in while its two errors sum to 1 "
+        "or less (`dp_carrier_nda_start_share()`): none of "
+        f"{sum(r['draws'] for r in inside):.0f} lost, and "
+        f"{both['lost']:.0f} of {both['draws']:.0f} with each at its own "
+        "limit",
+    )
+    top = {
+        int(r["order"]): r["max_hz_s"]
+        for r in d.fade["maxrate"]
+        if r["fc_ghz"] == 2.8
+    }
+    R.limit(
+        r2["rate_hz_s"] < top[2] < r3["rate_hz_s"] and isinf(top[3]),
+        f"`dp_carrier_nda_max_norm_rate()` is {top[2]:.0f} Hz/s for the "
+        f"order-2 loop, which follows {r2['rate_hz_s']:.0f} and not "
+        f"{r3['rate_hz_s']:.0f}, and no limit for order 3",
+    )
+    held = [r for r in d.fade["hold"] if r["share"] <= 0.5]
+    past = [r for r in d.fade["hold"] if r["share"] > 0.5]
+    near = ("lost_0", "lost_0p05", "lost_0p1")
+    R.limit(
+        len(held) == 4
+        and all(r["slipped"] == 0 for r in held)
+        and all(r[k] == 0 for r in held for k in near)
+        and past[0]["slipped"] == past[0]["runs"],
+        "the second-order loop holds more than that limit: at 0.5 of the "
+        f"rate it has no rest point past, none of "
+        f"{sum(r['runs'] for r in held):.0f} runs of "
+        f"{held[0]['seconds']:.0f} s slips and none of "
+        f"{sum(r['starts'] for r in held) * len(near):.0f} starts within "
+        f"0.1 `bn` is lost; at {past[0]['share']:.1f} every run slips",
+    )
+    need = {int(r["m"]): r["esn0_db"] for r in d.fade["need"]}
+    R.limit(
+        need[2] < 4.0 - 9.0 and need[4] > 4.0 and need[8] > need[4] + 5.0,
+        f"at Es/N0 4 dB the third order is stable at M = 2, which needs "
+        f"{need[2]:.1f} dB, and not at 4 or 8, which need {need[4]:.1f} and "
+        f"{need[8]:.1f} dB",
+    )
+    at, down = _slope(d, 2, "unit", 0.0), _slope(d, 2, "unit", 8.0)
+    R.limit(
+        at["at_drop"] > 3 * at["floor"] and down["at_drop"] < down["floor"],
+        f"the unit form's slope is {at['at_drop']:.2f} at Es/N0 4 dB, over "
+        f"three times the third order's floor of {at['floor']:.2f}, and "
+        f"{down['at_drop']:.2f}, under it, at an 8 dB drop",
+    )
+    unit = {
+        r["drop_db"]: r
+        for r in d.detectors["swing"]
+        if r["form"] == "unit" and r["m"] == 2
+    }
+    R.limit(
+        unit[3]["at_drop"] > 0.4
+        and unit[3]["at_return"] < 2.0
+        and unit[6]["at_drop"] < 0.4,
+        "a fade of 3 dB from an arm SNR of 3 dB keeps the unit form's slope "
+        f"from {unit[3]['at_drop']:.2f} to {unit[3]['at_return']:.2f}, inside "
+        "the 0.4 to 2 the third-order filter is proved stable over; one of "
+        f"6 dB, at {unit[6]['at_drop']:.2f}, leaves it",
     )
 
 
@@ -2569,7 +3183,8 @@ def executive(d: Data) -> None:
             f"describe the M-th power, not whether the loop is working: of "
             f"{len(d.esno)} Es/N0 points swept, {tracks} track the carrier "
             f"and only {declares} declare, and an RRC-shaped input at "
-            f"M >= 4 tracks to 1e-6 while reading `locked = False`. A "
+            f"M = 8 is tracked to {max(d.rrc[8][0]):.0e} on average and "
+            f"hardly ever declares. A "
             f"receiver gated on `locked` will refuse a working loop (§2.2).",
             f"**Pull-in stops at a frequency, not at a multiple of `bn`.** "
             f"The arm window sets an absolute ceiling — {ceiling:.5f} "
@@ -2617,7 +3232,9 @@ def plots(d: Data) -> None:
             lw=1.3,
             label=f"M = {m}",
         )
-    a1.axhline(5e-4, color="0.4", ls=":", lw=1.1, label="tracking tolerance")
+    a1.axhline(
+        TRACK_TOL, color="0.4", ls=":", lw=1.1, label="tracking tolerance"
+    )
     a1.invert_xaxis()
     a1.set_xlabel("Es/N0 (dB)")
     a1.set_ylabel("|tracked - true| (cyc/sample)")

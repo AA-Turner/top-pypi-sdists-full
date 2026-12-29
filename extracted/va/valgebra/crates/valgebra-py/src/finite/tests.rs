@@ -304,6 +304,94 @@ fn a_supertype_with_code_of_its_own_is_not_walked() {
     });
 }
 
+// THEORY: semantic-subtyping
+/// A container built of its own type stands for its shape beside every atom but a class,
+/// and a constant in the key of a clause, wherever a supertype holds one; a value of no
+/// container stands for its shape beside those too.
+#[test]
+fn a_container_stands_for_its_shape_where_no_type_is_read() {
+    Python::attach(|py| {
+        let class = || Schema::Instance(ClassIx::new(2));
+        let clause = |key: Schema, value: Schema| {
+            Schema::keyed_map(vec![], vec![valgebra_core::MapClause { key, value }])
+        };
+        let list_of = |item: Schema| Schema::list(SeqShape::homogeneous(item));
+        let field = |schema: Schema| {
+            Schema::keyed_map(
+                vec![Field {
+                    name: "a".into(),
+                    schema,
+                    required: true,
+                }],
+                vec![],
+            )
+        };
+        let values = |code: &str| -> Vec<Bound<'_, PyAny>> {
+            pool(py, code)
+                .into_iter()
+                .map(|one| one.into_bound(py))
+                .collect()
+        };
+        let containers = ["[(None,)]", "[[None]]", "[{'a': None}]", "[1, ()]"].map(values);
+        let scalars = values("[1, 'a', None, 0.5]");
+        let reference = || Schema::Ref(DefIx::new(0));
+        let refined = Schema::Refine {
+            base: Arc::new(list_of(class())),
+            constraints: vec![Constraint::MinLen(1)].into(),
+        };
+        let reads_a_type: [(Schema, Vec<Schema>); 11] = [
+            (class(), vec![]),
+            (Schema::Complement(Arc::new(class())), vec![]),
+            (list_of(class()), vec![]),
+            (refined, vec![]),
+            (field(class()), vec![]),
+            (clause(Schema::Str, class()), vec![]),
+            (clause(literal(1), Schema::Int), vec![]),
+            (
+                clause(Schema::Complement(Arc::new(literal(1))), Schema::Int),
+                vec![],
+            ),
+            (list_of(reference()), vec![class()]),
+            (clause(reference(), Schema::Int), vec![literal(1)]),
+            // The definition is read as a value first and as a key after it.
+            (
+                Schema::Union(vec![clause(reference(), Schema::Int), reference()].into()),
+                vec![literal(1)],
+            ),
+        ];
+        for (supertype, definitions) in &reads_a_type {
+            for built in &containers {
+                assert!(
+                    !stand_for_their_shapes(built, supertype, definitions),
+                    "{built:?} below {supertype:?}"
+                );
+            }
+            assert!(
+                stand_for_their_shapes(&scalars, supertype, definitions),
+                "no container below {supertype:?}"
+            );
+        }
+        let at_least_one = Schema::refine(Schema::Int, vec![Constraint::Ge(OperandIx::new(0))]);
+        let recursive = Schema::Union(vec![Schema::NoneType, list_of(reference())].into());
+        let reads_none: [(Schema, Vec<Schema>); 6] = [
+            (list_of(literal(1)), vec![]),
+            (field(literal(1)), vec![]),
+            (clause(Schema::Str, literal(1)), vec![]),
+            (clause(Schema::Str, at_least_one), vec![]),
+            (reference(), vec![recursive]),
+            (reference(), vec![literal(1)]),
+        ];
+        for (supertype, definitions) in &reads_none {
+            for built in &containers {
+                assert!(
+                    stand_for_their_shapes(built, supertype, definitions),
+                    "{built:?} below {supertype:?}"
+                );
+            }
+        }
+    });
+}
+
 // THEORY: an-opaque-part-has-two-bounds
 /// A schema is bounded by its atoms whose answer is a fact about a value: a constant past
 /// the whole sets, a bound of a class of the program's own, a class that denotes a set and an
@@ -529,6 +617,74 @@ fn a_class_that_answers_for_itself_is_bounded_as_a_predicate_is() {
         list_of(Schema::Ref(DefIx::new(0))),
     ])];
     assert_eq!(bounds_in([&hooked, &Schema::Ref(DefIx::new(0))], &defs), []);
+}
+
+// THEORY: a-predicate-is-a-variable
+/// Beside a predicate, `bool` and an enumeration of identities are written as the union of
+/// their constants on both sides and under a complement, a constant the pool holds taking its
+/// slot, and `...`'s type as its one. A pair with none of them, or whose every atom a walk
+/// reads as a proof does, is asked nothing, and so is one whose finite sets list too many.
+#[test]
+fn a_pair_is_written_by_the_constants_of_its_finite_sets() {
+    Python::attach(|py| {
+        let literals = pool(
+            py,
+            &format!(
+                "[lambda value: True, True, (e := __import__('enum').Enum)('Hue', 'RED TEAL'), \
+                 *(e('Many', [f'M{{n}}' for n in range({FINITE_VALUES} + past)]) for past in (0, 1)), \
+                 type(...), type('Plain', (), {{}})]"
+            ),
+        );
+        let oracle = PoolRelations::new(py, &literals, &[]);
+        let ruled = Schema::refine(
+            Schema::ANYTHING,
+            vec![Constraint::Predicate(PredIx::new(0))],
+        );
+        let [hue, most, past, dots, plain] = [2, 3, 4, 5, 6].map(class);
+        let written = |below: &Schema, above: &Schema| {
+            let mut asked = None;
+            let ask = |pair: [&Schema; 2], pool: &[Py<PyAny>]| {
+                let added = &pool[literals.len()..];
+                let added = added
+                    .iter()
+                    .map(|one| one.bind(py).repr().unwrap().to_string());
+                asked = Some((pair.map(Schema::clone), added.collect::<Vec<_>>()));
+                Ok(Relation::Unknown)
+            };
+            let read =
+                read_by_the_constants_of(py, &oracle, [below, above], &literals, &[], ask).unwrap();
+            assert_eq!(read.is_some(), asked.is_some());
+            asked
+        };
+        // `False` is new to the pool, at slot 7, and `True` stands at 1.
+        let truths = Schema::union([literal(7), literal(1)]);
+        let falsehood = || vec!["False".to_owned()];
+        assert_eq!(
+            written(&list_of(Schema::Bool), &ruled),
+            Some(([list_of(truths.clone()), ruled.clone()], falsehood()))
+        );
+        let without = |set: &Schema| Schema::meet([ruled.clone(), set.clone().complement()]);
+        assert_eq!(
+            written(&ruled, &without(&Schema::Bool)),
+            Some(([ruled.clone(), without(&truths)], falsehood()))
+        );
+        let hues = Schema::union([literal(7), literal(8)]);
+        let (_, added) = written(&hue, &ruled).unwrap();
+        assert!(added[0].starts_with("<Hue.RED") && added[1].starts_with("<Hue.TEAL"));
+        assert_eq!(written(&hue, &ruled).unwrap().0, [hues, ruled.clone()]);
+        let dotted = Some(([literal(7), ruled.clone()], vec!["Ellipsis".to_owned()]));
+        assert_eq!(written(&dots, &ruled), dotted);
+        assert_eq!(written(&most, &ruled).unwrap().1.len(), FINITE_VALUES);
+        for (below, above) in [
+            (Schema::Int, &ruled),
+            (plain, &ruled),
+            (past, &ruled),
+            (Schema::Bool, &Schema::Int),
+            (hue, &Schema::Bool),
+        ] {
+            assert_eq!(written(&below, above), None, "{below:?} below {above:?}");
+        }
+    });
 }
 
 // THEORY: a-predicate-is-a-variable
@@ -937,10 +1093,27 @@ fn a_pair_is_read_at_the_bounds_of_each_place_its_predicates_stand_in() {
             (&hooked, hooked.clone(), None),
             (&Schema::ANYTHING, either, Some(Relation::Unknown)),
             (&hooked, Schema::union([hooked.clone(), Schema::Int]), None),
-            // One answer of its code parts a pair and decides none, which is left to a decider
-            // that asks for it.
+            // One answer of its code proves no pair, which is left to a decider that asks for it.
             (&constant(0), hooked.clone(), None),
-            (&ruled(constant(1)), Schema::Int, None),
+            // It refutes one a value is outside of: a text it takes, and in a pair the number it
+            // refuses, which no set beside it names.
+            (&ruled(constant(1)), Schema::Int, Some(Relation::Fails)),
+            (
+                &pair_of(constant(0), Schema::Int),
+                pair_of(constant(0), ruled_by(4, Schema::Int)),
+                Some(Relation::Fails),
+            ),
+            (
+                &pair_of(constant(0), Schema::Str),
+                pair_of(constant(0), ruled_by(4, Schema::Str)),
+                Some(Relation::Unknown),
+            ),
+            // The value is outside with a place both sides hold at two bounds, not at one set.
+            (
+                &Schema::union([Schema::Str, ruled(Schema::Int)]),
+                ruled(Schema::union([Schema::Str, Schema::Int])),
+                Some(Relation::Unknown),
+            ),
             (&ruled(constant(2)), Schema::Int, None),
             (&with_a_number(ruled(constant(2))), Schema::Int, None),
             (

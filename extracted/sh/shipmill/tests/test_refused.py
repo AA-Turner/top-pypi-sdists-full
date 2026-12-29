@@ -4,7 +4,6 @@ stable lane off while min_soak_days is set (S-052-6, S-052-7), and the dropped c
 specs 029 and 031 (S-052-13)"""
 
 import datetime as dt
-import json
 import re
 import subprocess
 import sys
@@ -15,12 +14,13 @@ from pathlib import Path
 import pytest
 
 from shipmill import refused
-from shipmill.agents import PLUGIN_UPDATE_REMOVED, AgentsConfig, Author, gh_identity_of
-from shipmill.cli import main
-from shipmill.config import Table, config_path
-from shipmill.errors import ReleaseError
-from shipmill.planner import Event
+from shipmill.config import config_path
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.release.plan import Event
+from shipmill.host.checkout import gh_identity
 from shipmill.policy import SOAK_REMOVED, Lane, Policy
+from shipmill.policy.agents import AgentsConfig, Author
+from shipmill.policy.table import Table
 from shipmill.refused import CATALOGUE, MIN_SOAK_DAYS, PLUGIN_UPDATE
 
 from .conftest import POLICY, Repo, at_day
@@ -72,9 +72,9 @@ def test_s052_1_the_catalogue_lists_both_refused_keys_with_what_they_turn_off_an
 
 def test_s052_1_each_message_is_todays_line_then_what_it_turns_off() -> None:
     assert MIN_SOAK_DAYS.removed == SOAK_REMOVED  # the line a load raised before spec 052
-    assert PLUGIN_UPDATE.removed == PLUGIN_UPDATE_REMOVED == "[agents] plugin_update was removed (spec 031); delete it"
+    assert PLUGIN_UPDATE.removed == "[agents] plugin_update was removed (spec 031); delete it"
     assert MIN_SOAK_DAYS.message == SOAK_OFF
-    assert PLUGIN_UPDATE.message == PLUGIN_UPDATE_REMOVED  # it turns nothing off
+    assert PLUGIN_UPDATE.message == PLUGIN_UPDATE.removed  # it turns nothing off
     assert PLUGIN_UPDATE.named == "[agents] plugin_update (spec 031)"
 
 
@@ -121,17 +121,17 @@ def test_s052_3_agents_config_parse_alone_drops_it_too(value: str) -> None:
 def test_s052_3_author_beside_plugin_update_reads_and_only_plugin_update_is_refused(repo: Repo) -> None:
     repo.write(repo.policy_file, POLICY + AGENTS + 'app_id = 7\nauthor = "decider"\nplugin_update = true\n')
     refused.begin()
-    identity = gh_identity_of(repo.root)
+    identity = gh_identity(repo.root)
     assert (identity.app_id, identity.author) == (7, Author.DECIDER)
     assert repo.policy.refused == (PLUGIN_UPDATE,)
 
 
 def test_s052_5_app_login_says_the_refusal_once(repo: Repo) -> None:
-    # app-login reads [agents] app_id through gh_identity_of; without app_id it exits 2 as before
+    # app-login reads [agents] app_id through gh_identity; without app_id it exits 2 as before
     repo.write(repo.policy_file, POLICY + AGENTS + "plugin_update = true\n")
     done = shipmill(repo, "app-login")
     assert done.returncode == 2
-    assert done.stderr.count(f"shipmill: refused: {PLUGIN_UPDATE_REMOVED}\n") == 1
+    assert done.stderr.count(f"shipmill: refused: {PLUGIN_UPDATE.removed}\n") == 1
     assert "app-login needs [agents] app_id" in done.stdout
 
 
@@ -156,39 +156,28 @@ def test_s052_3_both_keys_in_one_config_are_both_named(repo: Repo) -> None:
 )
 def test_s052_4_a_key_no_release_knew_still_exits_2_naming_it(repo: Repo, text: str, key: str) -> None:
     repo.write(repo.policy_file, text)
-    done = shipmill(repo, "plan", "--dry-run")
+    done = shipmill(repo, "plan", "--dry-run", "--event", "schedule")
     assert done.returncode == 2
     assert done.stdout == ""
-    assert re.search(rf"unknown keys \['{key}'\]", done.stderr), done.stderr
+    assert re.search(rf"unknown keys \[.*'{key}'.*\]", done.stderr), done.stderr
     assert "refused" not in done.stderr  # the load failed before any refusal was said
 
 
 # -- S-052-5: the stderr line, once; stdout and the exit code as without the key ------------------
 
 
-def test_s052_5_plan_says_the_plugin_update_refusal_once_and_otherwise_runs_as_without_it(repo: Repo) -> None:
-    now = at_day(1).isoformat()
-    repo.write(repo.policy_file, POLICY + AGENTS)
-    without = shipmill(repo, "plan", "--dry-run", "--event", "schedule", "--now", now)
-    repo.write(repo.policy_file, POLICY + AGENTS + "plugin_update = false\n")
-    done = shipmill(repo, "plan", "--dry-run", "--event", "schedule", "--now", now)
-    assert (without.returncode, without.stderr) == (0, "")
-    assert done.stderr == f"shipmill: refused: {PLUGIN_UPDATE_REMOVED}\n"
-    assert (done.returncode, done.stdout) == (without.returncode, without.stdout)
-
-
-def test_s052_5_plan_says_the_min_soak_days_refusal_once_and_only_the_stable_line_differs(repo: Repo) -> None:
-    now = at_day(1).isoformat()
-    without = shipmill(repo, "plan", "--dry-run", "--event", "schedule", "--now", now)
-    repo.write(repo.policy_file, soaked())
-    done = shipmill(repo, "plan", "--dry-run", "--event", "schedule", "--now", now)
-    assert done.stderr == f"shipmill: refused: {SOAK_OFF}\n"
-    assert done.returncode == without.returncode == 0
-    off, before = json.loads(done.stdout), json.loads(without.stdout)
-    stable = "stable: no rc after 1.0.0 to promote"
-    assert stable in before["reason"]
-    assert off["reason"] == before["reason"].replace(stable, f"stable: off: {SOAK_OFF}")
-    assert {k: v for k, v in off.items() if k != "reason"} == {k: v for k, v in before.items() if k != "reason"}
+@pytest.mark.parametrize(
+    ("text", "key"),
+    [(soaked(), "min_soak_days"), (POLICY + AGENTS + "plugin_update = false\n", "plugin_update")],
+    ids=["min_soak_days", "plugin_update"],
+)
+def test_s052_5_plan_refuses_a_removed_key_naming_it(repo: Repo, text: str, key: str) -> None:
+    """Spec 174: a moved command reads the config by `policy.load`, to which a removed key is one it doesn't
+    know, so `plan` stops before it decides and no lane releases"""
+    repo.write(repo.policy_file, text)
+    done = shipmill(repo, "plan", "--dry-run", "--event", "schedule", "--now", at_day(1).isoformat())
+    assert (done.returncode, done.stdout) == (2, "")
+    assert re.search(rf"unknown keys \['{key}'\]", done.stderr), done.stderr
 
 
 def test_s052_5_a_command_loading_the_config_twice_says_each_refusal_once(
@@ -199,17 +188,20 @@ def test_s052_5_a_command_loading_the_config_twice_says_each_refusal_once(
     for _ in range(2):
         Policy.load(config_path(repo.root))
         AgentsConfig.load(repo.root)
-    assert capsys.readouterr().err == f"shipmill: refused: {SOAK_OFF}\nshipmill: refused: {PLUGIN_UPDATE_REMOVED}\n"
+    assert capsys.readouterr().err == f"shipmill: refused: {SOAK_OFF}\nshipmill: refused: {PLUGIN_UPDATE.removed}\n"
     for _ in range(2):  # each command says it again, once
-        assert main(["--repo", str(repo.root), "settle-minutes"], github=repo.github) == 0
+        refused.begin()  # as the gate and the old CLI begin one
+        Policy.load(config_path(repo.root))
+        AgentsConfig.load(repo.root)
         captured = capsys.readouterr()
-        assert captured.err == f"shipmill: refused: {SOAK_OFF}\nshipmill: refused: {PLUGIN_UPDATE_REMOVED}\n"
-        assert captured.out == "30\n"
+        assert captured.err == f"shipmill: refused: {SOAK_OFF}\nshipmill: refused: {PLUGIN_UPDATE.removed}\n"
+        assert captured.out == ""
 
 
 def test_s052_5_a_config_without_a_refused_key_says_nothing(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     repo.write(repo.policy_file, POLICY + AGENTS)
-    assert main(["--repo", str(repo.root), "settle-minutes"], github=repo.github) == 0
+    refused.begin()
+    Policy.load(config_path(repo.root))
     assert capsys.readouterr().err == ""
 
 
@@ -259,13 +251,13 @@ def test_s052_7_a_stable_release_by_hand_exits_2_with_the_message(repo: Repo) ->
     release(repo, plan(repo, at_day(1)))  # rc1, which a hand start would promote without the key
     assert plan(repo, at_day(1, 9), event=Event.MANUAL, lane=Lane.STABLE).action == "release"
     repo.write(repo.policy_file, soaked())
-    with pytest.raises(ReleaseError) as caught:
+    with pytest.raises(ShipmillError) as caught:
         plan(repo, at_day(1, 9), event=Event.MANUAL, lane=Lane.STABLE)
     assert str(caught.value) == f"stable: off: {SOAK_OFF}"
     done = shipmill(repo, "plan", "--lane", "stable", "--event", "workflow_dispatch", "--dry-run")
     assert done.returncode == 2
     assert done.stdout == ""  # no plan, so no release
-    assert done.stderr == f"shipmill: refused: {SOAK_OFF}\nshipmill: stable: off: {SOAK_OFF}\n"
+    assert "unknown keys ['min_soak_days']" in done.stderr  # `plan` reads the config by `policy.load` (spec 174)
     # the other lanes still plan by hand, as without the key
     assert (
         plan(repo, at_day(1, 9), event=Event.MANUAL, lane=Lane.DEV).reason == "dev: v1.1.0rc1 already holds main's head"

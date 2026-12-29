@@ -66,6 +66,22 @@ def test_simplify_union_with_outer_bounds(spec: str, expected: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "spec,expected,version",
+    [
+        ("!=3.8.0.*,!=3.8", "!=3.8.0.*", "3.8.1"),
+        ("<3.7||==3.7.1.*", "!=3.7.0.*,<3.7.2.0", "3.7.1"),
+        ("!=1!3.8.0.*,!=1!3.8", "!=1!3.8.0.*", "1!3.8.1"),
+    ],
+)
+def test_simplify_union_with_short_lower_version(
+    spec: str, expected: str, version: str
+) -> None:
+    value = parse_version_specifier(spec)
+    assert str(value) == expected
+    assert value.contains(version)
+
+
+@pytest.mark.parametrize(
     "spec,parsed",
     [
         (
@@ -148,3 +164,23 @@ def test_union_contains(
     value = parse_version_specifier(spec)
     assert isinstance(value, UnionSpecifier)
     assert value.contains(version, prereleases) is expected
+
+
+@pytest.mark.parametrize(
+    "spec,version,expected",
+    [
+        ("<1.0||>=1.0.post1", "1.0", False),
+        ("<1.0||>=1.0.post1", "1.0.post1", True),
+        ("<1.0.post1||>=2.0", "1.0", True),
+        ("<1.0.post1||>=2.0", "1.5", False),
+        ("<1.0||>=2.0.post1", "2.0", False),
+        ("<1.0||>=2.0.post1", "2.0.post1", True),
+    ],
+)
+def test_union_gap_with_post_release_bound(
+    spec: str, version: str, expected: bool
+) -> None:
+    value = parse_version_specifier(spec)
+    assert isinstance(value, UnionSpecifier)
+    assert str(value) == spec
+    assert value.contains(version) is expected

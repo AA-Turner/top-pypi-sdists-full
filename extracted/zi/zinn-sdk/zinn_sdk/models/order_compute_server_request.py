@@ -66,6 +66,12 @@ class OrderComputeServerRequest:
                 (`refusal.compute.machineFamilyChanged`) before anything is charged, never silently built on the other family.
                 Blank = the family the engine resolves at the order, which is then stamped on the line and held to at payment
                 and at build (a paid line whose family can no longer be built is HELD, never refunded).
+            setup_fee_minor (int | None | Unset): Hourly orders only. The one-off setup fee the order review showed, integer
+                minor units of the account's currency (0 = none). A different fee at the order refuses it `422`
+                (`refusal.commerce.totalChanged`) and nothing is charged. Omitted: the fee is not compared, and the machine's
+                current fee is charged. The fee is charged once, with the first settled hours. It is in the answers an order
+                review is built from: `setup_fee_by_zone` and `cart_setup_fee_by_zone` of the size, `metered_setup_minor` of an
+                auction offer.
             managed_care (bool | Unset): Server Care on a pay-by-the-hour machine (`orderMeteredComputeServer`; a monthly
                 machine takes it on its cart line). The care's monthly price joins the meter's hourly rate (`ceil((plan + care)
                 / 730)` an hour, never above the month) from the machine's first care report; nothing is charged for care before
@@ -93,6 +99,7 @@ class OrderComputeServerRequest:
     ssh_keys: list[str] | Unset = UNSET
     management: OrderComputeServerRequestManagement | Unset = UNSET
     architecture: OrderComputeServerRequestArchitecture | Unset = UNSET
+    setup_fee_minor: int | None | Unset = UNSET
     managed_care: bool | Unset = False
     blueprint: OrderComputeServerRequestBlueprint | Unset = OrderComputeServerRequestBlueprint.VALUE_0
     term_months: int | Unset = 1
@@ -133,6 +140,12 @@ class OrderComputeServerRequest:
         if not isinstance(self.architecture, Unset):
             architecture = self.architecture.value
 
+        setup_fee_minor: int | None | Unset
+        if isinstance(self.setup_fee_minor, Unset):
+            setup_fee_minor = UNSET
+        else:
+            setup_fee_minor = self.setup_fee_minor
+
         managed_care = self.managed_care
 
         blueprint: str | Unset = UNSET
@@ -171,6 +184,8 @@ class OrderComputeServerRequest:
             field_dict["management"] = management
         if architecture is not UNSET:
             field_dict["architecture"] = architecture
+        if setup_fee_minor is not UNSET:
+            field_dict["setup_fee_minor"] = setup_fee_minor
         if managed_care is not UNSET:
             field_dict["managed_care"] = managed_care
         if blueprint is not UNSET:
@@ -234,6 +249,15 @@ class OrderComputeServerRequest:
         else:
             architecture = OrderComputeServerRequestArchitecture(_architecture)
 
+        def _parse_setup_fee_minor(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        setup_fee_minor = _parse_setup_fee_minor(d.pop("setup_fee_minor", UNSET))
+
         managed_care = d.pop("managed_care", UNSET)
 
         _blueprint = d.pop("blueprint", UNSET)
@@ -262,6 +286,7 @@ class OrderComputeServerRequest:
             ssh_keys=ssh_keys,
             management=management,
             architecture=architecture,
+            setup_fee_minor=setup_fee_minor,
             managed_care=managed_care,
             blueprint=blueprint,
             term_months=term_months,

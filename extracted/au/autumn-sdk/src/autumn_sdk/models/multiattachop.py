@@ -1367,7 +1367,7 @@ class MultiAttachFreeTrialParams(BaseModel):
         return m
 
 
-MultiAttachIssueMethod = Literal[
+MultiAttachInvoiceModeIssueMethod = Literal[
     "draft",
     "finalize",
     "send",
@@ -1395,7 +1395,7 @@ class MultiAttachInvoiceModeTypedDict(TypedDict):
     r"""Deprecated: use the top-level enable_plan on attach, billing.update and set_plans. If true, enables the plan before the invoice is paid: once a draft is finalized, now when the invoice is issued straight away, or before a future starts_at."""
     finalize: NotRequired[bool]
     r"""Deprecated: use issue_method. true sends the invoice (issue_method: send), false keeps it as a draft (issue_method: draft). Defaults to true. Ignored when issue_method is set. Like issue_method, rejected on a request that creates no invoice now."""
-    issue_method: NotRequired[MultiAttachIssueMethod]
+    issue_method: NotRequired[MultiAttachInvoiceModeIssueMethod]
     r"""How far the invoice created now advances. draft leaves it editable for manual review. finalize opens it without Stripe emailing, reminding or charging (auto_advance off), for invoices collected outside Stripe. send opens it and lets Stripe email it. Defaults to send. Requires enabled: true. Only applies to an invoice the request creates right away ($0 and credit invoices included): a request that invoices nothing now, such as a future starts_at or an end-of-cycle change, rejects it. Renewal invoices follow the customer's config.renewal_issue_method."""
     invoice_template_id: NotRequired[str]
     r"""ID of an invoice template (configured in billing settings) whose footer (e.g. bank details) is applied to the invoice."""
@@ -1427,7 +1427,7 @@ class MultiAttachInvoiceMode(BaseModel):
     ] = None
     r"""Deprecated: use issue_method. true sends the invoice (issue_method: send), false keeps it as a draft (issue_method: draft). Defaults to true. Ignored when issue_method is set. Like issue_method, rejected on a request that creates no invoice now."""
 
-    issue_method: Optional[MultiAttachIssueMethod] = None
+    issue_method: Optional[MultiAttachInvoiceModeIssueMethod] = None
     r"""How far the invoice created now advances. draft leaves it editable for manual review. finalize opens it without Stripe emailing, reminding or charging (auto_advance off), for invoices collected outside Stripe. send opens it and lets Stripe email it. Defaults to send. Requires enabled: true. Only applies to an invoice the request creates right away ($0 and credit invoices included): a request that invoices nothing now, such as a future starts_at or an end-of-cycle change, rejects it. Renewal invoices follow the customer's config.renewal_issue_method."""
 
     invoice_template_id: Optional[str] = None
@@ -1451,6 +1451,61 @@ class MultiAttachInvoiceMode(BaseModel):
                 "payment_method_types",
             ]
         )
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+MultiAttachMarketplaceModeIssueMethod = Literal[
+    "send",
+    "draft",
+]
+r"""Send releases the offer so the buyer can accept it immediately; draft leaves it in draft. Defaults to send."""
+
+
+class MultiAttachMarketplaceModeTypedDict(TypedDict):
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
+
+    marketplace: Literal["aws"]
+    r"""The marketplace that issues the private offer."""
+    issue_method: NotRequired[MultiAttachMarketplaceModeIssueMethod]
+    r"""Send releases the offer so the buyer can accept it immediately; draft leaves it in draft. Defaults to send."""
+    expires_in_days: NotRequired[int]
+    r"""How many days the buyer has to accept the offer. Defaults to the organization's default net terms, or 30."""
+    auto_renew: NotRequired[bool]
+    r"""Whether the offer renews automatically. Defaults to true; false omits the RenewalTerm so the agreement doesn't auto-renew."""
+
+
+class MultiAttachMarketplaceMode(BaseModel):
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
+
+    marketplace: Annotated[
+        Annotated[Literal["aws"], AfterValidator(validate_const("aws"))],
+        pydantic.Field(alias="marketplace"),
+    ] = "aws"
+    r"""The marketplace that issues the private offer."""
+
+    issue_method: Optional[MultiAttachMarketplaceModeIssueMethod] = "send"
+    r"""Send releases the offer so the buyer can accept it immediately; draft leaves it in draft. Defaults to send."""
+
+    expires_in_days: Optional[int] = None
+    r"""How many days the buyer has to accept the offer. Defaults to the organization's default net terms, or 30."""
+
+    auto_renew: Optional[bool] = None
+    r"""Whether the offer renews automatically. Defaults to true; false omits the RenewalTerm so the agreement doesn't auto-renew."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["issue_method", "expires_in_days", "auto_renew"])
         serialized = handler(self)
         m = {}
 
@@ -1959,6 +2014,8 @@ class MultiAttachParamsTypedDict(TypedDict):
     r"""Currency to bill this multi-attach in (e.g. usd, eur). Must match the customer's currency if they are already locked to one, and every plan must offer a paid price in it. Defaults to the customer's currency, then the org default."""
     invoice_mode: NotRequired[MultiAttachInvoiceModeTypedDict]
     r"""Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately."""
+    marketplace_mode: NotRequired[MultiAttachMarketplaceModeTypedDict]
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
     discounts: NotRequired[List[MultiAttachAttachDiscountTypedDict]]
     r"""List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code."""
     billing_behavior: NotRequired[MultiAttachBillingBehavior]
@@ -2004,6 +2061,9 @@ class MultiAttachParams(BaseModel):
     invoice_mode: Optional[MultiAttachInvoiceMode] = None
     r"""Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately."""
 
+    marketplace_mode: Optional[MultiAttachMarketplaceMode] = None
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
+
     discounts: Optional[List[MultiAttachAttachDiscount]] = None
     r"""List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code."""
 
@@ -2048,6 +2108,7 @@ class MultiAttachParams(BaseModel):
                 "starts_at",
                 "currency",
                 "invoice_mode",
+                "marketplace_mode",
                 "discounts",
                 "billing_behavior",
                 "billing_cycle_anchor",
@@ -2178,6 +2239,79 @@ class MultiAttachRequiredAction(BaseModel):
     r"""A human-readable explanation of why this action is required."""
 
 
+MultiAttachStatus = Union[
+    Literal[
+        "creating",
+        "draft",
+        "sent",
+        "failed",
+    ],
+    UnrecognizedStr,
+]
+r"""The status of the marketplace private offer."""
+
+
+class MultiAttachMarketplaceOfferTypedDict(TypedDict):
+    r"""The marketplace private offer created for this request. Only present for marketplace billing."""
+
+    status: MultiAttachStatus
+    r"""The status of the marketplace private offer."""
+    marketplace: Literal["aws"]
+    r"""The marketplace that holds the private offer."""
+    offer_id: NotRequired[Nullable[str]]
+    r"""The marketplace private offer ID, or null while it is still being created."""
+    failure_reason: NotRequired[str]
+    r"""Why the marketplace private offer failed, when status is failed."""
+
+
+class MultiAttachMarketplaceOffer(BaseModel):
+    r"""The marketplace private offer created for this request. Only present for marketplace billing."""
+
+    status: MultiAttachStatus
+    r"""The status of the marketplace private offer."""
+
+    marketplace: Annotated[
+        Annotated[Literal["aws"], AfterValidator(validate_const("aws"))],
+        pydantic.Field(alias="marketplace"),
+    ] = "aws"
+    r"""The marketplace that holds the private offer."""
+
+    offer_id: OptionalNullable[str] = None
+    r"""The marketplace private offer ID, or null while it is still being created."""
+
+    failure_reason: Optional[str] = None
+    r"""Why the marketplace private offer failed, when status is failed."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["offer_id", "failure_reason"])
+        nullable_fields = set(["offer_id"])
+        null_default_fields = set(["offer_id"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
 class MultiAttachResponseTypedDict(TypedDict):
     r"""OK"""
 
@@ -2197,6 +2331,8 @@ class MultiAttachResponseTypedDict(TypedDict):
     r"""Only returned when redirect_mode is 'elements': Autumn's publishable key to load Stripe.js with when stripe_account_id is set. Null when your own Stripe secret key owns the session, or for Autumn platform orgs; the Stripe Elements guide lists which key to use then."""
     required_action: NotRequired[MultiAttachRequiredActionTypedDict]
     r"""Details about any action required to complete the payment. Present when the payment could not be processed automatically."""
+    marketplace_offer: NotRequired[MultiAttachMarketplaceOfferTypedDict]
+    r"""The marketplace private offer created for this request. Only present for marketplace billing."""
 
 
 class MultiAttachResponse(BaseModel):
@@ -2226,6 +2362,9 @@ class MultiAttachResponse(BaseModel):
     required_action: Optional[MultiAttachRequiredAction] = None
     r"""Details about any action required to complete the payment. Present when the payment could not be processed automatically."""
 
+    marketplace_offer: Optional[MultiAttachMarketplaceOffer] = None
+    r"""The marketplace private offer created for this request. Only present for marketplace billing."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -2237,6 +2376,7 @@ class MultiAttachResponse(BaseModel):
                 "stripe_account_id",
                 "stripe_publishable_key",
                 "required_action",
+                "marketplace_offer",
             ]
         )
         nullable_fields = set(
@@ -2282,6 +2422,10 @@ try:
 except NameError:
     pass
 try:
+    MultiAttachMarketplaceMode.model_rebuild()
+except NameError:
+    pass
+try:
     MultiAttachUsageLimit.model_rebuild()
 except NameError:
     pass
@@ -2291,5 +2435,9 @@ except NameError:
     pass
 try:
     MultiAttachParams.model_rebuild()
+except NameError:
+    pass
+try:
+    MultiAttachMarketplaceOffer.model_rebuild()
 except NameError:
     pass

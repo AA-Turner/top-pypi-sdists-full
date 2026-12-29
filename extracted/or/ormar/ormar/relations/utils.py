@@ -1,10 +1,7 @@
-from typing import TYPE_CHECKING, Any
-from weakref import ProxyTypes, proxy
+from typing import Any
+from weakref import ProxyTypes
 
-from ormar.fields.foreign_key import ForeignKeyField
-
-if TYPE_CHECKING:  # pragma no cover
-    from ormar import Model
+from ormar.exceptions import ModelPersistenceError
 
 
 def is_proxy(value: Any) -> bool:
@@ -41,21 +38,23 @@ def is_dead_proxy(value: Any) -> bool:
     return is_proxy(value) and referent(value) is None
 
 
-def is_replaceable_entry(entry: Any, child: Any) -> bool:
+def is_replaceable_entry(entry: Any, child: Any, weak: bool) -> bool:
     """
     Checks if a weak proxy listed in a relation can be replaced with the child
     that matched it: a dead proxy (its model no longer exists), or a proxy to
-    this very child when the child itself is a strong reference.
+    this very child when the child is added as a strong reference.
 
     :param entry: weak proxy listed in the relation
     :type entry: Any
-    :param child: model, or weak proxy to one, being added to the relation
+    :param child: model being added to the relation
     :type child: Any
+    :param weak: whether the child is added through a weak entry
+    :type weak: bool
     :return: whether the entry should be replaced with the child
     :rtype: bool
     """
     listed_model = referent(entry)
-    return listed_model is None or (not is_proxy(child) and listed_model is child)
+    return listed_model is None or (not weak and listed_model is child)
 
 
 def is_same_model(stored: Any, model: Any) -> bool:
@@ -73,27 +72,33 @@ def is_same_model(stored: Any, model: Any) -> bool:
     return referent(stored) is model
 
 
-def get_relations_sides_and_names(
-    to_field: ForeignKeyField, parent: "Model", child: "Model"
-) -> tuple["Model", "Model", str, str]:
+def required_key_error(
+    children: str, owner_name: str, field_name: str
+) -> ModelPersistenceError:
     """
-    Determines the names of child and parent relations names, as well as
-    changes one of the sides of the relation into weakref.proxy to model.
+    Builds the error raised before children with a required (not nullable)
+    foreign key would be unlinked and kept, by ``remove()``, ``clear()`` or
+    ``save_related()``; nothing is written when it is raised.
 
-    :param to_field: field with relation definition
-    :type to_field: ForeignKeyField
-    :param parent: parent model
-    :type parent: Model
-    :param child: child model
-    :type child: Model
-    :return: parent, child, child_name, to_name
-    :rtype: tuple["Model", "Model", str, str]
+    Example::
+
+        required_key_error(children="book 1", owner_name="album", field_name="author")
+        # -> ModelPersistenceError("Cannot unlink book 1 from album: the foreign
+        #    key 'author' is required, so it cannot be set to None. Delete it
+        #    (keep_reversed=False) or move it to another album.")
+
+    :param children: the children that would be unlinked, e.g. ``book 1``
+    :type children: str
+    :param owner_name: name of the model the children point at
+    :type owner_name: str
+    :param field_name: name of the children's foreign key
+    :type field_name: str
+    :return: the error raised before unlinking children whose foreign key is
+        required, as it cannot be set to None
+    :rtype: ModelPersistenceError
     """
-    to_name = to_field.name
-    child_name = to_field.get_related_name()
-    if to_field.virtual:
-        child_name, to_name = to_name, child_name
-        child, parent = parent, proxy(child)
-    else:
-        child = proxy(child)
-    return parent, child, child_name, to_name
+    return ModelPersistenceError(
+        f"Cannot unlink {children} from {owner_name}: the foreign key "
+        f"'{field_name}' is required, so it cannot be set to None. Delete "
+        f"it (keep_reversed=False) or move it to another {owner_name}."
+    )

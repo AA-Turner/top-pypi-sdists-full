@@ -6,18 +6,22 @@ from pathlib import Path
 
 import pytest
 
-from shipmill.cli import main
+from shipmill.domain.errors import ShipmillError
 from shipmill.domain.release.changelog import Changelog
-from shipmill.errors import ReleaseError
-from shipmill.github import WorkflowRun
+from shipmill.domain.release.deployment import StartedRun
+from shipmill.domain.release.plan import Decision, Event, Hotfix
+from shipmill.domain.release.version import Version
+from shipmill.domain.release.work_branch import work_branch
+from shipmill.domain.release.workflow_run import ActionsRun
 from shipmill.host.git import Git
-from shipmill.land import ActionsRun, Stop, cleanup, land, prepare, work_branch
-from shipmill.planner import Decision, Event, Hotfix, Planner
+from shipmill.ops.release_prepare import Stop
 from shipmill.policy import Lane, Mode, Policy, Style
-from shipmill.version import Version
+from shipmill.reconcile.release_plan import Planner
 
 from .conftest import Repo, Repos, at_day
 from .moved_commands import ran, text
+from .release_commands import release as released
+from .release_steps import cleanup, land, prepare
 
 
 def plan(
@@ -30,7 +34,7 @@ def plan(
     repo.at(now)  # the release this plan leads to is made at the same time
     repo.git.fetch("+refs/heads/main:refs/remotes/origin/main")
     repo.git.run("checkout", "-q", "--detach", "origin/main")
-    return Planner(repo.git, repo.policy, repo.github, now).plan(event, lane, hotfix=hotfix)
+    return Planner(repo.git, repo.files, repo.policy, repo.github, now).plan(event, lane, hotfix=hotfix)
 
 
 def release(repo: Repo, decision: Decision) -> str:
@@ -330,7 +334,7 @@ def test_a_bad_rc_section_to_fold_leaves_the_rc_lane_releasing(repo: Repo) -> No
     fold_error = f"1.1.0rc2, folded into 1.1.0: text outside a '- ' entry: {prose!r}"
 
     # nothing else to release: the plan fails with the stable lane's error, as before
-    with pytest.raises(ReleaseError, match="folded into 1.1.0"):
+    with pytest.raises(ShipmillError, match="folded into 1.1.0"):
         plan(repo, at_day(4))
 
     # a pending entry: the rc lane cuts the next rc, and the reason names the stable lane's error
@@ -344,7 +348,7 @@ def test_a_bad_rc_section_to_fold_leaves_the_rc_lane_releasing(repo: Repo) -> No
     assert prose in (repo.git.show(sha, "CHANGELOG.md") or "")
 
     # the stable lane started by hand still fails with the fold's error
-    with pytest.raises(ReleaseError, match="folded into 1.1.0"):
+    with pytest.raises(ShipmillError, match="folded into 1.1.0"):
         plan(repo, at_day(9), event=Event.MANUAL, lane=Lane.STABLE)
 
 
@@ -396,7 +400,7 @@ def test_unchanged_ci_still_promotes(tmp_path: Path, repos: Repos) -> None:  # #
 
 
 def test_the_ci_comparison_fails_on_a_git_error(repo: Repo) -> None:  # #317
-    with pytest.raises(ReleaseError, match="git diff --quiet"):
+    with pytest.raises(ShipmillError, match="git diff --quiet"):
         repo.git.differs("v9.9.9rc1", "HEAD", ".github/workflows/")
 
 
@@ -429,7 +433,7 @@ def test_hotfix_refuses_a_pr_without_an_entry(repo: Repo) -> None:
     repo.git.run("push", "-q", "origin", "main")
     repo.github.merges[5] = repo.git.sha()
     decision = plan(repo, at_day(1), event=Event.MANUAL, lane=Lane.HOTFIX, hotfix=Hotfix((5,)))
-    with pytest.raises(ReleaseError, match="adds no CHANGELOG entry: a hotfix ships"):
+    with pytest.raises(ShipmillError, match="adds no CHANGELOG entry: a hotfix ships"):
         prepare(
             repo.git,
             repo.policy,
@@ -460,7 +464,7 @@ def test_dry_run_and_off(repo: Repo) -> None:
     repo.merge(1, "Added", "Feature A")
     repo.git.fetch()
     repo.git.run("checkout", "-q", "--detach", "origin/main")
-    planner = Planner(repo.git, repo.policy, repo.github, at_day(1))
+    planner = Planner(repo.git, repo.files, repo.policy, repo.github, at_day(1))
     assert planner.plan(Event.SCHEDULE, dry_run=True).mode is Mode.DRY_RUN
     repo.write(
         repo.policy_file,
@@ -471,7 +475,7 @@ def test_dry_run_and_off(repo: Repo) -> None:
 
 def test_unknown_heading_fails(repo: Repo) -> None:
     repo.merge(1, "Improved", "Something")
-    with pytest.raises(ReleaseError, match="'Improved' is not in the policy's"):
+    with pytest.raises(ShipmillError, match="'Improved' is not in the policy's"):
         plan(repo, at_day(1))
 
 
@@ -484,7 +488,7 @@ def test_land_refuses_an_existing_tag(repo: Repo) -> None:
         repo.git, repo.policy, decision.lane, decision.version, decision.base, day, commit=True, push=True
     )
     repo.git.run("push", "-q", "origin", f"{decision.base}:refs/tags/{decision.version.tag}")
-    with pytest.raises(ReleaseError, match="exists on origin"):
+    with pytest.raises(ShipmillError, match="exists on origin"):
         land(repo.git, repo.policy, repo.github, decision.lane, decision.version, prepared.sha, decision.base, day)
 
 
@@ -536,7 +540,7 @@ def test_3600_a_rerun_after_a_land_that_pushed_its_tag_still_refuses(repo: Repo)
     )
     repo.git.run("push", "-q", "origin", f"{prepared.sha}:refs/tags/{decision.version.tag}")
     assert cleanup(repo.git, decision.version)
-    with pytest.raises(ReleaseError, match="exists on origin"):
+    with pytest.raises(ShipmillError, match="exists on origin"):
         land(repo.git, repo.policy, repo.github, decision.lane, decision.version, prepared.sha, decision.base, day)
 
 
@@ -577,7 +581,7 @@ def test_3721_a_rerun_after_another_run_released_the_version_lands_nothing(repo:
 def test_3721_a_rerun_whose_own_commit_carries_the_annotated_tag_still_refuses(repo: Repo) -> None:
     decision, sha = _rerun_after_another_release(repo, "ours")
     assert decision.version is not None and decision.lane is not None
-    with pytest.raises(ReleaseError, match="exists on origin already, and .* is gone from it"):
+    with pytest.raises(ShipmillError, match="exists on origin already, and .* is gone from it"):
         land(repo.git, repo.policy, repo.github, decision.lane, decision.version, sha, decision.base, at_day(1).date())
 
 
@@ -601,7 +605,7 @@ def test_3600_land_refuses_a_work_branch_another_run_replaced(repo: Repo) -> Non
     )
     work = work_branch(decision.version)
     repo.git.run("push", "-q", "-f", "origin", f"{decision.base}:refs/heads/{work}")
-    with pytest.raises(ReleaseError, match="another run replaced it"):
+    with pytest.raises(ShipmillError, match="another run replaced it"):
         land(repo.git, repo.policy, repo.github, decision.lane, decision.version, prepared.sha, decision.base, day)
 
 
@@ -613,7 +617,7 @@ def test_prepare_names_a_branch_that_blocks_the_work_branch(repo: Repo) -> None:
     day = at_day(1).date()
     args = (repo.git, repo.policy, decision.lane, decision.version, decision.base, day)
     work = work_branch(decision.version)
-    with pytest.raises(ReleaseError) as caught:
+    with pytest.raises(ShipmillError) as caught:
         prepare(*args, commit=True, push=True)
     assert str(caught.value) == (
         f"origin has a branch 'shipmill', which blocks the work branch {work}; delete or rename it"
@@ -667,7 +671,7 @@ def test_a_rejected_tag_push_is_retried(repo: Repo) -> None:
 
 def test_a_refused_tag_push_reports_gits_error(repo: Repo) -> None:
     _reject_tags(repo, times=None)
-    with pytest.raises(ReleaseError, match="rejected 2 times: .*tags are refused for now"):
+    with pytest.raises(ShipmillError, match="rejected 2 times: .*tags are refused for now"):
         _land_rc(repo, waits=(0, 0))
 
 
@@ -742,8 +746,8 @@ def _orphan(tmp_path: Path, repos: Repos) -> tuple[Repo, Args, str, str]:
     return repo, args, work, left
 
 
-def _run(number: int, status: str = "in_progress") -> WorkflowRun:
-    return WorkflowRun(number, status, at_day(1))
+def _run(number: int, status: str = "in_progress") -> StartedRun:
+    return StartedRun(number, status, at_day(1))
 
 
 @pytest.mark.parametrize("status", ["queued", "in_progress", "waiting"])
@@ -776,7 +780,7 @@ def test_prepare_stops_when_the_token_cant_list_runs(tmp_path: Path, repos: Repo
 def test_prepare_fails_on_any_other_error_listing_runs(tmp_path: Path, repos: Repos) -> None:
     repo, args, work, left = _orphan(tmp_path, repos)
     repo.github.actions_error = "HTTP 404: Not Found"
-    with pytest.raises(ReleaseError, match="HTTP 404"):
+    with pytest.raises(ShipmillError, match="HTTP 404"):
         prepare(*args, commit=True, push=True, github=repo.github, run=THIS_RUN)
     assert repo.git.remote_branch(work) == left
 
@@ -800,45 +804,41 @@ def test_actions_run_is_read_from_githubs_variables() -> None:
     assert ActionsRun.parse(WORKFLOW_REF, "37362724489") == ActionsRun("release.yml", 37362724489)
     assert ActionsRun.parse("", "") is None
     for ref, run_id in [(WORKFLOW_REF, ""), ("release.yml", "1"), (WORKFLOW_REF, "x")]:
-        with pytest.raises(ReleaseError, match="name no workflow run"):
+        with pytest.raises(ShipmillError, match="name no workflow run"):
             ActionsRun.parse(ref, run_id)
 
 
-def _cli_prepare(repo: Repo, tmp_path: Path, run_id: str) -> tuple[str, str]:
+def _cli_prepare(repo: Repo, tmp_path: Path, run_id: str) -> tuple[str, str, str]:
     """`shipmill prepare --push` as the workflow runs it: its GITHUB_OUTPUT, stdout, and step summary"""
     decision = plan(repo, at_day(1))
     assert decision.version is not None and decision.lane is not None
     output, summary = tmp_path / "output", tmp_path / "summary"
     argv = [
-        "--repo", str(repo.root), "prepare", "--lane", decision.lane.value, "--version", str(decision.version),
+        "--lane", decision.lane.value, "--version", str(decision.version),
         "--base", decision.base, "--date", "2026-10-06", "--push", "--github-output", str(output),
-        "--workflow-ref", WORKFLOW_REF, "--run-id", run_id, "--step-summary", str(summary),
     ]  # fmt: skip
-    assert main(argv, repo.github) == 0
-    return output.read_text("utf-8"), summary.read_text("utf-8") if summary.exists() else ""
+    environ = {"GITHUB_WORKFLOW_REF": WORKFLOW_REF, "GITHUB_RUN_ID": run_id, "GITHUB_STEP_SUMMARY": str(summary)}
+    said = text(released(repo, "prepare", *argv, environ=environ))
+    return output.read_text("utf-8"), said, summary.read_text("utf-8") if summary.exists() else ""
 
 
-def test_cli_warns_about_a_held_work_branch_and_stays_green(
-    tmp_path: Path, repos: Repos, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_cli_warns_about_a_held_work_branch_and_stays_green(tmp_path: Path, repos: Repos) -> None:
     repo, _, work, left = _orphan(tmp_path, repos)
     repo.github.actions_error = "Resource not accessible by integration (HTTP 403)"
-    output, summary = _cli_prepare(repo, tmp_path, "20")
-    out = capsys.readouterr()
+    output, said, summary = _cli_prepare(repo, tmp_path, "20")
     assert "sha=\n" in output
-    assert f"::warning title=Work branch held::{work} is on origin at {left[:12]};" in out.out
-    assert "grant `actions: read` to the prepare job in .github/workflows/release.yml" in out.out
+    assert f"::warning title=Work branch held::{work} is on origin at {left[:12]};" in said
+    assert "grant `actions: read` to the prepare job in .github/workflows/release.yml" in said
     assert summary.startswith(f"Work branch held: {work} is on origin at {left[:12]};")
-    assert "grant `actions: read`" in out.err
 
 
-def test_cli_reports_a_replaced_work_branch(tmp_path: Path, repos: Repos, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_reports_a_replaced_work_branch(tmp_path: Path, repos: Repos) -> None:
     repo, _, work, left = _orphan(tmp_path, repos)
     repo.github.active["release.yml"] = [_run(20)]
-    output, summary = _cli_prepare(repo, tmp_path, "20")
+    output, said, summary = _cli_prepare(repo, tmp_path, "20")
     sha = repo.git.remote_branch(work)
     assert sha is not None and sha != left and f"sha={sha}\n" in output
-    assert "::notice title=Orphaned work branch replaced::" in capsys.readouterr().out
+    assert "::notice title=Orphaned work branch replaced::" in said
     assert "no other run of release.yml is queued or in progress" in summary
 
 

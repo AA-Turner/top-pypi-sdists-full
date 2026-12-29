@@ -7,6 +7,8 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="ContainerMailServiceType1")
 
 
@@ -18,7 +20,9 @@ class ContainerMailServiceType1:
         fqdn (str):
         status (str):
         dns_published (bool):
-        mailbox_limit (int):
+        mailbox_limit (int): Mailboxes this domain may hold now, bought packs included (`-1` = no limit).
+        mailboxes_used (int | Unset): Mailboxes that count towards the limit.
+        mailbox_quota_mb (int | Unset): Size of a new mailbox here (`0` = no limit).
     """
 
     id: UUID
@@ -26,6 +30,8 @@ class ContainerMailServiceType1:
     status: str
     dns_published: bool
     mailbox_limit: int
+    mailboxes_used: int | Unset = UNSET
+    mailbox_quota_mb: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -39,6 +45,10 @@ class ContainerMailServiceType1:
 
         mailbox_limit = self.mailbox_limit
 
+        mailboxes_used = self.mailboxes_used
+
+        mailbox_quota_mb = self.mailbox_quota_mb
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -50,6 +60,10 @@ class ContainerMailServiceType1:
                 "mailbox_limit": mailbox_limit,
             }
         )
+        if mailboxes_used is not UNSET:
+            field_dict["mailboxes_used"] = mailboxes_used
+        if mailbox_quota_mb is not UNSET:
+            field_dict["mailbox_quota_mb"] = mailbox_quota_mb
 
         return field_dict
 
@@ -66,12 +80,18 @@ class ContainerMailServiceType1:
 
         mailbox_limit = d.pop("mailbox_limit")
 
+        mailboxes_used = d.pop("mailboxes_used", UNSET)
+
+        mailbox_quota_mb = d.pop("mailbox_quota_mb", UNSET)
+
         container_mail_service_type_1 = cls(
             id=id,
             fqdn=fqdn,
             status=status,
             dns_published=dns_published,
             mailbox_limit=mailbox_limit,
+            mailboxes_used=mailboxes_used,
+            mailbox_quota_mb=mailbox_quota_mb,
         )
 
         container_mail_service_type_1.additional_properties = d

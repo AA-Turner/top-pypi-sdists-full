@@ -114,23 +114,50 @@ fn intern_deduplicates_by_identity() {
         let a = PyString::new(py, "x").into_any();
 
         // The same object interns to one slot.
-        let first = pool.intern(&a);
-        let again = pool.intern(&a);
+        let first = pool.intern(&a).expect("the constant is read");
+        let again = pool.intern(&a).expect("the constant is read");
         assert_eq!(first, again);
         assert_eq!(pool.items().len(), 1);
 
         // A distinct object takes a new slot.
         let b = PyList::empty(py).into_any();
-        let second = pool.intern(&b);
+        let second = pool.intern(&b).expect("the constant is read");
         assert_ne!(first, second);
         assert_eq!(pool.items().len(), 2);
 
         // Dedup is by identity, not value: a fresh equal-but-distinct object
         // gets its own slot rather than collapsing onto the first.
         let c = PyList::empty(py).into_any();
-        let third = pool.intern(&c);
+        let third = pool.intern(&c).expect("the constant is read");
         assert_ne!(second, third);
         assert_eq!(pool.items().len(), 3);
+    });
+}
+
+/// Two spellings of one value are one constant in a pool read by its keys: an `int`
+/// past sixty-four bits by its digits, and a value type's by its text. A value equal to
+/// neither is another. Each is computed as it is read: the interpreter without the GIL holds
+/// one object for a constant its code writes.
+#[test]
+fn equal_values_are_one_constant_in_a_pool_read_by_its_keys() {
+    Python::attach(|py| {
+        let read = |code: &std::ffi::CStr| py.eval(code, None, None).expect("a constant");
+        for (code, other) in [
+            (c"1 << int('70')", c"(1 << int('70')) + 1"),
+            (c"-(1 << int('70'))", c"1 << int('70')"),
+            (
+                c"__import__('decimal').Decimal('1.50')",
+                c"__import__('decimal').Decimal('1.51')",
+            ),
+        ] {
+            let (one, two) = (read(code), read(code));
+            assert!(!one.is(&two), "{code:?}: one object");
+            let mut pool = Pool::default();
+            pool.reserve(py, COMPARED + 1).expect("the keys are read");
+            let slots = [&one, &two, &read(other)]
+                .map(|value| pool.intern(value).expect("the constant is read"));
+            assert_eq!(slots, [0, 0, 1], "{code:?}");
+        }
     });
 }
 
@@ -154,19 +181,54 @@ fn a_method_read_twice_is_one_constant() {
             (&logger, "isEnabledFor", "getChild"),
         ] {
             let mut pool = Pool::default();
-            let slot = pool.intern(&method(owner, name));
-            assert_eq!(pool.intern(&method(owner, name)), slot, "{name}");
-            assert_ne!(pool.intern(&method(owner, other)), slot, "{other}");
-            assert_eq!(pool.intern(&method(owner, name)), slot, "{name}");
+            let slot = pool
+                .intern(&method(owner, name))
+                .expect("the constant is read");
+            assert_eq!(
+                pool.intern(&method(owner, name))
+                    .expect("the constant is read"),
+                slot,
+                "{name}"
+            );
+            assert_ne!(
+                pool.intern(&method(owner, other))
+                    .expect("the constant is read"),
+                slot,
+                "{other}"
+            );
+            assert_eq!(
+                pool.intern(&method(owner, name))
+                    .expect("the constant is read"),
+                slot,
+                "{name}"
+            );
             let items = vec![method(owner, name).unbind()];
-            let keys = Arc::new(PoolKeys::of(py, &items));
+            let keys = Arc::new(PoolKeys::of(py, &items).expect("the constants are read"));
             let mut seeded = Pool::seeded_by(items, keys);
-            assert_eq!(seeded.intern(&method(owner, name)), 0, "{name}");
-            assert_eq!(seeded.intern(&method(owner, other)), 1, "{other}");
+            assert_eq!(
+                seeded
+                    .intern(&method(owner, name))
+                    .expect("the constant is read"),
+                0,
+                "{name}"
+            );
+            assert_eq!(
+                seeded
+                    .intern(&method(owner, other))
+                    .expect("the constant is read"),
+                1,
+                "{other}"
+            );
         }
         let mut pool = Pool::default();
-        let slot = pool.intern(&method(&one, "__contains__"));
-        assert_ne!(pool.intern(&method(&two, "__contains__")), slot);
+        let slot = pool
+            .intern(&method(&one, "__contains__"))
+            .expect("the constant is read");
+        assert_ne!(
+            pool.intern(&method(&two, "__contains__"))
+                .expect("the constant is read"),
+            slot
+        );
 
         // Two methods under one key are told apart by their `==`, each time they are read.
         let key = || Constant::Method(0, 0);
@@ -221,19 +283,36 @@ fn a_composed_operand_is_kept_only_where_no_index_moves() {
         let body = inner.definitions.first().expect("a definition");
 
         let (mut pool, mut defs) = (Pool::default(), Vec::new());
-        let (kept, nodes) = compose(py, &inner, &mut pool, &mut defs);
+        let (kept, nodes) = compose(py, &inner, &mut pool, &mut defs).expect("composes");
         assert_eq!(nodes, kept.node_count());
         assert_eq!((&kept, &defs), (&inner.schema, &inner.definitions));
+        assert!(!pool.keyed, "an operand alone has no key read");
+        for (constant, slot) in [(&other, 1), (&PyString::new(py, "a").into_any(), 0)] {
+            assert_eq!(pool.intern(constant).expect("the constant is read"), slot);
+        }
+        assert!(!pool.keyed, "two constants are compared");
+
+        // Into a pool that holds nothing and a table that holds a definition of no
+        // constant, the constants stay and the definition moves.
+        let (mut pool, mut defs) = (Pool::default(), vec![Schema::Int]);
+        let (moved, nodes) = compose(py, &inner, &mut pool, &mut defs).expect("composes");
+        assert_eq!(nodes, moved.node_count());
+        assert_eq!(pool.items().len(), 1);
+        let behind = |schema: &Schema| schema.reindexed(&[0], DefShift::new(1));
+        assert_eq!(
+            (moved, defs),
+            (behind(&inner.schema), vec![Schema::Int, behind(body)])
+        );
 
         let (mut pool, mut defs) = (Pool::default(), Vec::new());
-        pool.intern(&other);
-        let (moved, nodes) = compose(py, &inner, &mut pool, &mut defs);
+        pool.intern(&other).expect("the constant is read");
+        let (moved, nodes) = compose(py, &inner, &mut pool, &mut defs).expect("composes");
         assert_eq!(nodes, moved.node_count());
         assert_eq!((moved, defs), (at_one(&inner.schema), vec![at_one(body)]));
 
         let (mut pool, mut defs) = (Pool::default(), vec![at_one(body)]);
-        pool.intern(&other);
-        let (moved, nodes) = compose(py, &inner, &mut pool, &mut defs);
+        pool.intern(&other).expect("the constant is read");
+        let (moved, nodes) = compose(py, &inner, &mut pool, &mut defs).expect("composes");
         assert_eq!(nodes, moved.node_count());
         assert_eq!((moved, defs), (at_one(&inner.schema), vec![at_one(body)]));
     });
@@ -733,6 +812,193 @@ fn annotations_as_written_are_the_hints_get_type_hints_returns() {
     });
 }
 
+/// Classes whose annotations are text, over a module that binds the names in it
+/// every way evaluation finds one: `Local` in the module, `int` in the builtins
+/// and shadowed by the module `hides`, `inner` in the class's own namespace,
+/// `Alias` to an object that is no class, `Generic` to the class evaluation
+/// refuses, and a name to nothing.
+const POSTPONED_CORPUS: &str = r#"
+import dataclasses, sys, types, typing
+from typing import Annotated, Any, ClassVar, Final, Generic, List, NamedTuple, Optional, Protocol, TypeVar
+
+T = TypeVar("T")
+Alias = list[int]
+Word = "Local"
+
+class Meta(type):
+    pass
+
+class Local:
+    pass
+
+class Metaclassed(metaclass=Meta):
+    pass
+
+hides = types.ModuleType("postponed_hides")
+sys.modules["postponed_hides"] = hides
+hides.int = Local
+hides.Local = int
+
+def noted(*texts, module=__name__, bases=(), **namespace):
+    notes = {f"f{at}": text for at, text in enumerate(texts)}
+    return type("Noted", bases, {"__annotations__": notes, "__module__": module, **namespace})
+
+TEXTS = [
+    "int", "Local", "Metaclassed", "Alias", "Any", "T", "Word", "None", "True", "Generic", "Protocol",
+    "typing", "typing.Any", "list[Local]", "Optional[int]", "int | None", "List['Local']", "'Local'",
+    "ClassVar[int]", "Final[int]", "ClassVar", "Annotated[int, 'meta']", " int", "int ", "(int)", "int, str",
+    "Missing", "list[Missing]", "class", "1", "", "_", "f0", "\uff49nt", "inner", "Local.x",
+]
+CLASSES = [noted(text) for text in TEXTS]
+CLASSES += [noted(text, module="postponed_hides") for text in ("int", "Local", "str", "list[int]")]
+CLASSES += [noted(text, module="postponed_unloaded") for text in ("int", "Local")]
+CLASSES += [noted("inner", inner=held) for held in (Local, 1, "int")]
+CLASSES += [noted("int", "Local", int=Local, Local=int)]
+CLASSES += [noted("int", "list[Local]", "Local", None, int, typing.ForwardRef("Local"), list["Local"])]
+Base = noted("Local", "list[int]", "str", module="postponed_hides")
+CLASSES += [noted("Local", bases=(Base,)), noted("Missing", bases=(Base,)), noted(bases=(Base,))]
+
+@dataclasses.dataclass
+class Data:
+    a: "int"
+    b: "ClassVar[int]"
+    c: "list[Local]" = dataclasses.field(default_factory=list)
+
+class Pair(NamedTuple):
+    a: "int"
+    b: "Optional[Local]"
+
+class Carries(Protocol):
+    a: "Local"
+
+@typing.no_type_check
+class Unchecked:
+    a: "Missing"
+
+CLASSES += [Data, Pair, Carries, Unchecked]
+if sys.version_info >= (3, 12):
+    exec('''
+class Own[Local]:
+    a: "Local"
+    b: "int"
+    c: "list[Local]"
+class Below[int](Own[str]):
+    d: "int"
+    e: "Local"
+''')
+    CLASSES += [Own, Below]
+if sys.version_info >= (3, 14):
+    import annotationlib
+    held = annotationlib.ForwardRef("int")
+    held.__cell__ = {"int": types.CellType(Local)}
+    CLASSES += [noted(held)]
+"#;
+
+/// A class whose annotations are text is read as `typing.get_type_hints` reads
+/// it: the same hints in the same order, and the same error where it raises.
+#[test]
+fn postponed_annotations_are_the_hints_get_type_hints_returns() {
+    use super::classes::{annotations_read, resolve_type_hints};
+    Python::attach(|py| {
+        let source = std::ffi::CString::new(POSTPONED_CORPUS).expect("no interior nul");
+        let module = PyModule::from_code(py, &source, c"postponed_corpus.py", c"postponed_corpus")
+            .expect("the corpus compiles");
+        py.import("sys")
+            .and_then(|sys| sys.getattr("modules"))
+            .and_then(|modules| modules.set_item("postponed_corpus", &module))
+            .expect("the module is loaded");
+        let get_type_hints = py
+            .import("typing")
+            .and_then(|typing| typing.getattr("get_type_hints"))
+            .expect("typing.get_type_hints");
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("include_extras", true).expect("a kwarg");
+        let said = |hints: PyResult<Bound<'_, PyAny>>| match hints {
+            Ok(hints) => {
+                let items = hints.call_method0("items").expect("a dict");
+                let items = py.get_type::<PyList>().call1((items,)).expect("a list");
+                items.repr().expect("a list prints").to_string()
+            }
+            Err(error) => error.to_string(),
+        };
+        let classes = module.getattr("CLASSES").expect("the list is defined");
+        for class in classes.try_iter().expect("a list") {
+            let class = class
+                .expect("a list ends")
+                .cast_into::<PyType>()
+                .expect("a class");
+            let expected = said(get_type_hints.call((&class,), Some(&kwargs)));
+            assert_eq!(
+                said(resolve_type_hints(&class)),
+                expected,
+                "{:?}",
+                class.getattr("__annotations__")
+            );
+            // The reading itself declines the class marked and the one that
+            // raises, and leaves the call no other.
+            let declined = !matches!(annotations_read(&class, true), Ok(Some(_)));
+            let marked = class.hasattr("__no_type_check__").expect("a class answers");
+            assert_eq!(
+                declined,
+                marked || expected.contains("Error: "),
+                "{class}: {expected}"
+            );
+        }
+    });
+}
+
+/// A postponed name is read off what binds it where that is a class `type`
+/// made, and is left to be evaluated otherwise.
+#[test]
+fn a_postponed_name_that_is_a_class_is_not_evaluated() {
+    use super::classes::class_named;
+    Python::attach(|py| {
+        let source = std::ffi::CString::new(POSTPONED_CORPUS).expect("no interior nul");
+        let module = PyModule::from_code(py, &source, c"postponed_names.py", c"postponed_names")
+            .expect("the corpus compiles");
+        py.import("sys")
+            .and_then(|sys| sys.getattr("modules"))
+            .and_then(|modules| modules.set_item("postponed_names", &module))
+            .expect("the module is loaded");
+        let class = module
+            .getattr("Local")
+            .expect("the class is there")
+            .cast_into::<PyType>()
+            .expect("a class");
+        let name = class.getattr("__module__").expect("a class has a module");
+        for (text, wanted) in [
+            ("int", Some("<class 'int'>")),
+            ("Local", Some("<class 'postponed_names.Local'>")),
+            ("Metaclassed", None),
+            ("Alias", None),
+            ("T", None),
+            ("Generic", None),
+            ("Missing", None),
+            ("list[int]", None),
+            ("1", None),
+            ("", None),
+        ] {
+            let named = class_named(&class, &name, PyString::new(py, text).as_any())
+                .expect("the lookup answers")
+                .map(|named| named.to_string());
+            assert_eq!(named.as_deref(), wanted, "{text}");
+        }
+        // A reference is its text, and one made in a function's body may hold a variable.
+        for (cell, wanted) in [("None", Some("<class 'int'>")), ("{}", None)] {
+            let source = format!(
+                "type('Reference', (), {{'__class__': property(lambda _: typing.ForwardRef), \
+                 '__forward_arg__': 'int', '__cell__': {cell}}})()"
+            );
+            let source = std::ffi::CString::new(source).expect("no interior nul");
+            let reference = py.eval(&source, Some(&module.dict()), None);
+            let named = class_named(&class, &name, &reference.expect("a reference"))
+                .expect("the lookup answers")
+                .map(|named| named.to_string());
+            assert_eq!(named.as_deref(), wanted, "{cell}");
+        }
+    });
+}
+
 /// The builtin bases a class's annotations are not read from are the ones
 /// that hold none on every release, and no other class is skipped.
 ///
@@ -1187,6 +1453,33 @@ fn a_part_a_fold_drops_still_counts_toward_the_union_that_dropped_it() {
         assert_eq!(held(&module, "absorbed"), Ok(1));
         let refusal = held(&module, "beside").expect_err("counted with its part");
         assert!(refusal.contains("counts 100001 nodes"), "{refusal}");
+    });
+}
+
+/// A `Literal`'s constant is read without a descent and counted as the leaf it
+/// is, whether it is a scalar, a member of an enumeration or an object the
+/// `Literal` alone names.
+///
+/// Two to a `Literal`, so 50,001 of them count 100,002, which the descent into
+/// the next one refuses.
+#[test]
+fn a_constant_counts_as_the_leaf_it_is() {
+    Python::attach(|py| {
+        let test = "a_constant_counts_as_the_leaf_it_is";
+        let module = corpus(
+            py,
+            test,
+            "import enum\n\
+             from typing import Literal\n\
+             E = enum.Enum('E', ['A', 'B'])\n\
+             scalars = tuple[(Literal['a', 'b'],) * 50_002]\n\
+             members = tuple[(Literal[E.A, E.B],) * 50_002]\n\
+             objects = tuple[(Literal[abs, len],) * 50_002]\n",
+        );
+        for name in ["scalars", "members", "objects"] {
+            let refusal = held(&module, name).expect_err("past the bound");
+            assert!(refusal.contains("counts 100002 nodes"), "{name}: {refusal}");
+        }
     });
 }
 

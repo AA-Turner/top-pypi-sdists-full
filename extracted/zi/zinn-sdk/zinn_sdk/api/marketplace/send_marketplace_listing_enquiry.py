@@ -97,7 +97,9 @@ def sync_detailed(
 
      **Attachments are refused here entirely**: an attachment bypasses text scanning, we have no OCR, and
     on the one surface where nobody has paid there are therefore no files. Saying so is honest; scanning
-    an image we cannot read would not be.
+    an image we cannot read would not be. New business here has moved to Zinn Hub®: `422` with detail
+    code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`, with no
+    address, for a branded reseller's client).
 
     Args:
         listing_id (UUID):
@@ -136,7 +138,9 @@ def sync(
 
      **Attachments are refused here entirely**: an attachment bypasses text scanning, we have no OCR, and
     on the one surface where nobody has paid there are therefore no files. Saying so is honest; scanning
-    an image we cannot read would not be.
+    an image we cannot read would not be. New business here has moved to Zinn Hub®: `422` with detail
+    code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`, with no
+    address, for a branded reseller's client).
 
     Args:
         listing_id (UUID):
@@ -170,7 +174,9 @@ async def asyncio_detailed(
 
      **Attachments are refused here entirely**: an attachment bypasses text scanning, we have no OCR, and
     on the one surface where nobody has paid there are therefore no files. Saying so is honest; scanning
-    an image we cannot read would not be.
+    an image we cannot read would not be. New business here has moved to Zinn Hub®: `422` with detail
+    code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`, with no
+    address, for a branded reseller's client).
 
     Args:
         listing_id (UUID):
@@ -207,7 +213,9 @@ async def asyncio(
 
      **Attachments are refused here entirely**: an attachment bypasses text scanning, we have no OCR, and
     on the one surface where nobody has paid there are therefore no files. Saying so is honest; scanning
-    an image we cannot read would not be.
+    an image we cannot read would not be. New business here has moved to Zinn Hub®: `422` with detail
+    code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`, with no
+    address, for a branded reseller's client).
 
     Args:
         listing_id (UUID):

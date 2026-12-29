@@ -111,7 +111,7 @@ _TENSORRT_HINT = (
 )
 # The delegate package `torch-tensorrt[executorch]` installs next to the ExecuTorch release it was built with, and the
 # oldest ExecuTorch the `executorch-tensorrt` extra was validated with (pyproject.toml); the plain `executorch` extra
-# pins an older one, so the two extras do not share an environment.
+# also allows 1.5, and the two extras are declared as conflicting, so they do not share an environment.
 _TENSORRT_RUNTIME_MODULE = "torch_tensorrt_executorch_runtime"
 _TENSORRT_MIN_EXECUTORCH: tuple[int, int] = (1, 6)
 # TensorRT 11.4, which Torch-TensorRT 2.15 installs, builds attention with a layer that GPUs older than Ampere (a Turing
@@ -240,8 +240,8 @@ def _check_tensorrt_executorch_integration() -> None:
         minimum = ".".join(str(part) for part in _TENSORRT_MIN_EXECUTORCH)
         raise ImportError(
             f"{_TENSORRT_HINT} Found executorch {version}, but the ExecuTorch TensorRT export was validated with "
-            f"executorch {minimum}; rfdetr[executorch] pins an older release, so the two extras cannot share an "
-            "environment."
+            f"executorch {minimum}; rfdetr[executorch] also allows 1.5, so install the two extras in separate "
+            "environments."
         )
 
 
@@ -265,10 +265,15 @@ def _build_partitioner(backend: str) -> list[Any]:
         return [XnnpackPartitioner()]
     if backend == "coreml":
         try:
+            from executorch.backends.apple.coreml.compiler import CoreMLBackend
             from executorch.backends.apple.coreml.partition.coreml_partitioner import CoreMLPartitioner
         except ImportError as exc:
             raise ImportError(_COREML_HINT) from exc
-        # No compile specs on purpose. Passing ExecuTorch's own
+        from rfdetr.export._coreml.passes import rfdetr_pass_pipeline  # its package imports coremltools
+
+        # The native CoreML export's pipeline: the Neural Engine's 3x upsample_bilinear misplaces segmentation masks.
+        pass_pipeline = CoreMLBackend.generate_pass_pipeline_compile_spec(rfdetr_pass_pipeline().passes)
+        # No other compile specs on purpose. Passing ExecuTorch's own
         # CoreMLBackend.generate_compile_specs(compute_precision=FLOAT16, minimum_deployment_target=iOS16) was
         # measured to be worse than the partitioner's own defaults on a pretrained RFDETRNano (Apple M3 Pro,
         # macOS 27.0.1, COCO val2017, all 5000 images): 48.05 -> 45.06 mAP. #1495 also recorded 14.0 -> 18.4 ms p50
@@ -281,7 +286,7 @@ def _build_partitioner(backend: str) -> list[Any]:
         # now also produces, while iOS16 puts `resample` on the Neural Engine in fp16, which is what costs the
         # accuracy (#1024). With no compute-unit spec, ExecuTorch's CoreMLBackend converts with ct.ComputeUnit.ALL
         # (`compute_unit_from_compile_specs` fallback, applied in its `ct.convert` call at lowering time).
-        return [CoreMLPartitioner()]
+        return [CoreMLPartitioner(compile_specs=[pass_pipeline])]
     # QNN and TensorRT use their own lowering functions; this raise is reached only if a new
     # backend is added to _VALID_BACKENDS without a corresponding branch above.
     raise ValueError(f"Unsupported ExecuTorch backend {backend!r}.")
@@ -418,7 +423,9 @@ def _lower_tensorrt(model: nn.Module, input_tensors: torch.Tensor) -> Any:
         if "require_full_compilation" not in str(exc):
             raise
         raise RuntimeError(_TENSORRT_PARTIAL_CONVERSION_HINT.format(reason=exc)) from exc
-    return torch_tensorrt.executorch.export(trt_module).to_executorch()
+    # A full conversion returns a bare engine module; the ExecuTorch exporter takes only a graph module or a program.
+    engine_program = torch.export.export(trt_module, (example,), strict=False)
+    return torch_tensorrt.executorch.export(engine_program).to_executorch()
 
 
 @dataclass(frozen=True, slots=True)
@@ -545,21 +552,23 @@ class ExecuTorchExporter(Exporter[ExecutorchConfig]):
         from executorch.exir import to_edge_transform_and_lower  # noqa: F401
 
     def check_environment(self) -> None:
-        """Refuse a TensorRT export without Torch-TensorRT's ExecuTorch integration or an Ampere or newer CUDA device.
+        """Refuse incompatible Core ML or TensorRT dependencies before preparing the model.
 
         Torch-TensorRT ships outside ``executorch`` and builds its engine on the current CUDA device, so the
         ``tensorrt`` backend cannot export without both, and that device must have compute capability 8.0 or higher:
         the TensorRT release Torch-TensorRT installs builds attention with a layer older GPUs reject.
-        :meth:`rfdetr.detr.RFDETR.export` makes the model's CUDA device current around this check. The other backends
-        lower on the CPU and need nothing here.
+        :meth:`rfdetr.detr.RFDETR.export` makes the model's CUDA device current around this check. Core ML needs a
+        delegate and a compatible conversion pass pipeline, both independent of the model.
 
         Raises:
-            ImportError: If the backend is ``tensorrt`` and Torch-TensorRT, its ExecuTorch delegate package, or an
-                ``executorch`` release new enough for it is not installed.
-            RuntimeError: If the backend is ``tensorrt`` and no CUDA device is available, or the current one is older
-                than Ampere (compute capability below 8.0).
+            ImportError: If Core ML or TensorRT delegate dependencies are missing.
+            RuntimeError: If the Core ML pipeline is incompatible, or TensorRT lacks an Ampere or newer CUDA device.
         """
-        if self._resolve_backend() != "tensorrt":
+        backend = self._resolve_backend()
+        if backend == "coreml":
+            _build_partitioner(backend)
+            return
+        if backend != "tensorrt":
             return
         if not is_installed("torch_tensorrt"):
             raise ImportError(_TENSORRT_HINT)

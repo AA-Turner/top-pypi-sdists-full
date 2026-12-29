@@ -7,17 +7,23 @@ from pathlib import Path
 
 import pytest
 
-from shipmill.agent_marker import PAIR
-from shipmill.cli import main
+from shipmill.commands import settle__minutes
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.items.label_registry import PROPOSAL
+from shipmill.domain.marks.agent_marker import BODY_LIMIT, PAIR
 from shipmill.domain.release.changelog import Changelog, Entry
-from shipmill.errors import ReleaseError
-from shipmill.github import BODY_LIMIT, CUT_MARK, NOTES_LIMIT, PROPOSAL_LABEL, Forbidden, GhCli, fit
+from shipmill.domain.release.cut_text import CUT_MARK, fit
+from shipmill.domain.release.version import Part, Version
+from shipmill.forge.issue_gh import GhCli
+from shipmill.forge.land_gh import NOTES_LIMIT
+from shipmill.forge.release_writes import ProposalGh
+from shipmill.ops.release_proposal import Outcome, marker, upsert
 from shipmill.policy import Lane, Policy, Style
-from shipmill.propose import Outcome, marker, upsert
-from shipmill.schedule import Freeze, Window
-from shipmill.version import Part, Version
+from shipmill.policy.schedule import Freeze, Window
 
 from .conftest import POLICY
+from .moved_commands import command
+from .script_gh import ScriptCalls
 
 
 def v(text: str) -> Version:
@@ -44,7 +50,7 @@ class TestVersion:
 
     @pytest.mark.parametrize("text", ["1.4", "v1.4.0", "1.4.0-rc.1", "1.4.0rc", "01.4.0x"])
     def test_rejects(self, text: str) -> None:
-        with pytest.raises(ReleaseError):
+        with pytest.raises(ShipmillError):
             v(text)
 
 
@@ -61,19 +67,19 @@ class TestSchedule:
 
     @pytest.mark.parametrize("text", ["Mon 7:00 UTC", "Fri-Mon 07:00 UTC", "Mon 25:00 UTC", "Mon 07:00 Mars/Base"])
     def test_rejects(self, text: str) -> None:
-        with pytest.raises(ReleaseError):
+        with pytest.raises(ShipmillError):
             Window.parse(text)
 
     @pytest.mark.parametrize("zone", ["/UTC", "../UTC", "America/", "America", "x" * 300])
     def test_rejects_a_zone_that_names_no_zone_file(self, zone: str) -> None:
         """#3346: an absolute path, one out of the zone folder, a folder, and a name too long for
         a file, which is an OSError where the tzdata package is installed"""
-        with pytest.raises(ReleaseError, match=f"unknown time zone '{zone}'"):
+        with pytest.raises(ShipmillError, match=f"unknown time zone '{zone}'"):
             Window.parse(f"Mon 07:00 {zone}")
 
     @pytest.mark.parametrize("time", ["24:00", "07:60"])
     def test_rejects_a_time_past_the_clock(self, time: str) -> None:
-        with pytest.raises(ReleaseError, match=f"window 'Mon {time} UTC': {time} is not a time of day"):
+        with pytest.raises(ShipmillError, match=f"window 'Mon {time} UTC': {time} is not a time of day"):
             Window.parse(f"Mon {time} UTC")
         assert Window.parse("Mon 23:59 UTC").time == dt.time(23, 59)
 
@@ -97,15 +103,14 @@ class TestPolicy:
         assert policy.blocker_lanes == {Lane.RC, Lane.STABLE}
 
     @pytest.mark.parametrize(("mode", "minutes"), [("off", "0"), ("dry-run", "30"), ("release", "30")])
-    def test_settle_minutes_is_0_when_the_mode_is_off(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], mode: str, minutes: str
-    ) -> None:
+    def test_settle_minutes_is_0_when_the_mode_is_off(self, tmp_path: Path, mode: str, minutes: str) -> None:
         # a private repo pays for the settle job's sleep; with mode off plan skips anyway (#318)
         path = tmp_path / ".github" / "shipmill.toml"
         path.parent.mkdir()
         path.write_text(POLICY.replace('mode = "release"', f'mode = "{mode}"'), encoding="utf-8")
-        assert main(["--repo", str(tmp_path), "settle-minutes"]) == 0
-        assert capsys.readouterr().out == f"{minutes}\n"
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+        done = command(settle__minutes, "--repo", str(tmp_path))
+        assert (done.code, done.out, done.err) == (0, f"{minutes}\n", "")
         assert self.load(POLICY.replace('mode = "release"', f'mode = "{mode}"')).quiet_minutes == 30
 
     def test_settle_minutes_is_0_with_no_quiet_lane(self) -> None:
@@ -124,12 +129,12 @@ class TestPolicy:
     )
     def test_rejects(self, change: tuple[str, str], message: str) -> None:
         assert change[0] in POLICY
-        with pytest.raises(ReleaseError, match=message):
+        with pytest.raises(ShipmillError, match=message):
             self.load(POLICY.replace(*change))
 
     def test_promotion_needs_rc_lane(self) -> None:
         text = POLICY.replace("[lanes.rc]\nschedule", "[lanes.unused]\nschedule")
-        with pytest.raises(ReleaseError):
+        with pytest.raises(ShipmillError):
             self.load(text)
 
 
@@ -230,7 +235,7 @@ class TestChangelog:
 
     def test_missing_entry_fails(self) -> None:
         changelog = Changelog(KAC, Style.KEEP_A_CHANGELOG)
-        with pytest.raises(ReleaseError, match="no longer under Unreleased"):
+        with pytest.raises(ShipmillError, match="no longer under Unreleased"):
             changelog.release(v("1.1.0"), dt.date(2026, 10, 5), [Entry("Added", "- Gone")], from_unreleased=True)
 
     def test_dash_style(self) -> None:
@@ -252,7 +257,7 @@ class TestChangelog:
         ],
     )
     def test_strict(self, text: str, message: str) -> None:
-        with pytest.raises(ReleaseError, match=message):
+        with pytest.raises(ShipmillError, match=message):
             Changelog(text, Style.KEEP_A_CHANGELOG).pending()
 
     def test_without_rc_sections_a_stable_release_holds_what_is_pending(self) -> None:  # #243
@@ -277,7 +282,7 @@ class TestChangelog:
             "- Fix C (#3)",
             "- Fix D (#4)",
         ]
-        with pytest.raises(ReleaseError, match="1 of their entries are not in the release: '- Fix D"):
+        with pytest.raises(ShipmillError, match="1 of their entries are not in the release: '- Fix D"):
             changelog.release(v("1.1.0"), dt.date(2026, 10, 5), entries[:3], from_unreleased=True)
         after = changelog.release(v("1.1.0"), dt.date(2026, 10, 5), entries, from_unreleased=True)
         assert "1.1.0rc1" not in after
@@ -308,7 +313,7 @@ class TestChangelog:
         # the fold removes the rc section, so what it can't carry over must not vanish silently
         text = KAC.replace("## [1.0.0]", f"## [1.1.0rc1] - 2026-10-03\n\n{body}\n## [1.0.0]")
         changelog = Changelog(text, Style.KEEP_A_CHANGELOG)
-        with pytest.raises(ReleaseError, match=r"1\.1\.0rc1, folded into 1\.1\.0: "):
+        with pytest.raises(ShipmillError, match=r"1\.1\.0rc1, folded into 1\.1\.0: "):
             changelog.promoted(v("1.1.0"))
 
     @pytest.mark.parametrize(
@@ -372,7 +377,7 @@ class TestChangelog:
     def test_needs_unreleased_link(self) -> None:
         changelog = Changelog(KAC.replace("[Unreleased]: https", "[Other]: https"), Style.KEEP_A_CHANGELOG)
         entry = changelog.unreleased()[0]
-        with pytest.raises(ReleaseError, match="Unreleased"):
+        with pytest.raises(ShipmillError, match="Unreleased"):
             changelog.release(v("1.1.0"), dt.date(2026, 10, 5), [entry], from_unreleased=True)
 
 
@@ -423,12 +428,12 @@ class TestEnvironments:
         ],
     )
     def test_rejects(self, extra: str, message: str) -> None:
-        with pytest.raises(ReleaseError, match=message):
+        with pytest.raises(ShipmillError, match=message):
             self.load(POLICY + self.BASE + extra)
 
     def test_the_lane_must_be_enabled(self) -> None:
         text = POLICY.replace("[lanes.dev]\nquiet_minutes = 30\n", "") + self.BASE.replace('"rc"', '"dev"')
-        with pytest.raises(ReleaseError, match="lane dev is not enabled"):
+        with pytest.raises(ShipmillError, match="lane dev is not enabled"):
             self.load(text)
 
 
@@ -452,12 +457,12 @@ class TestLabelCreation:
         return GhCli(tmp_path, gh=str(script), ledger=tmp_path / "host-ledger")
 
     def test_already_exists_counts_as_created(self, tmp_path: Path) -> None:
-        exists = f'label with name "{PROPOSAL_LABEL}" already exists; use `--force` to update its color'
-        assert self.gh(tmp_path, exists).create_issue("t", "b", (PROPOSAL_LABEL,)) == 7
+        exists = f'label with name "{PROPOSAL}" already exists; use `--force` to update its color'
+        assert self.gh(tmp_path, exists).create_issue("t", "b", (PROPOSAL,)) == 7
 
     def test_another_failure_still_fails(self, tmp_path: Path) -> None:
-        with pytest.raises(ReleaseError, match=f"gh label create {PROPOSAL_LABEL} failed: HTTP 403"):
-            self.gh(tmp_path, "HTTP 403: Resource not accessible").create_issue("t", "b", (PROPOSAL_LABEL,))
+        with pytest.raises(ShipmillError, match=f"gh label create {PROPOSAL} failed: HTTP 403"):
+            self.gh(tmp_path, "HTTP 403: Resource not accessible").create_issue("t", "b", (PROPOSAL,))
 
 
 class TestLongBodies:
@@ -471,7 +476,8 @@ class TestLongBodies:
         """A gh that logs its arguments to `args` and its stdin to `stdin`; `issue list` prints
         the stored body as an open labelled issue when one is given"""
         issues = tmp_path / "issues.json"
-        found = [{"number": 7, "title": "t", "body": stored}] if stored else []
+        by = {"login": "app/github-actions"}
+        found = [{"number": 7, "title": "t", "body": stored, "author": by}] if stored else []
         issues.write_text(json.dumps(found), encoding="utf-8")
         script = tmp_path / "gh"
         script.write_text(
@@ -480,9 +486,9 @@ class TestLongBodies:
             'case "$1 $2" in\n'
             f"  'repo view') echo {TestLongBodies.URL} ;;\n"
             f"  'issue list') cat \"{issues}\" ;;\n"
-            f"  'label list') echo '[{{\"name\": \"{PROPOSAL_LABEL}\"}}]' ;;\n"
+            f"  'label list') echo '[{{\"name\": \"{PROPOSAL}\"}}]' ;;\n"
             f"  'api repos/{{owner}}/{{repo}}/issues') cat > \"{tmp_path / 'stdin'}\"; echo '{{\"number\": 7}}' ;;\n"
-            f"  'issue edit'|'release create'|'api repos/{{owner}}/{{repo}}/issues/7/comments') "
+            f"  'issue edit'|'api repos/{{owner}}/{{repo}}/issues/7/comments') "
             f'cat > "{tmp_path / "stdin"}" ;;\n'
             "  'api -X') ;;\n"
             "  *) exit 2 ;;\n"
@@ -491,6 +497,11 @@ class TestLongBodies:
         )
         script.chmod(0o755)
         return GhCli(tmp_path, gh=str(script), ledger=tmp_path / "host-ledger")
+
+    @staticmethod
+    def hub(tmp_path: Path, stored: str = "") -> ProposalGh:
+        """v2's writer of a proposal, over the same gh"""
+        return ProposalGh(ScriptCalls(Path(TestLongBodies.gh(tmp_path, stored).gh)), "CHANGELOG.md")
 
     @staticmethod
     def big(chars: int) -> str:
@@ -502,7 +513,7 @@ class TestLongBodies:
     def test_a_proposal_over_128_kib_opens_its_issue(self, tmp_path: Path) -> None:
         body = marker(Lane.STABLE) + "\n" + self.big(140 * 1024)
         assert len(body.encode()) > 128 * 1024
-        assert upsert(self.gh(tmp_path), marker(Lane.STABLE), "t", body, "fix") == (7, Outcome.OPENED)
+        assert upsert(self.hub(tmp_path), frozenset(), marker(Lane.STABLE), "t", body, "fix") == (7, Outcome.OPENED)
         sent = self.sent(tmp_path)
         assert len(sent) <= BODY_LIMIT
         assert sent.startswith(marker(Lane.STABLE) + "\n- change 0\n")
@@ -515,9 +526,9 @@ class TestLongBodies:
         mark = marker(Lane.STABLE)
         body = mark + "\n" + self.big(BODY_LIMIT * 2)
         stored = fit(body, BODY_LIMIT, f"{self.URL}/blob/HEAD/CHANGELOG.md")
-        assert upsert(self.gh(tmp_path, stored), mark, "t", body, "fix") == (7, Outcome.UNCHANGED)
+        assert upsert(self.hub(tmp_path, stored), frozenset(), mark, "t", body, "fix") == (7, Outcome.UNCHANGED)
         changed = mark + "\n- changed\n" + self.big(BODY_LIMIT * 2)
-        assert upsert(self.gh(tmp_path, stored), mark, "t", changed, "fix") == (7, Outcome.UPDATED)
+        assert upsert(self.hub(tmp_path, stored), frozenset(), mark, "t", changed, "fix") == (7, Outcome.UPDATED)
         assert self.sent(tmp_path).startswith(mark + "\n- changed\n")
 
     def test_a_line_break_now_inside_the_cut_updates(self, tmp_path: Path) -> None:
@@ -527,13 +538,16 @@ class TestLongBodies:
         stored = fit(head + "x" * BODY_LIMIT, BODY_LIMIT, link)  # cut before the long last line
         changed = head + "x" * 100 + "\n" + "x" * BODY_LIMIT  # its start now fits as a line
         assert fit(changed, BODY_LIMIT, link) != stored
-        assert upsert(self.gh(tmp_path, stored.strip()), mark, "t", changed, "fix") == (7, Outcome.UPDATED)
+        assert upsert(self.hub(tmp_path, stored.strip()), frozenset(), mark, "t", changed, "fix") == (
+            7,
+            Outcome.UPDATED,
+        )
 
     def test_stdin_is_utf8_whatever_the_locale(self, tmp_path: Path) -> None:
         gh = tmp_path / "gh"
         gh.write_text(f'#!/bin/sh\ncat > "{tmp_path / "stdin"}"\n', encoding="utf-8")
         gh.chmod(0o755)
-        code = "import sys; from pathlib import Path; from shipmill.github import GhCli; "
+        code = "import sys; from pathlib import Path; from shipmill.forge.issue_gh import GhCli; "
         code += "GhCli(Path(sys.argv[1]), gh=sys.argv[2]).comment_issue(1, 'caf\\u00e9 \\u2713')"
         env = {k: v for k, v in os.environ.items() if k != "PYTHONUTF8"}
         env |= {"LC_ALL": "en_US.ISO8859-1", "LANG": "en_US.ISO8859-1", "XDG_STATE_HOME": str(tmp_path / "host-state")}
@@ -553,11 +567,11 @@ class TestLongBodies:
         assert cut.endswith(f"_Cut to fit GitHub's limit of {BODY_LIMIT:,} characters: the full text is at L_\n")
 
     def test_an_issue_body_is_cut_on_edit(self, tmp_path: Path) -> None:
-        self.gh(tmp_path).update_issue(7, "t", self.big(BODY_LIMIT + 1), (PROPOSAL_LABEL,))
+        self.gh(tmp_path).update_issue(7, "t", self.big(BODY_LIMIT + 1), (PROPOSAL,))
         sent = self.sent(tmp_path)
         assert len(sent) <= BODY_LIMIT
         assert sent.endswith(f"{self.URL}/blob/HEAD/CHANGELOG.md_\n\n{PAIR}")  # S-050-5
-        edit = f"issue edit 7 --title t --body-file - --add-label {PROPOSAL_LABEL}"
+        edit = f"issue edit 7 --title t --body-file - --add-label {PROPOSAL}"
         assert edit in (tmp_path / "args").read_text(encoding="utf-8")
 
     def test_a_comment_is_cut(self, tmp_path: Path) -> None:
@@ -574,69 +588,3 @@ class TestLongBodies:
             "api repos/{owner}/{repo}/issues/7/comments -F body=@- --include",
             "api -X PATCH repos/{owner}/{repo}/issues/7 -f state=closed --include",
         ]
-
-    def test_release_notes_are_cut_linking_the_changelog_at_the_tag(self, tmp_path: Path) -> None:
-        gh = self.gh(tmp_path)
-        gh.changelog = "docs/CHANGES.md"
-        gh.create_release("v1.0.0", "demo 1.0.0", self.big(NOTES_LIMIT + 1), prerelease=False)
-        sent = self.sent(tmp_path)
-        assert BODY_LIMIT < len(sent) <= NOTES_LIMIT
-        assert sent.endswith(f"the full text is at {self.URL}/blob/v1.0.0/docs/CHANGES.md_\n")
-        args = (tmp_path / "args").read_text(encoding="utf-8").splitlines()
-        assert args[-1] == "release create v1.0.0 --verify-tag --title demo 1.0.0 --notes-file -"
-
-    def test_short_notes_are_sent_whole_without_asking_for_the_url(self, tmp_path: Path) -> None:
-        self.gh(tmp_path).create_release("v1.0.0-rc.1", "demo", "- a\n", prerelease=True)
-        assert self.sent(tmp_path) == "- a\n"
-        args = (tmp_path / "args").read_text(encoding="utf-8").splitlines()
-        assert args == ["release create v1.0.0-rc.1 --verify-tag --title demo --notes-file - --prerelease"]
-
-
-class TestActiveRuns:
-    """prepare asks for a release workflow's unfinished runs; a 403 means no `actions: read` (#175)"""
-
-    @staticmethod
-    def gh(tmp_path: Path, body: str) -> GhCli:
-        script = tmp_path / "gh"
-        script.write_text("#!/bin/sh\n" + body, encoding="utf-8")
-        script.chmod(0o755)
-        return GhCli(tmp_path, gh=str(script), ledger=tmp_path / "host-ledger")
-
-    def test_each_unfinished_status_is_asked_for(self, tmp_path: Path) -> None:
-        body = (
-            'n=; for a in "$@"; do case "$a" in status=queued) n=7 ;; status=in_progress) n=9 ;; esac; done\n'
-            'if [ -n "$n" ]; then\n'
-            '  echo "{\\"workflow_runs\\": [{\\"id\\": $n, \\"status\\": \\"s$n\\",'
-            ' \\"created_at\\": \\"2026-10-06T08:00:00Z\\"}]}"\n'
-            "else echo '{\"workflow_runs\": []}'; fi\n"
-        )
-        runs = self.gh(tmp_path, body).active_runs("release.yml")
-        assert [(r.id, r.status) for r in runs] == [(9, "s9"), (7, "s7")]
-
-    def test_a_refusal_is_forbidden(self, tmp_path: Path) -> None:
-        refused = self.gh(tmp_path, "echo 'gh: Resource not accessible by integration (HTTP 403)' >&2; exit 1\n")
-        with pytest.raises(Forbidden, match=r"gh api -X GET failed: .*\(HTTP 403\)"):
-            refused.active_runs("release.yml")
-
-    @pytest.mark.parametrize(
-        "error", ["gh: API rate limit exceeded for installation (HTTP 403)", "gh: Not Found (HTTP 404)"]
-    )
-    def test_another_failure_is_not_forbidden(self, tmp_path: Path, error: str) -> None:
-        with pytest.raises(ReleaseError) as caught:
-            self.gh(tmp_path, f"echo '{error}' >&2; exit 1\n").active_runs("release.yml")
-        assert not isinstance(caught.value, Forbidden)
-
-    def test_a_run_approved_between_two_queries_is_still_seen(self, tmp_path: Path) -> None:
-        # run 7 waits on an environment when in_progress is asked for, and is approved before
-        # waiting is asked for: one query per status in turn would see it in neither (#175)
-        seen = tmp_path / "seen"
-        body = (
-            'for a in "$@"; do case "$a" in status=*) s="${a#status=}" ;; esac; done\n'
-            f'if [ "$s" = in_progress ] && [ -e "{seen}" ]; then\n'
-            '  echo \'{"workflow_runs": [{"id": 7, "status": "in_progress", "created_at": "2026-10-06T08:00:00Z"}]}\'\n'
-            "else echo '{\"workflow_runs\": []}'; fi\n"
-            f'[ "$s" = in_progress ] && touch "{seen}"\n'
-            "exit 0\n"
-        )
-        runs = self.gh(tmp_path, body).active_runs("release.yml")
-        assert [r.id for r in runs] == [7]

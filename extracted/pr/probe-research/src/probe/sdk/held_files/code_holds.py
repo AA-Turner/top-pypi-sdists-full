@@ -10,15 +10,16 @@ from .held_files import KEPT_BY_REASON, FileHolds, HeldFile, make_kept_meta
 if TYPE_CHECKING:
     from ..capture.code import AllowList
 
-#: `how` in the snapshot row's `allowed`: the file's line in `.probeallow`.
+#: `how` in the snapshot row's `allowed`: the file's line in `.probeallow` or the clone's private list.
 _ALLOWED_BY_FILE = ".probeallow"
 #: Why such a file is sent, whatever the run's own reason for others says.
-PINNED_WHY = f"`{_ALLOWED_BY_FILE}` pins the bytes"
+PINNED_WHY = "`.probeallow` or `.git/info/probeallow` pins the bytes"
 
 
 class CodeHolds:
     """A `.probeallow` line that pins the file's bytes lets it through whatever held it, and so does the run's
-    keep-secrets reason."""
+    keep-secrets reason. A line of the clone's private list covers the file as it is now, never what the change removes:
+    another worktree can have the same bytes on another base."""
 
     def __init__(self, allow_list: AllowList | None, holds: FileHolds) -> None:
         self._allow_list = allow_list
@@ -45,11 +46,12 @@ class CodeHolds:
         it has none; asked only for a file `.probeallow` names."""
         is_named = self._allow_list is not None and self._allow_list.has_path(path)
         sha256 = read_sha256() if is_named else None
-        is_pinned = sha256 is not None and self._allow_list.is_allowed(path, sha256)
+        is_same = sha256 is not None and self._allow_list.is_allowed(path, sha256)
+        is_pinned = is_same and self._allow_list.is_allowed(path, sha256, is_in_removed=found.is_in_removed)
         if not is_pinned and self._holds.should_hold(found):
             self.held.append({
                 **found.to_record(), **({"tracked": True} if is_tracked else {}),
-                **({"allowed_earlier": True} if is_named else {}),  # its line pins other bytes
+                **({"allowed_earlier": True} if is_named and not is_same else {}),  # its line pins other bytes
             })  # fmt: skip
             return True
         if is_pinned:

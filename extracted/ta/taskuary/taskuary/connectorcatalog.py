@@ -121,6 +121,7 @@ def not_signed_in(t: str) -> str:
 # a card switched on and never signed in read "Not set up" on the page while triage and the agents were told they could reach it, and a
 # failing card read "connection ✓" in the data-source picker. `state` decides; the API sends it (State) and every surface reads that.
 # A card with no sign-in of its own is on once it is switched on: the catalogue's `keyless` cards (a local folder, a free public feed),
+def service(t: str) -> str: return t.removesuffix('_mcp').removesuffix('_api')     # one service, its API card and its own MCP server's: `linear`, `linear_mcp`
 # a keyless or borrowed-sign-in API read (apireads, the page's `bare`), excluding MCP servers whose terminal login is separate.
 def keyless(t: str) -> bool:
     from . import apireads
@@ -150,16 +151,21 @@ def lapsed(err) -> bool:
     s = str(err or '')
     return any(m in s for m in ('sign-in has lapsed', 'invalid_grant', GOOGLE_REFUSED, SIGNED_OUT))
 def signed_out(c: dict) -> bool:
-    """...and a key or token the system answered 401 to (say._status reads the code): a revoked GitHub token read "last test failed" on
+    """...a token past the day its service gave it (LinkedIn's 60 days: known before any press fails on it), and a key or token the
+    system answered 401 to (say.turned_away): a revoked GitHub token read "last test failed" on
     its card (2026-11-25). Not on a card whose own sign-in renews itself - its renewal says "lapsed" when it fails, and a 401 over a
     renewed sign-in is the service's trouble (a Microsoft outage, 2026-11-12)."""
     if not (c or {}).get('Active'): return False
-    from .say import _status
+    from .say import turned_away
     err = c.get('LastError')
     try: cfg = json.loads(c.get('ConfigJson') or '{}') or {}
     except (TypeError, ValueError): cfg = {}
     renews = isinstance(cfg, dict) and (cfg.get('auth') == 'user' or bool(cfg.get('google_refresh_token')))
-    return lapsed(err) or bool(err and not renews and _status(RuntimeError(err)) == 401)
+    return lapsed(err) or bool(not renews and (err and turned_away(RuntimeError(err)) or isinstance(cfg, dict) and _past(cfg.get('expires_at'))))
+def _past(at) -> bool:
+    from datetime import datetime, timezone
+    try: return datetime.fromisoformat(str(at)) < datetime.now(timezone.utc)
+    except (TypeError, ValueError): return False
 
 
 LINES = {'connected': 'Connected', 'not_signed_in': 'Not signed in', 'signed_out': 'Needs sign-in',

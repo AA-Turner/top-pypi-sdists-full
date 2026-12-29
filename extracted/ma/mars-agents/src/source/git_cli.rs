@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use crate::error::MarsError;
 use crate::platform::cache::git_cache_component;
-use crate::platform::process::{git_has_commit, run_git, run_git_with_index};
+use crate::platform::process::{git_has_commit, run_git};
+use crate::platform::remote_git::run_remote_git;
 use crate::source::GlobalCache;
 
 fn entry_lock_path(entry_path: &Path) -> PathBuf {
@@ -26,7 +27,7 @@ pub(super) fn not_an_option(what: &str, value: &str) -> Result<(), MarsError> {
     Ok(())
 }
 
-/// Bring `commit` of `url` into the cache and return its content directory, `archives/<url>@<commit>`:
+/// Bring `commit` of `url` into the cache and return its content directory, `archives/<url>@<commit>/tree`:
 /// the commit's files and nothing else, shared by every dependency on that commit and never
 /// rewritten once published.
 ///
@@ -83,11 +84,16 @@ pub(crate) fn fetch_git_content(
         args.push(url);
         args.push(&cache_path_display);
 
-        run_git(&args, &cache.git_dir(), "clone git source into cache")?;
+        run_remote_git(&args, &cache.git_dir(), url, "clone git source into cache").inspect_err(
+            |_| {
+                // Git removes a clone it failed to finish, unless it was killed.
+                let _ = std::fs::remove_dir_all(&cache_path);
+            },
+        )?;
     } else if !git_has_commit(&cache_path, commit)? {
         // `--force`: the cache is a mirror of what the remote says now, so a tag the remote moved
         // is taken, not rejected. A lock that wants the old commit is kept by the resolver.
-        run_git(
+        run_remote_git(
             &[
                 "fetch",
                 "--depth",
@@ -98,6 +104,7 @@ pub(crate) fn fetch_git_content(
                 "origin",
             ],
             &cache_path,
+            url,
             "fetch cached git source",
         )?;
     }
@@ -107,7 +114,7 @@ pub(crate) fn fetch_git_content(
     if let Some(sha) = sha
         && !git_has_commit(&cache_path, sha)?
     {
-        fetch_commit(&cache_path, sha)?;
+        fetch_commit(&cache_path, url, sha)?;
     }
 
     // A pinned commit that survived the fetches above and is still not in the clone is gone from
@@ -126,55 +133,54 @@ pub(crate) fn fetch_git_content(
 /// Fetch `sha` by hash; a server that won't serve a bare hash gets a full fetch instead. An error
 /// from every attempt is returned as it is: it says the remote could not be asked, not that the
 /// commit is gone.
-fn fetch_commit(cache_path: &Path, sha: &str) -> Result<(), MarsError> {
-    if run_git(
+fn fetch_commit(cache_path: &Path, url: &str, sha: &str) -> Result<(), MarsError> {
+    let fetch = |args: &[&str], context| run_remote_git(args, cache_path, url, context);
+    fetch(
         &["fetch", "--depth", "1", "--", "origin", sha],
-        cache_path,
         "fetch cached git commit",
     )
-    .is_ok()
-    {
-        return Ok(());
-    }
-    run_git(
-        &["fetch", "--unshallow", "origin"],
-        cache_path,
-        "unshallow cached git source for locked commit",
-    )
-    .or_else(|_| {
-        run_git(
+    .or_else(|error| match error {
+        // The next attempt would wait for it again.
+        MarsError::RemoteSilent(_) => Err(error),
+        _ => fetch(
+            &["fetch", "--unshallow", "origin"],
+            "unshallow cached git source for locked commit",
+        ),
+    })
+    .or_else(|error| match error {
+        MarsError::RemoteSilent(_) => Err(error),
+        _ => fetch(
             &["fetch", "origin"],
-            cache_path,
             "fetch cached git source for locked commit",
-        )
+        ),
     })
     .map(|_| ())
 }
 
 /// Write the files of `commit` into `content_path`, whole or not at all, via a unique staging
-/// `TempDir` published atomically if absent.
+/// `TempDir` published atomically if absent. `git archive` is what GitHub makes its downloads with,
+/// so both leave out what the commit's `.gitattributes` marks `export-ignore`. It reads nothing
+/// from the clone's working tree, and the user's `core.autocrlf` doesn't change the files.
 fn export_commit(clone: &Path, commit: &str, content_path: &Path) -> Result<(), MarsError> {
-    super::archive::publish_archive_entry(content_path, |scratch| {
-        // A private index directory so any `index.lock` git leaves is dropped with it.
-        let index_dir = crate::fs::temp_dir()?;
-        // A private index and the scratch directory as the work tree: git then takes `.gitattributes`
-        // and filters from `commit` alone. `checkout-index` in the clone would also read the clone's
-        // working tree, which a clone made by an older mars still has, at some other commit.
-        let scratch_arg = scratch.to_string_lossy().into_owned();
-        run_git_with_index(
+    super::archive::publish_archive_entry(content_path, |staging| {
+        let dir = crate::fs::temp_dir()?;
+        let tar = dir.path().join("commit.tar");
+        let output = format!("--output={}", tar.display());
+        run_git(
             &[
-                "--work-tree",
-                &scratch_arg,
-                "read-tree",
-                "-u",
-                "--reset",
+                "-c",
+                "core.autocrlf=false",
+                "archive",
+                "--format=tar",
+                "--prefix=commit/",
+                &output,
                 commit,
             ],
             clone,
             "export cached git commit",
-            Some(&index_dir.path().join("index")),
         )?;
-        Ok(())
+        let file = std::fs::File::open(&tar).map_err(|error| MarsError::io("open", &tar, error))?;
+        super::archive::extract_and_strip_archive(std::io::BufReader::new(file), staging)
     })?;
     Ok(())
 }

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: exomem
-Version: 0.264.0
+Version: 0.266.0
 Summary: Memory and knowledge for AI assistants, over owned markdown/Obsidian vaults, exposed through MCP, REST, and CLI with multimodal OCR/ASR/CLIP search
 Project-URL: Homepage, https://evermatter.ai
 Project-URL: Documentation, https://github.com/substrate-systems/evermatter/blob/main/QUICKSTART.md
@@ -38,8 +38,8 @@ Requires-Dist: markdown-it-py==4.2.0
 Requires-Dist: numpy>=1.26
 Requires-Dist: pathspec<2,>=1.1.1
 Requires-Dist: protego<0.8,>=0.7
-Requires-Dist: pyjwt[crypto]>=2.8
-Requires-Dist: python-dotenv>=1.0
+Requires-Dist: pyjwt[crypto]>=2.15
+Requires-Dist: python-dotenv>=1.2.0
 Requires-Dist: python-multipart>=0.0.9
 Requires-Dist: python-slugify>=8.0
 Requires-Dist: pyyaml>=6.0
@@ -98,7 +98,7 @@ Requires-Dist: odfdo>=3.26; extra == 'media'
 Requires-Dist: onnx-asr[cpu]==0.12.0; extra == 'media'
 Requires-Dist: pillow-heif<2,>=1.9.0; extra == 'media'
 Requires-Dist: pillow>=13.0.0; extra == 'media'
-Requires-Dist: pypdf<8,>=7.1; extra == 'media'
+Requires-Dist: pypdf<8,>=7.2; extra == 'media'
 Requires-Dist: pypdfium2<6,>=5.15; extra == 'media'
 Requires-Dist: rawpy<0.29,>=0.28; (sys_platform != 'darwin' or platform_machine != 'x86_64') and extra == 'media'
 Requires-Dist: striprtf>=0.0.33; extra == 'media'
@@ -110,7 +110,7 @@ Requires-Dist: odfdo>=3.26; extra == 'media-cpu'
 Requires-Dist: onnx-asr[cpu]==0.12.0; extra == 'media-cpu'
 Requires-Dist: pillow-heif<2,>=1.9.0; extra == 'media-cpu'
 Requires-Dist: pillow>=13.0.0; extra == 'media-cpu'
-Requires-Dist: pypdf<8,>=7.1; extra == 'media-cpu'
+Requires-Dist: pypdf<8,>=7.2; extra == 'media-cpu'
 Requires-Dist: pypdfium2<6,>=5.15; extra == 'media-cpu'
 Requires-Dist: rawpy<0.29,>=0.28; (sys_platform != 'darwin' or platform_machine != 'x86_64') and extra == 'media-cpu'
 Requires-Dist: striprtf>=0.0.33; extra == 'media-cpu'
@@ -788,6 +788,8 @@ Every other command takes its vault from the environment. See
 | `EVERMATTER_RECALL_REEMBED` | `off` builds no new sidecar. A personal server keeps serving the old sidecar with its model; a cell keeps dense recall off. |
 | `EVERMATTER_DISABLE_TIER2` | `1` hides Tier-2 filesystem tools. |
 | `EVERMATTER_REST_API_KEY` | Enables authenticated REST routes. |
+| `EVERMATTER_SCRAPECREATORS_API_KEY` | Your key for ScrapeCreators. It adds the tool that reads public posts, comments, videos and profiles. See [Reading public pages](docs/deployment.md#reading-public-pages). |
+| `EVERMATTER_PUBLIC_PAGE_READS_A_MONTH` | How many of those reads the server makes in a calendar month. The default is 500. |
 | `EVERMATTER_DISABLE_MEDIA_EXTRACTION` | `1` skips server-side OCR/ASR/PDF/Office extraction. |
 | `EVERMATTER_DISABLE_CLIP` | `1` disables CLIP image search. |
 | `EVERMATTER_MODE` | Hard-pin resource mode: `quiet`, `normal`, or `performance`. Env wins over config. |

@@ -14,18 +14,14 @@ class StochasticRankingSurvival(Survival):
         super().__init__(filter_infeasible=False)
         self.PR = PR
 
-    def _do(
-        self, problem, pop, *args, n_survive=None, tcv=None, random_state=None, **kwargs
-    ):
-        assert problem.n_obj == 1, (
-            "This stochastic ranking implementation only works for single-objective problems."
-        )
+    def _do(self, problem, pop, *args, n_survive=None, tcv=None, random_state=None, **kwargs):
+        assert problem.n_obj == 1, "This stochastic ranking implementation only works for single-objective problems."
 
         F, G = pop.get("F", "G")
         f = F[:, 0]
 
         if not problem.has_constraints():
-            I = f.argsort()  # noqa: E741
+            I = f.argsort(kind="stable")  # noqa: E741
 
         else:
             phi = calc_cv(pop)
@@ -54,7 +50,7 @@ class SRES(ES):
         if len(infills) < self.pop_size:
             infills = Population.merge(infills, self.pop)
 
-        self.pop = self.survival.do(self.problem, infills, n_survive=self.pop_size)
+        self.pop = self.survival.do(self.problem, infills, n_survive=self.pop_size, random_state=self.random_state)
 
 
 parse_doc_string(SRES.__init__)

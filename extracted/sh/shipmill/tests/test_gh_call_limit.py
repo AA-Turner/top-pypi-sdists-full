@@ -12,10 +12,9 @@ from types import ModuleType
 
 import pytest
 
-from shipmill import gh_call as bridge
-from shipmill import github_budget
+from shipmill.domain.gate import bucket
 from shipmill.domain.grammar import RepoName
-from shipmill.forge import finding_reads
+from shipmill.forge import budget, finding_reads, gh_call
 from shipmill.forge.graphql_pages import gh_graphql
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +26,7 @@ SECONDARY = "gh: You have exceeded a secondary rate limit (HTTP 403)"
 
 @pytest.fixture(scope="module")
 def gc() -> ModuleType:
-    return bridge.module()
+    return gh_call
 
 
 Answer = tuple[int, int | None, dict[str, str], str]  # exit, status, headers, stderr
@@ -342,17 +341,15 @@ def shim_stderr(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> str:
     test; its waits recorded, never slept"""
     slept: list[float] = []
 
-    def refused(argv: Sequence[str], env: Mapping[str, str]) -> github_budget.Ran:
+    def refused(argv: Sequence[str], env: Mapping[str, str]) -> budget.Ran:
         print(SECONDARY, file=sys.stderr)  # relayed as run_relayed does
-        return github_budget.Ran(1, SECONDARY + "\n")
+        return budget.Ran(1, SECONDARY + "\n")
 
     capsys.readouterr()
-    clock = github_budget.Clock(sleep=slept.append)
-    ledger = github_budget.Ledger(tmp_path / "host" / "github")
-    code = github_budget.call_ran(
-        ledger, github_budget.HOST, github_budget.Priority.TICK, READ, {}, refused, lambda: None, clock
-    ).code
-    assert code == 1 and slept == list(github_budget.SECONDARY_WAITS)  # the shim waited, and ran it again
+    clock = budget.Clock(sleep=slept.append)
+    ledger = budget.BudgetRecord(tmp_path / "host" / "github")
+    code = budget.call_ran(ledger, bucket.HOST, budget.Priority.TICK, READ, {}, refused, lambda: None, clock).code
+    assert code == 1 and slept == list(budget.SECONDARY_WAITS)  # the shim waited, and ran it again
     return capsys.readouterr().err
 
 

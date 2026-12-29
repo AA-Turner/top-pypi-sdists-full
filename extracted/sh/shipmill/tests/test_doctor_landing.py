@@ -9,13 +9,15 @@ from typing import Any
 import pytest
 
 from shipmill import cli_command
-from shipmill.doctor import CALLER, Check, doctor
+from shipmill.commands._doctor.row import Row
+from shipmill.domain.errors import ShipmillError
 from shipmill.domain.release.branch_rules import Classic, Unreadable, ref_matches
-from shipmill.errors import ReleaseError
+from shipmill.domain.release.caller import CALLER
 from shipmill.forge.branch_rules import GhRules
 from shipmill.ops.landing import ACTIONS_BOT, ACTIONS_ID
 
 from .conftest import POLICY, Repo
+from .doctoring import a_row, doctor
 
 REPO = "shipmill/demo"
 APP = 42
@@ -37,36 +39,36 @@ NOT_PROTECTED = Classic(True, None)
 class FakeRules:
     """RulesReader over fixed answers: a ReleaseError value is raised"""
 
-    rules: dict[str, list[dict[str, Any]] | ReleaseError] = field(default_factory=dict)
-    sets: dict[int, dict[str, Any] | ReleaseError] = field(default_factory=dict)
-    listed: list[dict[str, Any]] | ReleaseError = field(default_factory=list)
-    classic: dict[str, Classic | ReleaseError] = field(default_factory=dict)
+    rules: dict[str, list[dict[str, Any]] | ShipmillError] = field(default_factory=dict)
+    sets: dict[int, dict[str, Any] | ShipmillError] = field(default_factory=dict)
+    listed: list[dict[str, Any]] | ShipmillError = field(default_factory=list)
+    classic: dict[str, Classic | ShipmillError] = field(default_factory=dict)
     reads: list[str] = field(default_factory=list)
 
     def branch_rules(self, repo: str, branch: str) -> Sequence[Mapping[str, Any]]:
         self.reads.append(f"rules {branch}")
         found = self.rules.get(branch, [])
-        if isinstance(found, ReleaseError):
+        if isinstance(found, ShipmillError):
             raise found
         return found
 
     def ruleset(self, repo: str, ruleset_id: int) -> Mapping[str, Any]:
         self.reads.append(f"ruleset {ruleset_id}")
         found = self.sets[ruleset_id]
-        if isinstance(found, ReleaseError):
+        if isinstance(found, ShipmillError):
             raise found
         return found
 
     def rulesets(self, repo: str) -> Sequence[Mapping[str, Any]]:
         self.reads.append("rulesets")
-        if isinstance(self.listed, ReleaseError):
+        if isinstance(self.listed, ShipmillError):
             raise self.listed
         return self.listed
 
     def protection(self, repo: str, branch: str) -> Classic:
         self.reads.append(f"protection {branch}")
         found = self.classic.get(branch, NOT_PROTECTED)
-        if isinstance(found, ReleaseError):
+        if isinstance(found, ShipmillError):
             raise found
         return found
 
@@ -87,7 +89,7 @@ def ruleset(
     }
 
 
-def landing(repo: Repo, reader: FakeRules | None, caller: str = CALLER_TEXT, config: str = POLICY) -> list[Check]:
+def landing(repo: Repo, reader: FakeRules | None, caller: str = CALLER_TEXT, config: str = POLICY) -> list[Row]:
     repo.write(str(CALLER), caller)
     repo.write(repo.policy_file, config)
     return [c for c in doctor(repo.root, repo.github, repo=REPO, rules=lambda: reader) if c.name == "landing"]
@@ -167,7 +169,7 @@ def test_s054_12_with_the_opt_in_the_app_must_bypass_each_ruleset_always(repo: R
     reader.sets[8] = ruleset("checks", (APP, "always"))
     reader.sets[9] = ruleset("frozen", (APP, "always"), (ACTIONS_ID, "always"))
     rows = landing(repo, reader, OPTED_IN, WITH_APP)
-    assert rows[0] == Check(
+    assert rows[0] == a_row(
         "PASS",
         "landing",
         f"main: the App {APP} bypasses every rule that refuses landing's push, in ruleset 'org rules' (7),"
@@ -219,7 +221,7 @@ def test_s054_13_classic_protection_reports_its_refusing_parts(repo: Repo) -> No
     body["required_status_checks"] = None
     body["required_signatures"] = {"enabled": False}
     [main, _] = landing(repo, reader, OPTED_IN, WITH_APP)
-    assert main == Check(
+    assert main == a_row(
         "PASS",
         "landing",
         f"main: the App {APP} bypasses every rule that refuses landing's push, in classic branch protection",
@@ -229,7 +231,7 @@ def test_s054_13_classic_protection_reports_its_refusing_parts(repo: Repo) -> No
 def test_s054_10_classic_protection_with_no_refusing_part_passes_as_no_rule(repo: Repo) -> None:
     body = {"allow_deletions": {"enabled": False}, "allow_force_pushes": {"enabled": False}}
     [main, _] = landing(repo, FakeRules(classic={"main": Classic(True, body)}))
-    assert main == Check("PASS", "landing", "main has no rule that refuses landing's push")
+    assert main == a_row("PASS", "landing", "main has no rule that refuses landing's push")
 
 
 def test_s054_14_no_gh_warns_and_every_other_row_prints(repo: Repo) -> None:
@@ -238,7 +240,7 @@ def test_s054_14_no_gh_warns_and_every_other_row_prints(repo: Repo) -> None:
     found = doctor(repo.root, repo.github, repo=REPO, rules=lambda: None)
     assert [c for c in found if c.name != "landing"] == without
     assert [c for c in found if c.name == "landing"] == [
-        Check(
+        a_row(
             "WARN",
             "landing",
             "can't read the branch rules and their bypass lists: gh isn't installed; landing may be refused",
@@ -254,7 +256,7 @@ def test_s054_14_a_403_or_404_warns_naming_the_read(repo: Repo) -> None:
         },
         sets={7: Unreadable("GET repos/o/demo/rulesets/7 answered 404: Not Found")},
         classic={"main": Unreadable("GET repos/o/demo/branches/main/protection answered 403")},
-        listed=ReleaseError("gh api repos/o/demo/rulesets failed: HTTP 502"),
+        listed=ShipmillError("gh api repos/o/demo/rulesets failed: HTTP 502"),
     )
     rows = [(c.status, c.detail) for c in landing(repo, reader)]
     there = "landing may be refused there"
@@ -348,7 +350,7 @@ def test_gh_rules_tells_an_unprotected_or_missing_branch_from_an_unreadable_one(
     with pytest.raises(Unreadable, match="answered 404"):
         forbidden.branch_rules(REPO, "main")
     broken = GhRules(tmp_path, fake_gh(tmp_path, "gh: Server Error (HTTP 502)"), ledger=tmp_path / "host-ledger")
-    with pytest.raises(ReleaseError, match="failed") as raised:
+    with pytest.raises(ShipmillError, match="failed") as raised:
         broken.ruleset(REPO, 7)
     assert not isinstance(raised.value, Unreadable)
     listed = GhRules(

@@ -231,6 +231,8 @@ class Token:
     folded: str = ""
     # A digit string next to a percent or currency sign.
     measured: bool = False
+    # The side of the percent or currency sign that belongs to a digit string: "before", "after" or "" for none.
+    sign: str = ""
     # A digit string that a period makes an ordinal ("3" in "am 3. Mai").
     period_ordinal: bool = False
     # A piece of a word that the tokenizer split ("venti" and "tré" in
@@ -372,9 +374,10 @@ def _digit_token(text: str, scan: str, matches: list[re.Match], index: int, read
         or lexicon.decimal_mark != "." and _DAY_MONTH.fullmatch(latin) is not None
         and _DAY_MONTH_END.match(text, end) is not None)
     word = text[start:end]
-    return Token(word, start, end, True, gap, suffix, attached=glued, period_ordinal=period,
-                 key=None if latin == word and lexicon.script == DEFAULT_SCRIPT else latin,
-                 measured=_measured(text, start, end)), matches[index + 1].end() if counts else end
+    token = Token(word, start, end, True, gap, suffix, attached=glued, period_ordinal=period,
+                  key=None if latin == word and lexicon.script == DEFAULT_SCRIPT else latin,
+                  measured=_measured(text, start, end), sign=_sign_side(text, start, end, previous, lexicon))
+    return token, matches[index + 1].end() if counts else end
 
 
 def _is_count_ending(scan: str, matches: list[re.Match], index: int, latin: str, lexicon: "Lexicon") -> bool:
@@ -445,9 +448,11 @@ def _short_scale(text: str, match: re.Match, tokens: list[Token], gap: str, lexi
         stop = end + (form.word.endswith(".") or goes_down and text[end] == ".")
         written = text[start:stop]
         priced = before or crowns or goes_down or _priced_after(text, stop, lexicon)
+        lower_after = text[stop:stop + 1].isspace() and text[stop + 1:stop + 2].islower()
         # es "30 m €" is no sure million: a single letter in lower case never stands for the capital "M" of the source
         if priced and (len(key) > 1 or form.word.islower() or not written.islower()) \
-                or not form.beside_currency and (written == form.word or written.islower() and form.word.islower()):
+                or (not form.beside_currency or form.before_lower_case and lower_after) \
+                and (written == form.word or written.islower() and form.word.islower()):
             return Token(written, start, stop, False, gap, key=form.named, attached=gap == "")
     return None
 
@@ -520,9 +525,11 @@ def _word_tokens(text: str, start: int, end: int, gap: str, previous: Token | No
             folded = ""
     lookup = folded or word.casefold()
 
+    # the offset of each letter: a soft hyphen in the word is no letter
+    offsets = [start + k for k, char in enumerate(word) if char != SOFT_HYPHEN] if SOFT_HYPHEN in word else range(start, end)
+
     def span(a: int, b: int) -> tuple[str, int, int]:
-        """The text of the letters from ``a`` to ``b`` with its offsets: a soft hyphen in the word is no letter."""
-        offsets = [start + k for k, char in enumerate(word) if char != SOFT_HYPHEN]
+        """The text of the letters from ``a`` to ``b`` with its offsets."""
         first, last = offsets[a], offsets[b - 1] + 1
         return text[first:last], first, last
 
@@ -588,7 +595,31 @@ def _link_apostrophes(tokens: list[Token], lexicon: "Lexicon") -> list[Token]:
 def _measured(text: str, start: int, end: int) -> bool:
     """A percent sign follows the digits, or a currency sign stands beside them."""
     before, after = text[:start].rstrip()[-1:], text[end:].lstrip()[:1]
-    return after != "" and after in "%٪‰" or _is_currency(after) or _is_currency(before)
+    return after != "" and after in _PERCENT or _is_currency(after) or _is_currency(before)
+
+
+_PERCENT = "%٪‰"
+_SIGN_AFTER = re.compile(r"(\s*)(\S)(\s*)(\d?)")
+
+
+def _sign_side(text: str, start: int, end: int, previous: Token | None, lexicon: "Lexicon") -> str:
+    """The side of the sign that belongs to the digits, "before" or "after", or "" for none. A sign belongs to one number:
+    to the one that it touches, "11.30 $5" and "11.30 %50"; and else to the one in front, "5 € 20.00 Uhr"."""
+    sign = text[:start].rstrip()[-1:]
+    between = text[previous.end if previous else 0:start].strip()
+    if _is_currency(sign):
+        touches = not text[start - 1].isspace() and text[:start - 1][-1:].isspace()
+        counted = previous is not None and between == sign and (
+            previous.sign == "after" if previous.is_digits else previous.norm in lexicon.readings and not touches)
+        if not counted:
+            return "before"
+    after = _SIGN_AFTER.match(text, end)
+    if after is None or not (after[2] in _PERCENT or _is_currency(after[2])):
+        return ""
+    # right after a clock word the digits are a time, and the sign is of the next digits: "um 11.30 € 5"
+    clocked = previous is not None and previous.norm in lexicon.clock_before and _is_currency(after[2])
+    of_next = after[4] and after[1] and (clocked or not after[3])
+    return "" if of_next else "after"
 
 
 # The ISO 4217 codes of the most traded currencies and of the languages of the lexicons, without the codes that are also
@@ -787,7 +818,7 @@ def _one_digit_script(run: str, table: dict[int, str]) -> bool:
     return all(c in "0123456789" for c in digits) or all(ord(c) in table for c in digits)
 
 
-def _strip_clitic(key: str, lexicon: "Lexicon") -> str | None:
+def strip_clitic(key: str, lexicon: "Lexicon") -> str | None:
     """The number word left when a clitic prefix comes off ``key``."""
     for prefix in lexicon.script.clitic_prefixes:
         rest = key[len(prefix):]
@@ -814,13 +845,28 @@ def _split_prefixes(tokens: list[Token], lexicon: "Lexicon") -> list[Token]:
         split = _joiner_split(token, lexicon)
         if split:
             joiner, rest = split
-            stripped = rest.norm if rest.norm in lexicon.number_words else _strip_clitic(rest.norm, lexicon)
+            stripped = rest.norm if rest.norm in lexicon.number_words else strip_clitic(rest.norm, lexicon)
             found += [joiner, replace(rest, key=stripped, prefix=_prefix_of(rest.norm, stripped))]
             continue
-        stripped = _strip_clitic(token.norm, lexicon)
+        stripped = strip_clitic(token.norm, lexicon)
         found.append(token if stripped is None else replace(token, key=stripped, clitic=True,
                                                             prefix=_prefix_of(token.norm, stripped)))
     return found
+
+
+def _joiner_cuts(word: str, script: Script) -> list[int]:
+    """The places in ``word`` where a joiner prefix can end, the last first: not past the letters of the longest prefix,
+    and never in front of a mark. A character that folds to nothing, such as the Arabic tatweel, adds no letter, so of the
+    cuts behind the same letter only the last counts."""
+    longest = max((len(unicodedata.normalize("NFD", prefix)) for prefix in script.joiner_prefixes), default=0)
+    letters, cuts = 0, {}
+    for cut in range(1, len(word)):
+        letters += script.fold(word[cut - 1]) != ""
+        if letters > longest:
+            break
+        if not unicodedata.category(word[cut]).startswith("M"):
+            cuts[letters] = cut
+    return list(cuts.values())[::-1]
 
 
 def _joiner_split(token: Token, lexicon: "Lexicon") -> tuple[Token, Token] | None:
@@ -828,12 +874,12 @@ def _joiner_split(token: Token, lexicon: "Lexicon") -> tuple[Token, Token] | Non
     word, with or without a clitic prefix. The marks on the prefix letter go
     with the prefix ("وَ")."""
     script = lexicon.script
-    for cut in range(len(token.text) - 1, 0, -1):
+    for cut in _joiner_cuts(token.text, script):
         head, rest = token.text[:cut], token.text[cut:]
-        if script.fold(head) not in script.joiner_prefixes or unicodedata.category(rest[0]).startswith("M"):
+        if script.fold(head) not in script.joiner_prefixes:
             continue
         key = script.fold(rest)
-        if key in lexicon.number_words or _strip_clitic(key, lexicon):
+        if key in lexicon.number_words or strip_clitic(key, lexicon):
             middle = token.start + cut
             return (replace(token, text=head, end=middle, key=script.fold(head)),
                     Token(rest, middle, token.end, False, "", key=key, attached=True))
@@ -859,8 +905,9 @@ class CompoundWord:
 def _split_compound(word: str, compound: CompoundWord) -> list[tuple[int, int]]:
     """The offsets of the fewest parts that ``word`` splits into; [] when it splits in no way. Among splits with as many
     parts, the one with the longest last part wins."""
-    # best[k]: the fewest parts that cover word[:k], as a list of offsets
-    best: dict[int, list[tuple[int, int]]] = {0: []}
+    # best[k]: the count of the fewest parts that cover word[:k], where the parts before the last one end, and the start of
+    # the last one
+    best: dict[int, tuple[int, int, int]] = {0: (0, 0, 0)}
     for covered in range(len(word)):
         if covered not in best:
             continue
@@ -873,11 +920,17 @@ def _split_compound(word: str, compound: CompoundWord) -> list[tuple[int, int]]:
                 if part not in compound.parts or (part in compound.inner and (start == 0 or end == len(word))) \
                         or (part in compound.last and end < len(word)):
                     continue
-                split = best[covered] + [(start, end)]
-                if end not in best or len(split) < len(best[end]):
-                    best[end] = split
-    found = best.get(len(word), [])
-    return found if len(found) > 1 else []
+                count = best[covered][0] + 1
+                if end not in best or count < best[end][0]:
+                    best[end] = count, covered, start
+    if len(word) not in best or best[len(word)][0] < 2:
+        return []
+    found, end = [], len(word)
+    while end:
+        _, covered, start = best[end]
+        found.append((start, end))
+        end = covered
+    return found[::-1]
 
 
 def _split_fused(word: str, lexicon: "Lexicon") -> list[tuple[int, int, str]]:

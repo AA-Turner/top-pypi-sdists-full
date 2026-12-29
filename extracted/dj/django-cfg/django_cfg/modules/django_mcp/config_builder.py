@@ -282,10 +282,11 @@ class MCPConfigBuilder:
         self._enabled: bool = True
         self._access_key: Optional[str] = None
         self._service_username: Optional[str] = None
+        self._signing_key: Optional[str] = None
         self._extra_keys: List[MCPExtraKey] = []
         self._targets: Dict[str, MCPTargetConfig] = {}
         self._rate_limit: str = "100/minute"
-        self._llm_model: str = "openai/gpt-4.1-nano"
+        self._llm_model: Optional[str] = None  # the task `mcp_agent`
         self._profiles: Dict[str, ProfileBuilder] = {}
         self._public_profile: Optional[Dict[str, Any]] = None
         self._synthesised_profiles: bool = False
@@ -662,10 +663,18 @@ class MCPConfigBuilder:
 
     def set_llm_model(self, model: str) -> "MCPConfigBuilder":
         """
-        Set default LLM model for agents (OpenRouter format).
-        Example: 'openai/gpt-4.1-nano', 'anthropic/claude-haiku-4.5'
+        Set the LLM model for agents (OpenRouter format, 'vendor/model') in place of the task `mcp_agent`.
         """
         self._llm_model = model
+        return self
+
+    def set_signing_key(self, key: str) -> "MCPConfigBuilder":
+        """Sign OAuth client ids, codes and tokens with this key (50 characters or more) and not with ``SECRET_KEY``.
+
+        For a site whose MCP server is a process of its own on the internet: the web process, which approves, and the MCP process get
+        the same signing key and different ``SECRET_KEY``s. Setting or changing it ends every sign-in made before: clients connect again.
+        """
+        self._signing_key = key
         return self
 
     def set_rate_limit(self, limit: str = "100/minute") -> "MCPConfigBuilder":
@@ -799,6 +808,7 @@ class MCPConfigBuilder:
             enabled=self._enabled,
             access_key=self._access_key,
             service_username=self._service_username,
+            signing_key=self._signing_key,
             extra_keys=self._extra_keys,
             rate_limit=self._rate_limit,
             llm_model=self._llm_model,

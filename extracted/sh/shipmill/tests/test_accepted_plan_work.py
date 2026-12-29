@@ -9,16 +9,19 @@ from typing import Any
 
 import pytest
 
-from shipmill import question_family
-from shipmill.agent_marker import MARKER, marked
+from shipmill.domain.errors import ShipmillError
 from shipmill.domain.gate.pull_change import IssueParent, SpecIssue
-from shipmill.errors import ReleaseError
-from shipmill.github import GhCli, Missing, issue_parent_of, read_plan_state
-from shipmill.model import Labels
+from shipmill.domain.items.label import Labels
+from shipmill.domain.marks import question_family
+from shipmill.domain.marks.agent_marker import MARKER, marked
+from shipmill.domain.release.workflow_run import Missing
+from shipmill.forge.plan_reads import read_plan_state
+from shipmill.forge.pull_gh import PullGh, issue_parent_of
 
 from . import items, plans, threads
 from .conftest import POLICY, Repo
 from .gh_fakes import SH_DROP
+from .script_gh import script_read
 from .test_decide_cli import SPEC, FakePulls, approving, commit, issue, run, zones_of
 
 NOTIFY = POLICY + '\n[decisions]\naccepted-spec = "notify"\n'
@@ -202,7 +205,7 @@ def test_s122_5_gh_reads_an_issues_parent_through_graphql(tmp_path: Path) -> Non
         encoding="utf-8",
     )
     script.chmod(0o755)
-    assert GhCli(tmp_path, gh=str(script), ledger=tmp_path / "host-ledger").issue_parent(12) == IssueParent(
+    assert PullGh(script_read(tmp_path, script)).issue_parent(12) == IssueParent(
         5, "o/demo", "open", Labels.of(["goal-plan"])
     )
     (args,) = (tmp_path / "args").read_text(encoding="utf-8").splitlines()
@@ -217,9 +220,9 @@ def test_s122_6_a_parent_field_github_gives_no_readable_value_for_reads_as_none(
     assert issue_parent_of(answer(None), 12) is None
     more = {"pageInfo": {"hasNextPage": True}, "nodes": [{"name": "opportunity"}]}
     assert issue_parent_of(answer({"number": 5, "labels": more}), 12) == IssueParent(5, None, None, None)
-    with pytest.raises(ReleaseError, match="no number"):
+    with pytest.raises(ShipmillError, match="no number"):
         issue_parent_of(answer({"state": "OPEN"}), 12)
-    with pytest.raises(ReleaseError, match="no issue"):
+    with pytest.raises(ShipmillError, match="no issue"):
         issue_parent_of({"data": {"repository": {"issue": None}}}, 12)
 
 

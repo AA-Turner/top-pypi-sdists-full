@@ -7,6 +7,11 @@ from sqlalchemy.ext.asyncio import AsyncTransaction
 
 import ormar
 from ormar.databases.connection import PENDING_RELEASES, DatabaseConnection
+from ormar.databases.native.adapters.base import (
+    established_raw_connection,
+    execute_mutex,
+    statements_waiting,
+)
 from ormar.databases.query_executor import QueryExecutor
 from tests.lifespan import init_tests
 from tests.settings import (
@@ -68,13 +73,16 @@ async def test_getting_raw_connection():
 async def test_getting_commit_in_transaction():
     async with base_ormar_config.database:
         async with base_ormar_config.database.transaction(force_rollback=True) as tran:
-            assert tran._depth == 0
+            assert (
+                tran.connection
+                is base_ormar_config.database.get_transaction_connection()
+            )
             async with base_ormar_config.database.transaction() as tran2:
-                assert tran2._depth == 1
+                assert tran2.connection is tran.connection
                 await Team.objects.create(name="Red Team")
                 await Team.objects.create(name="Blue Team")
                 async with base_ormar_config.database.transaction() as tran3:
-                    assert tran3._depth == 2
+                    assert tran3.connection is tran.connection
                     await Team.objects.create(name="Yellow Team")
                 yellow = await Team.objects.get(name="Yellow Team")
                 yellow.name = "Green Team"
@@ -98,7 +106,10 @@ async def test_exception_in_transaction_rollbacks():
                 await Team.objects.create(name="Blue Team")
                 try:
                     async with base_ormar_config.database.transaction() as tran2:
-                        assert tran2._depth == 2
+                        assert (
+                            tran2.connection
+                            is base_ormar_config.database.get_transaction_connection()
+                        )
                         await Team.objects.create(name="Yellow Team")
                         raise ValueError("test")
                 except ValueError:
@@ -118,19 +129,22 @@ async def test_parent_rollback_cascades_to_children():
     async with base_ormar_config.database:
         try:
             async with base_ormar_config.database.transaction() as parent:
-                assert parent._depth == 0
+                assert (
+                    parent.connection
+                    is base_ormar_config.database.get_transaction_connection()
+                )
                 await Team.objects.create(name="Parent Team")
 
                 async with base_ormar_config.database.transaction() as child1:
-                    assert child1._depth == 1
+                    assert child1.connection is parent.connection
                     await Team.objects.create(name="Child Team 1")
 
                 async with base_ormar_config.database.transaction() as child2:
-                    assert child2._depth == 1
+                    assert child2.connection is parent.connection
                     await Team.objects.create(name="Child Team 2")
 
                     async with base_ormar_config.database.transaction() as grandchild:
-                        assert grandchild._depth == 2
+                        assert grandchild.connection is parent.connection
                         await Team.objects.create(name="Grandchild Team")
 
                 raise ValueError("rollback parent")
@@ -148,11 +162,14 @@ async def test_force_rollback_cascades():
         async with base_ormar_config.database.transaction(
             force_rollback=True
         ) as parent:
-            assert parent._depth == 0
+            assert (
+                parent.connection
+                is base_ormar_config.database.get_transaction_connection()
+            )
             await Team.objects.create(name="Parent Team")
 
             async with base_ormar_config.database.transaction() as child:
-                assert child._depth == 1
+                assert child.connection is parent.connection
                 await Team.objects.create(name="Child Team")
 
         teams = await Team.objects.all()
@@ -539,17 +556,32 @@ async def test_error_in_transaction_with_invalidated_connection_is_raised():
 @pytest.mark.asyncio
 async def test_cancel_scope_while_transaction_waits_for_statement_releases_it():
     database = base_ormar_config.database
-    started = asyncio.Event()
+    held = asyncio.Event()
+
+    async def run_statement_until_cancelled(scope: anyio.CancelScope) -> None:
+        # holds the lock like a running statement until the end of the
+        # transaction waits for it, then cancels the scope
+        raw = established_raw_connection(
+            connection=database.get_transaction_connection()
+        )
+        mutex = execute_mutex(raw=raw)
+        async with mutex:
+            held.set()
+            while not statements_waiting(mutex=mutex):
+                await asyncio.sleep(0)
+            scope.cancel()
+
     async with database:
         # an anyio cancel scope (FastAPI timeouts) cancels every later await
         # too, including the wait for the release
-        with anyio.move_on_after(0.1):
+        with anyio.CancelScope() as scope:
             async with database.transaction():
                 await Team.objects.create(name="cancelled")
                 sibling = asyncio.create_task(
-                    run_slow_statement(database=database, started=started)
+                    run_statement_until_cancelled(scope=scope)
                 )
-                await started.wait()
+                await held.wait()
+        assert scope.cancelled_caught
         await asyncio.gather(sibling, *PENDING_RELEASES)
         assert not await Team.objects.filter(name="cancelled").exists()
         await assert_no_transaction_left(database)

@@ -86,7 +86,9 @@ def sync_detailed(
      Requires `marketplace.sell` in the seller's organisation. The quote is sold under one of the
     freelancer's own LIVE listings in an SEO, link building, guest post, AI or development vertical, so
     commission, tax and the order rules come from that listing's type. The message opens (or continues)
-    a `direct` thread with the buyer. One live quote per freelancer per project.
+    a `direct` thread with the buyer. One live quote per freelancer per project. New business here has
+    moved to Zinn Hub®: `422` with detail code `MOVED_TO_ZINNHUB`, whose `message` is
+    https://zinnhub.com/projects/ (or `CLOSED`, with no address, for a branded reseller's client).
 
     Args:
         project_id (UUID):
@@ -123,7 +125,9 @@ def sync(
      Requires `marketplace.sell` in the seller's organisation. The quote is sold under one of the
     freelancer's own LIVE listings in an SEO, link building, guest post, AI or development vertical, so
     commission, tax and the order rules come from that listing's type. The message opens (or continues)
-    a `direct` thread with the buyer. One live quote per freelancer per project.
+    a `direct` thread with the buyer. One live quote per freelancer per project. New business here has
+    moved to Zinn Hub®: `422` with detail code `MOVED_TO_ZINNHUB`, whose `message` is
+    https://zinnhub.com/projects/ (or `CLOSED`, with no address, for a branded reseller's client).
 
     Args:
         project_id (UUID):
@@ -155,7 +159,9 @@ async def asyncio_detailed(
      Requires `marketplace.sell` in the seller's organisation. The quote is sold under one of the
     freelancer's own LIVE listings in an SEO, link building, guest post, AI or development vertical, so
     commission, tax and the order rules come from that listing's type. The message opens (or continues)
-    a `direct` thread with the buyer. One live quote per freelancer per project.
+    a `direct` thread with the buyer. One live quote per freelancer per project. New business here has
+    moved to Zinn Hub®: `422` with detail code `MOVED_TO_ZINNHUB`, whose `message` is
+    https://zinnhub.com/projects/ (or `CLOSED`, with no address, for a branded reseller's client).
 
     Args:
         project_id (UUID):
@@ -190,7 +196,9 @@ async def asyncio(
      Requires `marketplace.sell` in the seller's organisation. The quote is sold under one of the
     freelancer's own LIVE listings in an SEO, link building, guest post, AI or development vertical, so
     commission, tax and the order rules come from that listing's type. The message opens (or continues)
-    a `direct` thread with the buyer. One live quote per freelancer per project.
+    a `direct` thread with the buyer. One live quote per freelancer per project. New business here has
+    moved to Zinn Hub®: `422` with detail code `MOVED_TO_ZINNHUB`, whose `message` is
+    https://zinnhub.com/projects/ (or `CLOSED`, with no address, for a branded reseller's client).
 
     Args:
         project_id (UUID):

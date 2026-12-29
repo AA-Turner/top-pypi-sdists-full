@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: autumn-sdk
-Version: 1.3.205
+Version: 1.3.212
 Summary: Python SDK for the Autumn billing API
 Author: Autumn
 License: Apache-2.0
@@ -393,6 +393,10 @@ Use this to permanently remove a feature. Note: features that are used in produc
 
 * [search](docs/sdks/logs/README.md#search) - Search API requests and incoming Stripe webhooks for your organization and environment.
 
+### [Marketplaces](docs/sdks/marketplaces/README.md)
+
+* [release_offer](docs/sdks/marketplaces/README.md#release_offer) - Sends the pending marketplace private offer for a customer. For AWS Marketplace, sends every pending plan in the offer so the buyer can accept it.
+
 ### [Migrations](docs/sdks/migrations/README.md)
 
 * [create](docs/sdks/migrations/README.md#create) - Creates a migration: a saved change to apply to many existing customers at once, such as moving everyone on a plan to its latest version or changing their price or items. `filter` picks the customers and `operations` says what to change. Creating it changes nothing: preview it with a dry run, then start it with `migrations.run`. Needs the `migrations:write` scope.
@@ -570,10 +574,10 @@ with Autumn(
 
 
 **Inherit from [`AutumnError`](./src/autumn_sdk/errors/autumnerror.py)**:
-* [`InvalidRequestError`](./src/autumn_sdk/errors/invalidrequesterror.py): The request isn't an RFC 8693 token exchange. Status code `400`. Applicable to 1 of 127 methods.*
-* [`InvalidGrantError`](./src/autumn_sdk/errors/invalidgranterror.py): The subject token is invalid, expired, or matches no trust rule. Status code `401`. Applicable to 1 of 127 methods.*
-* [`RateLimitExceededError`](./src/autumn_sdk/errors/ratelimitexceedederror.py): Too many exchanges from this client or organization. Status code `429`. Applicable to 1 of 127 methods.*
-* [`InternalError`](./src/autumn_sdk/errors/internalerror.py): Autumn couldn't issue a token. Status code `500`. Applicable to 1 of 127 methods.*
+* [`InvalidRequestError`](./src/autumn_sdk/errors/invalidrequesterror.py): The request isn't an RFC 8693 token exchange. Status code `400`. Applicable to 1 of 128 methods.*
+* [`InvalidGrantError`](./src/autumn_sdk/errors/invalidgranterror.py): The subject token is invalid, expired, or matches no trust rule. Status code `401`. Applicable to 1 of 128 methods.*
+* [`RateLimitExceededError`](./src/autumn_sdk/errors/ratelimitexceedederror.py): Too many exchanges from this client or organization. Status code `429`. Applicable to 1 of 128 methods.*
+* [`InternalError`](./src/autumn_sdk/errors/internalerror.py): Autumn couldn't issue a token. Status code `500`. Applicable to 1 of 128 methods.*
 * [`ResponseValidationError`](./src/autumn_sdk/errors/responsevalidationerror.py): Type mismatch between the response data and the expected Pydantic model. Provides access to the Pydantic validation error via the `cause` attribute.
 
 </details>

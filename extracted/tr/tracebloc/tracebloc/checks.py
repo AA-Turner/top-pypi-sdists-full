@@ -1,9 +1,14 @@
 """Checks that run on this machine and report a structured result.
 
-``trains`` is the Run tab's **Trains** check. It runs the
+``trains`` is the Run drawer's **Trainable** check. It runs the
 upload's own local training step (``raw_upload_failure``: the smoke
 training loop, then the averaging round-trip, skipped where the upload skips
-it) and never uploads anything.
+it) and never uploads anything. Each check runs in a new Python process
+(:mod:`tracebloc.utils.fresh_process`), so a model file that changes torch, or
+crashes, cannot fail the next model.
+
+When the check itself fails, and not the model, the one finding's ``param`` is
+:data:`CHECK_ITSELF`. No finding about a model carries that value.
 
 Under IPython it emits the result as a ``display_data`` output whose MIME
 bundle carries the payload under :data:`CHECK_RESULT_MIME`, plus a
@@ -14,18 +19,20 @@ most :data:`MAX_FINDINGS` rows, :data:`MAX_FIELD_CHARS` characters per
 string, and ``truncated`` when anything was cut.
 
 The result is produced by code the user controls, in the user's own kernel,
-so it is a **UI gate only**. The Run tab re-applies the bounds itself, and
+so it is a **UI gate only**. The Run drawer re-applies the bounds itself, and
 nothing server-side reads the kernel's verdict.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from collections.abc import Mapping, Sequence
 from typing import Protocol, TypedDict, cast
 
 from tracebloc.raw_mode.frame_recording import raw_upload_failure
+from tracebloc.utils import fresh_process
 from tracebloc.utils.errors import format_exception
 from tracebloc.utils.model_loading import remove_tmp_file
 from tracebloc.utils.warnings_once import warnings_once
@@ -48,6 +55,9 @@ FAILED = "failed"
 
 _FINDING_KEYS = ("param", "expected", "expected_why", "found", "found_why", "fix")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+#: ``findings[0].param`` when the check itself failed: it says nothing about the model.
+CHECK_ITSELF = "check"
 
 # One row per place the step can stop: (param, expected, fix).
 _ROWS = {
@@ -77,6 +87,11 @@ _ROWS = {
         "a model_type this task's training step supports",
         "Set model_type in the model file to a supported value, then run the "
         "check again.",
+    ),
+    CHECK_ITSELF: (
+        CHECK_ITSELF,
+        "the check runs to its end",
+        "The check itself failed, not your model. Run the check again.",
     ),
 }
 
@@ -125,7 +140,6 @@ class _CheckTask(Protocol):
     def run_training_step(self) -> tuple[str, BaseException] | None: ...
 
 
-@warnings_once()
 def trains(
     model_name: str, weights: bool = False, tokenizer: str | None = None, *, display: bool = True
 ) -> CheckModelResults:
@@ -140,11 +154,49 @@ def trains(
         display: Emit the result as a ``display_data`` output when running
             under IPython. Outside a kernel nothing is displayed.
 
-    Nothing is uploaded and no session is needed. A model the step refuses
-    is reported as a ``failed`` row, not raised; the general file checks
-    that run first still raise ``ModelValidationError`` exactly as the
-    upload does.
+    Nothing is uploaded and no session is needed. The check runs in a new
+    Python process, which holds the model's memory and frees it at the end. A
+    model the step refuses is reported as a ``failed`` row, not raised; the
+    general file checks that run first still raise ``ModelValidationError``
+    exactly as the upload does. A check that cannot finish is a ``failed`` row
+    whose ``param`` is :data:`CHECK_ITSELF`.
     """
+    arguments = {
+        # A name that is no string is refused there, with the upload's message.
+        "model_name": model_name if isinstance(model_name, str) else None,  # pyright: ignore[reportUnnecessaryIsInstance]
+        "weights": bool(weights),
+        "tokenizer": None if tokenizer is None else str(tokenizer),
+    }
+    error: Exception | None = None
+    try:
+        answer = json.loads(fresh_process.call(f"{__name__}:answer", arguments))
+        payload = cast(CheckModelResults, answer["payload"])
+        if answer["raised"] is not None:
+            error = fresh_process.rebuilt_error(*answer["raised"])
+    except fresh_process.ProcessFailedError as failure:
+        payload = build_payload(
+            outcome=(CHECK_ITSELF, str(failure)), duration_ms=None, parameter_count=None
+        )
+    if display:
+        _display(payload)
+    if error is not None:
+        raise error
+    return payload
+
+
+def answer(model_name: str, weights: bool, tokenizer: str | None) -> bytes:
+    """What the check's own process gives back: ``payload``, and ``raised``, the
+    ``[class name, message]`` of an error ``trains`` raises after showing it."""
+    payload, error = _check(model_name, weights, tokenizer)
+    raised = None if error is None else [type(error).__name__, str(error)]
+    return json.dumps({"payload": payload, "raised": raised}).encode()
+
+
+@warnings_once()
+def _check(
+    model_name: str, weights: bool, tokenizer: str | None
+) -> tuple[CheckModelResults, Exception | None]:
+    """The check in this process: its payload, and the error to raise after it."""
     # Imported here: ``tracebloc.user`` is the SDK's import root, and this
     # module must stay importable on its own.
     from tracebloc.user import User
@@ -157,11 +209,12 @@ def trains(
             _CheckTask,
             user._prepare_model_check(model_name, weights, tokenizer),  # pyright: ignore[reportPrivateUsage]
         )
-    except Exception as error:
+    except (Exception, SystemExit) as raised:  # noqa: BLE001 - reported here, raised by trains
         # The file failed the checks that run before training (the backend's
         # Structure reports the same). Trains cannot run, so it fails with
         # that message -- never a silent absence -- and the error is raised
         # as ``upload_model`` would raise it.
+        error = raised if isinstance(raised, Exception) else fresh_process.ended_python()
         bar = getattr(user, "_User__progress_bar", None)
         if bar is not None:
             bar.close()
@@ -173,16 +226,13 @@ def trains(
         staged_path = getattr(staged, "tmp_file_path", None)
         if staged_path:
             remove_tmp_file(tmp_dir_path=staged_path)
-        if display:
-            _display(_failed("model", error))
-        raise
+        return _failed("model", error), error
     started = time.monotonic()
     try:
-        if not task.copy_weights_if_enabled():
-            outcome = ("weights", task.failure_reason or "the weights did not load")
-        else:
-            failure: tuple[str, BaseException] | None = raw_upload_failure(task)
-            outcome = None if failure is None else _outcome(*failure)
+        try:
+            outcome = _training_outcome(task)
+        except SystemExit:
+            outcome = _outcome("training", fresh_process.ended_python())
         payload = build_payload(
             outcome=outcome,
             duration_ms=int((time.monotonic() - started) * 1000),
@@ -191,9 +241,14 @@ def trains(
     finally:
         task.progress_bar.close()
         remove_tmp_file(tmp_dir_path=task.tmp_dir_path)
-    if display:
-        _display(payload)
-    return payload
+    return payload, None
+
+
+def _training_outcome(task: _CheckTask) -> Outcome | None:
+    if not task.copy_weights_if_enabled():
+        return "weights", task.failure_reason or "the weights did not load"
+    failure: tuple[str, BaseException] | None = raw_upload_failure(task)
+    return None if failure is None else _outcome(*failure)
 
 
 def _outcome(phase: str, error: BaseException) -> tuple[str, str, str | None]:
@@ -286,6 +341,8 @@ def summary(payload: CheckModelResults) -> str:
             line += f", {payload['parameter_count']:,} parameters"
         return line + "."
     row = check["findings"][0]
+    if row["param"] == CHECK_ITSELF:
+        return f"{row['fix']} What happened: {row['found']}."
     return f"Trains: failed at {row['param']}: {row['found']}"
 
 

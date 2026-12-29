@@ -9,7 +9,7 @@ this module imports nothing.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, TypeGuard
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from tomlrt._container import Container, Document
 
 
-class _View:
+class _ViewBase:
     """Base for a live view; the subclasses own all the storage.
 
     ``_layout_root`` — the document a view reads and writes through, or
@@ -54,18 +54,53 @@ class _View:
         return lr
 
     @property
+    def _needs_layout(self) -> bool:
+        """Whether this is a factory still holding raw input in its storage.
+
+        It owns no slots and no inline value, so it renders nothing and
+        structural edits are pure dict or list edits. Layout appears when
+        it is attached to a document, or materialised in place by the
+        first comment written on it.
+        """
+        return self._layout_root is None and not self._inline
+
+    @property
     def _doc_newline(self) -> str:
         r"""The active newline of the owning document, or ``"\n"`` if detached."""
         lr = self._layout_root
         return lr._newline if lr is not None else "\n"  # noqa: SLF001
 
     def __copy__(self) -> Self:
-        """Return an independent copy of this view, retaining available layout."""
+        """Copy this view and those in it, retaining layout and sharing scalars."""
         raise NotImplementedError
 
     def __deepcopy__(self, memo: dict[int, object]) -> Self:
-        """Copying a view is already deep, so both protocols agree."""
-        return self.__copy__()
+        """Copy the view, then the scalars that a plain copy shares.
+
+        Only a finished copy runs a scalar's own copy hooks, so they
+        cannot disturb an edit.
+        """
+        new = self.__copy__()
+        # A scalar, or the caller's structure, may refer to any of the views.
+        self._record_copies(new, memo)
+        new._deepcopy_scalars(memo)  # noqa: SLF001
+        return new
+
+    def _record_copies(self, new: Any, memo: dict[int, object]) -> None:
+        """Note which view in ``new`` stands for each view here.
+
+        Matched by key: a copy need not keep an edited table's key order.
+        """
+        memo.setdefault(id(self), new)
+        source: Any = self
+        for key in source if isinstance(source, dict) else range(len(source)):
+            child = source[key]
+            if isinstance(child, _ViewBase):
+                child._record_copies(new[key], memo)  # noqa: SLF001
+
+    def _deepcopy_scalars(self, memo: dict[int, object]) -> None:
+        """Replace the scalars in this fresh copy with deep copies."""
+        raise NotImplementedError
 
     def _view_children(self) -> Iterator[object]:
         """A one-shot iterator over this view's native backing storage.
@@ -75,20 +110,20 @@ class _View:
         """
         raise NotImplementedError
 
-    def _reset_displaced(self) -> None:
-        """Detach this view because its backing CST is going away.
 
-        A no-op for views whose attachment is rebuilt by the caller
-        (an `AoT`'s entries are re-rooted wholesale), overridden by
-        those that must forget the value they resolve against.
-        """
+# The concrete union exposes subclass slots to type checkers.
+# The shared base recognises the same views without runtime imports.
+if TYPE_CHECKING:
+    View = Container | AoT | Array
+else:
+    View = _ViewBase
 
 
 def is_inline_value(v: object) -> TypeGuard[Container | Array]:
     """True iff ``v`` is an inline value view — an `Array` or inline `Table`."""
-    return isinstance(v, _View) and v._inline  # noqa: SLF001
+    return isinstance(v, View) and v._inline  # noqa: SLF001
 
 
 def is_structural(v: object) -> TypeGuard[Container | AoT]:
     """True iff ``v`` is a section-style view — a section `Table` or an `AoT`."""
-    return isinstance(v, _View) and not v._inline  # noqa: SLF001
+    return isinstance(v, View) and not v._inline  # noqa: SLF001

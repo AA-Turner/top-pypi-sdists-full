@@ -5,7 +5,7 @@ from typing import Any
 from django import forms
 from django.core.exceptions import ValidationError
 from django.db.models import Q
-from django.utils.timezone import now
+from django.utils.timezone import localdate
 from django.utils.translation import gettext_lazy as _
 
 from inactivity.models import LeaveOfAbsence
@@ -15,6 +15,7 @@ class CreateRequestForm(forms.ModelForm):
     """A form for creating a new inactivity request."""
 
     def __init__(self, *args, **kwargs) -> None:
+        """Take the requesting user as additional `user` argument."""
         self._user = kwargs.pop("user")
         super().__init__(*args, **kwargs)
         self.fields["notes"].required = True
@@ -24,10 +25,11 @@ class CreateRequestForm(forms.ModelForm):
         fields = ["start", "end", "notes"]
 
     def clean(self):
+        """Reject invalid time frames and overlaps with pending requests."""
         data = super().clean()
-        start = data["start"] if "start" in data else None
-        end = data["end"] if "end" in data else None
-        today = now().date()
+        start = data.get("start")
+        end = data.get("end")
+        today = localdate()
 
         if end and start and end < start:
             raise ValidationError({"end": _("End date must be after the start date.")})
@@ -39,11 +41,10 @@ class CreateRequestForm(forms.ModelForm):
             pending = LeaveOfAbsence.objects.filter_pending().filter(user=self._user)
             overlapping = False
             if end:
-                if pending.exclude(Q(end__lte=start) | Q(start__gte=end)).exists():
+                if pending.exclude(Q(end__lt=start) | Q(start__gt=end)).exists():
                     overlapping = True
-            else:
-                if pending.exclude(end__lte=start).exists():
-                    overlapping = True
+            elif pending.exclude(end__lt=start).exists():
+                overlapping = True
 
             if overlapping:
                 raise ValidationError(
@@ -55,6 +56,7 @@ class CreateRequestForm(forms.ModelForm):
                 )
 
     def save(self, *args, **kwargs) -> Any:
+        """Save the request for the current user."""
         self.instance.user = self._user  # add current user
         return super().save(*args, **kwargs)
 

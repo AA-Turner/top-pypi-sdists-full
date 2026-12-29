@@ -67,7 +67,7 @@ AsyncDsssPoolObj_init (AsyncDsssPoolObject *self, PyObject *args,
                                              "refine_sequential",
                                              "refine_max_n_blocks",
                                              "carrier_freq_hz",
-                                             "lost_confirm_s",
+                                             "fade_hold_s",
                                              "reacquire",
                                              "code_only_s",
                                              "doppler_rate",
@@ -102,7 +102,7 @@ AsyncDsssPoolObj_init (AsyncDsssPoolObject *self, PyObject *args,
   PyObject          *refine_max_n_blocks_obj       = NULL;
   unsigned long long refine_max_n_blocks_raw       = 100000;
   double             carrier_freq_hz               = 0.0;
-  double             lost_confirm_s                = 2.0;
+  double             fade_hold_s                   = 2.0;
   int                reacquire_raw                 = false;
   double             code_only_s                   = 0.0;
   double             doppler_rate                  = 0.0;
@@ -116,8 +116,8 @@ AsyncDsssPoolObj_init (AsyncDsssPoolObject *self, PyObject *args,
           &differential, &refine_max_error_db, &refine_samples_per_symbol_obj,
           &refine_design_margin_db, &refine_n_fft_obj, &refine_zero_pad_obj,
           &refine_sequential_raw, &refine_max_n_blocks_obj, &carrier_freq_hz,
-          &lost_confirm_s, &reacquire_raw, &code_only_s, &doppler_rate,
-          &threads, &refine_raw))
+          &fade_hold_s, &reacquire_raw, &code_only_s, &doppler_rate, &threads,
+          &refine_raw))
     return -1;
   if (n_receivers_obj != NULL)
     {
@@ -268,6 +268,7 @@ AsyncDsssPoolObj_init (AsyncDsssPoolObject *self, PyObject *args,
   size_t         refine_max_n_blocks = (size_t)refine_max_n_blocks_raw;
   bool           reacquire           = (int)reacquire_raw;
   bool           refine              = (int)refine_raw;
+  const char    *_why                = NULL;
   PyArrayObject *code_arr
       = jm_array_arg (code_obj, NPY_UINT8, NPY_ARRAY_C_CONTIGUOUS, "code");
   if (!code_arr)
@@ -275,39 +276,46 @@ AsyncDsssPoolObj_init (AsyncDsssPoolObject *self, PyObject *args,
       return -1;
     }
   size_t code_len = (size_t)PyArray_SIZE (code_arr);
-  self->handle    = dp_async_dsss_pool_create (
+  self->handle    = dp_async_dsss_pool_create_why (
       (const uint8_t *)PyArray_DATA (code_arr), code_len, n_receivers,
       chip_rate, symbol_rate, sample_rate, m, cn0_dbhz, pfa, pd,
       doppler_uncertainty, segments, sps, differential, refine_max_error_db,
       refine_samples_per_symbol, refine_design_margin_db, refine_n_fft,
       refine_zero_pad, refine_sequential, refine_max_n_blocks, carrier_freq_hz,
-      lost_confirm_s, reacquire, code_only_s, doppler_rate, threads, refine);
+      fade_hold_s, reacquire, code_only_s, doppler_rate, threads, refine,
+      &_why);
   Py_DECREF (code_arr);
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_ValueError,
-                       "AsyncDsssPool: refused: either the receivers' "
-                       "carrier lock cannot be sized at this cn0_dbhz (no "
-                       "count up to 10^7 updates detects at Pd 0.99 against "
-                       "Pfa 1e-3): raise cn0_dbhz; or a parameter is invalid "
-                       "(need 1 <= n_receivers <= 16, threads >= 0, and "
-                       "every parameter AsyncDsssReceiver takes: a code of "
-                       "at least 2 chips, a finite chip_rate > 0, a finite "
-                       "symbol_rate > 0 and <= chip_rate, sample_rate >= "
-                       "chip_rate, m in {2,4,8}, segments >= 1, sps >= 2, "
-                       "carrier_freq_hz 0 or finite and above sample_rate / "
-                       "2, lost_confirm_s >= 0 (and at least one input "
-                       "sample with reacquire), refine_samples_per_symbol >= "
-                       "1, refine_n_fft >= 1, refine_zero_pad >= 1; and for "
-                       "the searcher a finite cn0_dbhz, 0 < pfa < 1, 0 < pd "
-                       "< 1, a finite doppler_uncertainty >= 0; refine false "
-                       "needs a search at least 1 / bn code periods deep, bn "
-                       "the carrier loop's (about 101 / 135 at the 415.1-B-1 "
-                       "floor); a symbol of at least a code period; with "
-                       "refine, a fine hand-over whose estimate is within "
-                       "DP_ASYNC_DSSS_RX_FINE_MAX_POINTS: another "
-                       "sample_rate or a larger refine_max_error_db gives it "
-                       "fewer sums a code period)");
+      if (_why)
+        PyErr_SetString (PyExc_ValueError, _why);
+      else
+        PyErr_SetString (PyExc_ValueError,
+                         "AsyncDsssPool: refused: either the receivers' "
+                         "carrier lock cannot be sized at this cn0_dbhz "
+                         "(no count up to 10^7 updates detects at Pd 0.99 "
+                         "against Pfa 1e-3): raise cn0_dbhz; or a "
+                         "parameter is invalid (need 1 <= n_receivers <= "
+                         "16, threads >= 0, and every parameter "
+                         "AsyncDsssReceiver takes: a code of at least 2 "
+                         "chips, a finite chip_rate > 0, a finite "
+                         "symbol_rate > 0 and <= chip_rate, sample_rate >= "
+                         "chip_rate, m = 2 (BPSK), segments >= 1, sps >= "
+                         "2, carrier_freq_hz 0 or finite and above "
+                         "sample_rate / 2, fade_hold_s >= 0 (and at least "
+                         "one input sample with reacquire), "
+                         "refine_samples_per_symbol >= 1, refine_n_fft >= "
+                         "1, refine_zero_pad >= 1; and for the searcher a "
+                         "finite cn0_dbhz, 0 < pfa < 1, 0 < pd < 1, a "
+                         "finite doppler_uncertainty >= 0; refine false "
+                         "needs a search at least 1 / bn code periods "
+                         "deep, bn the carrier loop's (about 101 / 135 at "
+                         "the 415.1-B-1 floor); a symbol of at least a "
+                         "code period; with refine, a fine hand-over whose "
+                         "estimate is within "
+                         "DP_ASYNC_DSSS_RX_FINE_MAX_POINTS: another "
+                         "sample_rate or a larger refine_max_error_db "
+                         "gives it fewer sums a code period)");
       return -1;
     }
   return 0;
@@ -356,11 +364,10 @@ AsyncDsssPoolObj_push (AsyncDsssPoolObject *self, PyObject *args,
 
 static PyStructSequence_Field AsyncDsssPoolObj_status_fields[] = {
   { "state", "DP_ASYNC_DSSS_RX_SEARCHING .. _LOST -- where it is." },
-  { "doppler_hz", "Where the emitter is NOW: the whole carrier estimate, Hz "
-                  "-- loop 1's plus what loop 2 has taken up beyond it (the "
-                  "seed while refining, 0 while searching, frozen where it "
-                  "was when lost). Only as good as `locked`: with the carrier "
-                  "unlocked, loop 1 free-runs and this wanders." },
+  { "doppler_hz", "Where the emitter is NOW: the carrier loop's estimate, Hz "
+                  "(the seed while refining, 0 while searching, frozen where "
+                  "it was when lost). Only as good as `locked`: with the "
+                  "carrier unlocked, the loop free-runs and this wanders." },
   { "chip_phase",
     "Code phase, chips, at the sample after the last one fed: the live Dll's, "
     "carried over the partial period the chain holds; while refining, the "
@@ -381,11 +388,12 @@ static PyStructSequence_Field AsyncDsssPoolObj_status_fields[] = {
   { "symbol_locked", "The symbol detector alone, on `lock_metric`: what the "
                      "release and the coast act on, with `code_locked`." },
   { "carrier_locked",
-    "The pre-despread carrier loop's lock detector (loop 1, the NDA tracker), "
+    "The pre-despread carrier loop's lock detector (the NDA tracker), "
     "dp_carrier_nda_get_locked(). 0 in a coast, where it gets no new look." },
   { "demod_carrier_locked",
-    "The demodulator's (loop 2's) carrier lock detector, "
-    "dp_mpsk_receiver_get_locked(); 0 with no demodulator built." },
+    "The demodulator's carrier lock detector: the symbol lock by another "
+    "name, its own carrier loop being off, dp_mpsk_receiver_get_locked(); 0 "
+    "with no demodulator built." },
   { "sync_locked",
     "The demodulator's timing (sync) lock detector, "
     "dp_mpsk_receiver_get_sync_locked(), once the loop's rate has settled too "
@@ -420,15 +428,20 @@ static PyStructSequence_Field AsyncDsssPoolObj_status_fields[] = {
   { "carrier_lock_n_noncoh",
     "The carrier lock's non-coherent count, the updates one decision sums "
     "(dp_async_dsss_receiver_get_carrier_lock_n_noncoh()): fixed at create." },
+  { "polarity_known", "The symbols' sign is known, so they are not inverted: "
+                      "dp_async_dsss_receiver_get_polarity_known(). `locked` "
+                      "does not wait for it. Always 0 with the reference off "
+                      "(dp_async_dsss_receiver_configure_reference())." },
   { NULL, NULL },
 };
-static PyStructSequence_Desc AsyncDsssPoolObj_status_desc
-    = { "doppler.dsss.PoolReceiverStatus",
-        "One AsyncDsssPool receiver's status record, read after the "
-        "controller's step: state (1 refining, 2 tracking, 3 idle, 4 lost; a "
-        "pooled receiver never searches), the live estimates, the five lock "
-        "flags, and the two clocks in input samples.",
-        AsyncDsssPoolObj_status_fields, 19 };
+static PyStructSequence_Desc AsyncDsssPoolObj_status_desc = {
+  "doppler.dsss.PoolReceiverStatus",
+  "One AsyncDsssPool receiver's status record, read after the controller's "
+  "step: state (1 refining, 2 tracking, 3 idle, 4 lost; a pooled receiver "
+  "never searches), the live estimates, the five lock flags, the two clocks "
+  "in input samples, and whether the symbols' sign is known.",
+  AsyncDsssPoolObj_status_fields, 20
+};
 static PyTypeObject *AsyncDsssPoolObj_status_type = NULL;
 
 static PyObject *
@@ -513,6 +526,8 @@ AsyncDsssPoolObj_status (AsyncDsssPoolObject *self, PyObject *args,
       _o, 18,
       PyLong_FromUnsignedLongLong (
           (unsigned long long)_r.carrier_lock_n_noncoh));
+  PyStructSequence_SET_ITEM (_o, 19,
+                             PyLong_FromLong ((long)_r.polarity_known));
   return _o;
 }
 
@@ -986,7 +1001,7 @@ static PyGetSetDef AsyncDsssPool_getset[] = {
     "Input samples pushed since create or reset: the pool's shared clock.\n",
     NULL },
   { "released_lost", (getter)AsyncDsssPool_getprop_released_lost, NULL,
-    "Lost receivers the controller reset.\n", NULL },
+    "Tracks that ended by the release rule.\n", NULL },
   { "released_duplicate", (getter)AsyncDsssPool_getprop_released_duplicate,
     NULL, "Duplicate holders it reset.\n", NULL },
   { "released_ghost", (getter)AsyncDsssPool_getprop_released_ghost, NULL,
@@ -1112,7 +1127,7 @@ static PyMethodDef AsyncDsssPoolObj_methods[] = {
     "chip_phase, code_rate, cn0_dbhz_est, code_locked, locked, symbol_locked, "
     "carrier_locked, demod_carrier_locked, sync_locked, lock_metric, "
     "lock_threshold, car_last_error, mpsk_last_error, state_samples, "
-    "both_down_samples, refused_hits, carrier_lock_n_noncoh)\n"
+    "both_down_samples, refused_hits, carrier_lock_n_noncoh, polarity_known)\n"
     "\n"
     "Receiver receiver's status, now.\n"
     "\n"
@@ -1259,6 +1274,12 @@ static PyMethodDef AsyncDsssPoolObj_methods[] = {
     "unless push() runs on one worker (get_threads() 1), and while a context\n"
     "is attached set_threads() refuses more. Parallel telemetry, one context\n"
     "per receiver, is doppler#2547.\n"
+    "\n"
+    "A record is on the pushed sample its event closed on, however the input\n"
+    "is cut into pushes; dp_tlm_set_now() before a push names its first\n"
+    "sample. What a push leaves over, less than a group of code periods,\n"
+    "runs with the next push and keeps its samples: where a caller's numbers\n"
+    "jump between the two, it counts as lying directly before the new push.\n"
     "\n"
     "Whole or nothing: every receiver's names must fit before any registers\n"
     "on tlm (they are first attached to a scratch context), and a refusal\n"
@@ -1420,11 +1441,9 @@ static PyTypeObject AsyncDsssPoolObjType = {
     "least\n"
     "    one, or 0 for two samples a chip (AsyncDsssReceiver's).\n"
     "m : int, default 2\n"
-    "    PSK order: 2 or 4. 8 is refused, as by "
-    "dp_async_dsss_receiver_create():\n"
-    "    its DTTL timing decides each rail by its sign, which is not the "
-    "8PSK\n"
-    "    decision.\n"
+    "    PSK order: 2 (BPSK). Any other is refused, and why names it: QPSK "
+    "and\n"
+    "    8PSK are not supported yet (doppler#4159).\n"
     "cn0_dbhz : float, default 55.0\n"
     "    Design C/N0, dB-Hz.\n"
     "pfa : float, default 1e-3\n"
@@ -1446,7 +1465,7 @@ static PyTypeObject AsyncDsssPoolObjType = {
     "refine_design_margin_db : float, default 14.0\n"
     "    Refine stage's design margin, dB; acts only with the fine estimate "
     "off\n"
-    "    (m = 4, or no design at this configuration).\n"
+    "    (no design at this configuration).\n"
     "refine_n_fft : int, default 64\n"
     "    With refine_samples_per_symbol, the refine stage's block.\n"
     "refine_zero_pad : int, default 8\n"
@@ -1459,15 +1478,22 @@ static PyTypeObject AsyncDsssPoolObjType = {
     "    Refine stage's block cap.\n"
     "carrier_freq_hz : float, default 0.0\n"
     "    RF carrier for code aiding, Hz; 0 = none.\n"
-    "lost_confirm_s : float, default 2.0\n"
-    "    The release rule's confirm time, s (default 2.0 here: a pool whose\n"
+    "fade_hold_s : float, default 2.0\n"
+    "    The release rule's hold time, s (default 2.0 here: a pool whose\n"
     "    receivers never release never frees one). 0 = never lost.\n"
     "reacquire : bool, default False\n"
     "    The receiver's own release-to-search.\n"
     "code_only_s : float, default 0.0\n"
     "    Code-only window, s: sets the slow-time depth D.\n"
     "doppler_rate : float, default 0.0\n"
-    "    Doppler rate bound, Hz/s.\n"
+    "    Doppler rate bound, Hz/s. The receivers' carrier loops are second\n"
+    "    order. A rate steeper than dp_async_dsss_receiver_max_doppler_rate() "
+    "is\n"
+    "    refused, and why gives the most they hold: 67 Hz/s at the 415.1-B-1\n"
+    "    floor and 2.2 GHz, 62 at 2.8 GHz, and half that with refine off. "
+    "For\n"
+    "    more, pre-compensate the signals or run an AsyncDsssReceiver with\n"
+    "    refine on for each.\n"
     "threads : int, default 0\n"
     "    Workers push() steps the receivers on, the calling thread included: "
     "1 =\n"
@@ -1486,20 +1512,20 @@ static PyTypeObject AsyncDsssPoolObjType = {
     "Raises\n"
     "------\n"
     "ValueError\n"
-    "    If construction fails. The exception message is ``AsyncDsssPool:\n"
-    "    refused: either the receivers' carrier lock cannot be sized at this\n"
-    "    cn0_dbhz (no count up to 10^7 updates detects at Pd 0.99 against "
-    "Pfa\n"
-    "    1e-3): raise cn0_dbhz; or a parameter is invalid (need 1 <= "
-    "n_receivers\n"
-    "    <= 16, threads >= 0, and every parameter AsyncDsssReceiver takes: a\n"
-    "    code of at least 2 chips, a finite chip_rate > 0, a finite "
-    "symbol_rate\n"
-    "    > 0 and <= chip_rate, sample_rate >= chip_rate, m in {2,4,8}, "
-    "segments\n"
-    "    >= 1, sps >= 2, carrier_freq_hz 0 or finite and above sample_rate / "
-    "2,\n"
-    "    lost_confirm_s >= 0 (and at least one input sample with reacquire),\n"
+    "    If construction fails. The exception message is the reason the\n"
+    "    constructor gives, or ``AsyncDsssPool: refused: either the "
+    "receivers'\n"
+    "    carrier lock cannot be sized at this cn0_dbhz (no count up to 10^7\n"
+    "    updates detects at Pd 0.99 against Pfa 1e-3): raise cn0_dbhz; or a\n"
+    "    parameter is invalid (need 1 <= n_receivers <= 16, threads >= 0, "
+    "and\n"
+    "    every parameter AsyncDsssReceiver takes: a code of at least 2 chips, "
+    "a\n"
+    "    finite chip_rate > 0, a finite symbol_rate > 0 and <= chip_rate,\n"
+    "    sample_rate >= chip_rate, m = 2 (BPSK), segments >= 1, sps >= 2,\n"
+    "    carrier_freq_hz 0 or finite and above sample_rate / 2, fade_hold_s "
+    ">= 0\n"
+    "    (and at least one input sample with reacquire),\n"
     "    refine_samples_per_symbol >= 1, refine_n_fft >= 1, refine_zero_pad "
     ">=\n"
     "    1; and for the searcher a finite cn0_dbhz, 0 < pfa < 1, 0 < pd < 1, "
@@ -1512,7 +1538,9 @@ static PyTypeObject AsyncDsssPoolObjType = {
     "a\n"
     "    fine hand-over whose estimate is within\n"
     "    DP_ASYNC_DSSS_RX_FINE_MAX_POINTS: another sample_rate or a larger\n"
-    "    refine_max_error_db gives it fewer sums a code period)``.\n"
+    "    refine_max_error_db gives it fewer sums a code period)`` when it "
+    "gives\n"
+    "    none.\n"
     "\n"
     "Examples\n"
     "--------\n"

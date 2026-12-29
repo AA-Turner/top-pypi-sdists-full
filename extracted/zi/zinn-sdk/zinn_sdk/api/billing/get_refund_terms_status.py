@@ -14,6 +14,7 @@ from ...types import UNSET, Response, Unset
 def _get_kwargs(
     *,
     org_id: UUID | Unset = UNSET,
+    order_id: UUID | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -22,6 +23,11 @@ def _get_kwargs(
     if not isinstance(org_id, Unset):
         json_org_id = str(org_id)
     params["org_id"] = json_org_id
+
+    json_order_id: str | Unset = UNSET
+    if not isinstance(order_id, Unset):
+        json_order_id = str(order_id)
+    params["order_id"] = json_order_id
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -78,16 +84,21 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
+    order_id: UUID | Unset = UNSET,
 ) -> Response[Error | RefundTermsStatus]:
     """Whether the organization agreed that refunds are issued as Zinn® credit.
 
-     `accepted` is `true` when the organization agreed to the refund wording in force (`version`). While
-    it is `false`, a checkout without `accept_refund_terms: true` is refused `422 REFUND_TERMS_REQUIRED`
-    before anything is placed or charged, so a checkout screen reads this first and asks for the tick
-    beside the pay button. Requires `billing.view`.
+     `accepted` is `true` when there is nothing to ask: the organization agreed to the refund wording in
+    force (`version`), its account is never asked, or `order_id` names a bill it already owes (a
+    renewal, metered use). While it is `false`, a checkout without `accept_refund_terms: true` is
+    refused `422 REFUND_TERMS_REQUIRED` before anything is placed or charged, and so is any other
+    payment request that sends `accept_refund_terms: false`. A payment screen reads this first and asks
+    for the tick beside the pay button. Requires `billing.view`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        order_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -100,6 +111,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         org_id=org_id,
+        order_id=order_id,
     )
 
     response = client.get_httpx_client().request(
@@ -113,16 +125,21 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
+    order_id: UUID | Unset = UNSET,
 ) -> Error | RefundTermsStatus | None:
     """Whether the organization agreed that refunds are issued as Zinn® credit.
 
-     `accepted` is `true` when the organization agreed to the refund wording in force (`version`). While
-    it is `false`, a checkout without `accept_refund_terms: true` is refused `422 REFUND_TERMS_REQUIRED`
-    before anything is placed or charged, so a checkout screen reads this first and asks for the tick
-    beside the pay button. Requires `billing.view`.
+     `accepted` is `true` when there is nothing to ask: the organization agreed to the refund wording in
+    force (`version`), its account is never asked, or `order_id` names a bill it already owes (a
+    renewal, metered use). While it is `false`, a checkout without `accept_refund_terms: true` is
+    refused `422 REFUND_TERMS_REQUIRED` before anything is placed or charged, and so is any other
+    payment request that sends `accept_refund_terms: false`. A payment screen reads this first and asks
+    for the tick beside the pay button. Requires `billing.view`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        order_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -136,6 +153,7 @@ def sync(
     return sync_detailed(
         client=client,
         org_id=org_id,
+        order_id=order_id,
     ).parsed
 
 
@@ -143,16 +161,21 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
+    order_id: UUID | Unset = UNSET,
 ) -> Response[Error | RefundTermsStatus]:
     """Whether the organization agreed that refunds are issued as Zinn® credit.
 
-     `accepted` is `true` when the organization agreed to the refund wording in force (`version`). While
-    it is `false`, a checkout without `accept_refund_terms: true` is refused `422 REFUND_TERMS_REQUIRED`
-    before anything is placed or charged, so a checkout screen reads this first and asks for the tick
-    beside the pay button. Requires `billing.view`.
+     `accepted` is `true` when there is nothing to ask: the organization agreed to the refund wording in
+    force (`version`), its account is never asked, or `order_id` names a bill it already owes (a
+    renewal, metered use). While it is `false`, a checkout without `accept_refund_terms: true` is
+    refused `422 REFUND_TERMS_REQUIRED` before anything is placed or charged, and so is any other
+    payment request that sends `accept_refund_terms: false`. A payment screen reads this first and asks
+    for the tick beside the pay button. Requires `billing.view`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        order_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -165,6 +188,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         org_id=org_id,
+        order_id=order_id,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -176,16 +200,21 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
+    order_id: UUID | Unset = UNSET,
 ) -> Error | RefundTermsStatus | None:
     """Whether the organization agreed that refunds are issued as Zinn® credit.
 
-     `accepted` is `true` when the organization agreed to the refund wording in force (`version`). While
-    it is `false`, a checkout without `accept_refund_terms: true` is refused `422 REFUND_TERMS_REQUIRED`
-    before anything is placed or charged, so a checkout screen reads this first and asks for the tick
-    beside the pay button. Requires `billing.view`.
+     `accepted` is `true` when there is nothing to ask: the organization agreed to the refund wording in
+    force (`version`), its account is never asked, or `order_id` names a bill it already owes (a
+    renewal, metered use). While it is `false`, a checkout without `accept_refund_terms: true` is
+    refused `422 REFUND_TERMS_REQUIRED` before anything is placed or charged, and so is any other
+    payment request that sends `accept_refund_terms: false`. A payment screen reads this first and asks
+    for the tick beside the pay button. Requires `billing.view`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        order_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
     Raises:
@@ -200,5 +229,6 @@ async def asyncio(
         await asyncio_detailed(
             client=client,
             org_id=org_id,
+            order_id=order_id,
         )
     ).parsed

@@ -45,11 +45,30 @@
  * breaks the loop with no error reported. dp_state_filter_stable() and
  * dp_state_filter_bandwidth() answer for a gain and delay you know.
  *
+ * ### A signal that goes away: mark and coast
+ *
+ * The filter also carries a second estimate, the MARK: the last one its
+ * owner trusted. It advances with every update, so it is always that
+ * estimate brought up to now, and nobody counts updates:
+ *
+ *     dp_state_filter_step  (sf, e);   an update with a measurement
+ *     dp_state_filter_mark  (sf);      after a step: this estimate is good
+ *     dp_state_filter_coast (sf);      an update without a measurement
+ *     dp_state_filter_step_held (sf, e);  a measurement, the rate held
+ *
+ * The updates are the filter's clock, so the owner calls exactly one of
+ * step, step_held and coast each update. dp_state_filter_coast() says what
+ * one call too few or too many does. The rate a coast runs on can be averaged
+ * (dp_state_filter_set_rate_average()), and dp_state_filter_coast_noise()
+ * and dp_state_filter_coast_lag() give the error a coast ends with. The
+ * derivation is docs/design/loop-filter.md section 16.
+ *
  * The state struct is public so a tracker can embed it by value, as with
  * dp_loop_filter_state_t, and drive it with dp_state_filter_init() and the
  * inline dp_state_filter_step().
  *
- * Lifecycle: `create -> (step / steps / configure / reset)* -> destroy`
+ * Lifecycle: `create -> (step / steps / mark / coast / seed / configure /
+ * reset)* -> destroy`
  *
  * @code
  * dp_state_filter_state_t *sf = dp_state_filter_create(0.01, 1.0);
@@ -129,6 +148,18 @@ extern "C"
 #define DP_STATE_FILTER_DELAY_LIMIT 4.0
 
 /**
+ * @brief The most updates dp_state_filter_loop_settle_time() follows a loop
+ *        for.
+ *
+ * It bounds the call's time. Only a loop a hair inside its stability edge
+ * reaches it: a slow loop is answered on longer updates, and a StateFilter's
+ * own, with no delay, needs under a fortieth of it to 2 %. A delay near the
+ * edge takes more: a thousandth of an update under it, at `bn = 0.12`, about
+ * an eleventh.
+ */
+#define DP_STATE_FILTER_SETTLE_MAX 1e6
+
+/**
  * @brief Third-order tracking-loop filter state (embeddable by value).
  */
 typedef struct
@@ -143,6 +174,15 @@ typedef struct
                      update).                                             */
   double bn;    /**< loop noise bandwidth, normalized cycles/sample.    */
   double t;     /**< update period in samples.                          */
+  double rate_avg;   /**< running average of @c rate, what mark() holds.  */
+  double g_avg;      /**< weight of a new rate in the average (from t and
+                          t_avg); 1 with no averaging.                    */
+  double t_avg;      /**< averaging time in samples; 0 is no averaging.   */
+  double held_integ; /**< the mark's frequency, brought up to this update. */
+  double held_rate;  /**< the mark's rate.                                */
+  double w_avg;      /**< the average's present weight: 1, 1/2, 1/3, ... from
+                          its start, down to @c g_avg, where it stays.    */
+  double held_w;     /**< the mark's @c w_avg, with @c held_rate.         */
 } dp_state_filter_state_t;
 
 /**
@@ -164,8 +204,11 @@ int dp_state_filter_params_ok (double bn, double t);
 /**
  * @brief Initialise a filter in place (no allocation).
  *
- * Computes the gains for @p bn and @p t and stores both. Does **not** touch
- * @c integ or @c rate, so it doubles as a reconfigure that preserves lock.
+ * Computes the gains for @p bn and @p t and stores both, with no averaging of
+ * the held rate (dp_state_filter_set_rate_average() asks for it, and
+ * dp_state_filter_configure() keeps it). Does **not** touch the estimates:
+ * @c integ, @c rate, their average and the mark. A filter built in place
+ * starts them with dp_state_filter_seed().
  * Arguments are NOT validated here, on purpose, as in
  * dp_loop_filter_init(): the embedder checks dp_state_filter_params_ok()
  * first. An argument outside it gives gains no stability claim is made for
@@ -185,7 +228,11 @@ void dp_state_filter_init (dp_state_filter_state_t *state, double bn,
  * For restoring a serialized filter, whose gains are taken verbatim: the
  * filter must be inside dp_state_filter_params_ok() at its own @c bn and
  * @c t, and its gains must match the ones dp_state_filter_init() writes there
- * to a relative tolerance of 1e-9. @c integ and @c rate are not checked.
+ * to a relative tolerance of 1e-9. Its averaging time must be one
+ * dp_state_filter_set_rate_average() takes, with the weight that call writes,
+ * to the same tolerance, and the average's present weight and the mark's
+ * must lie between that one and 1. The estimates, live and marked, are not
+ * checked.
  *
  * The 1e-9 is an allowance between platforms, and what is known of the
  * spread is this: the test holds the gains within 1e-12 of a long double
@@ -306,8 +353,10 @@ void dp_state_filter_destroy (dp_state_filter_state_t *state);
  *        frequency and rate estimates.
  *
  * As dp_loop_filter_configure() does for the second-order filter: widen to
- * acquire, narrow to track, holding the estimates. A `(bn, t)` outside
- * dp_state_filter_params_ok() is refused and changes nothing.
+ * acquire, narrow to track, holding the estimates, the mark and the averaging
+ * time. A `(bn, t)` outside dp_state_filter_params_ok() is refused and changes
+ * nothing. The rates are per update: after a change of @p t the owner seeds
+ * them again.
  *
  * @param state  Must be non-NULL.
  * @param bn     Loop noise bandwidth, normalized cycles/sample.
@@ -331,7 +380,8 @@ int dp_state_filter_configure (dp_state_filter_state_t *state, double bn,
                                double t);
 
 /**
- * @brief Zero the frequency and rate estimates, keeping the gains.
+ * @brief Zero the frequency and rate estimates and the mark, keeping the
+ *        gains and the averaging time: dp_state_filter_seed() with zeros.
  * @param state  Must be non-NULL.
  *
  * @code
@@ -350,6 +400,197 @@ int dp_state_filter_configure (dp_state_filter_state_t *state, double bn,
 void dp_state_filter_reset (dp_state_filter_state_t *state);
 
 /**
+ * @brief Start the filter on a known frequency and rate.
+ *
+ * Sets the estimates, the rate's average and the mark, so a coast before the
+ * first dp_state_filter_mark() runs on the seed. @p integ is the frequency at
+ * the last update: the next step or coast adds @p rate to it. Writing
+ * @c integ or @c rate directly moves the live estimate only.
+ *
+ * The average starts over: @p rate is what a coast runs on until the first
+ * step, and no part of the average after it.
+ *
+ * @param state  Must be non-NULL.
+ * @param integ  Frequency, control units per update.
+ * @param rate   Its slope, control units per update per update (R Hz/s at an
+ *               update period of T seconds is `R * T^2`).
+ *
+ * @code
+ * >>> from doppler.track import StateFilter
+ * >>> sf = StateFilter(bn=0.01, t=1.0)
+ * >>> sf.seed(0.5, 0.25)
+ * >>> sf.coast(), sf.coast()             # it runs on the seed
+ * (0.75, 1.0)
+ *
+ * @endcode
+ */
+void dp_state_filter_seed (dp_state_filter_state_t *state, double integ,
+                           double rate);
+
+/**
+ * @brief Set the time the held rate is averaged over.
+ *
+ * dp_state_filter_mark() holds a first-order average of @c rate with this
+ * time constant. The loop's own output does not depend on it. A long average
+ * lowers the noise of a coast (dp_state_filter_coast_noise()) and follows a
+ * rate that changes later (dp_state_filter_coast_lag()). The average itself
+ * is kept across the call; with 0 the mark holds @c rate as it is.
+ *
+ * The average starts at the first step after dp_state_filter_seed(),
+ * dp_state_filter_reset(), dp_state_filter_init() or no averaging. At first it
+ * is the plain mean of the rates since, each new one weighed 1, 1/2, 1/3 and
+ * so on, until that weight has fallen to the average's own; from there it is
+ * the first-order average. So the seeded rate is in it only through what the
+ * loop still holds of it. The price is paid by a seed that was right: before
+ * the mean is as long as the average, a coast has more noise than one on the
+ * seed would have.
+ *
+ * @param state  Must be non-NULL.
+ * @param t_avg  Averaging time in samples, finite and >= 0; 0 is none.
+ * @return `DP_OK`, or `DP_ERR_INVALID`, changing nothing.
+ *
+ * @code
+ * >>> from doppler.track import StateFilter
+ * >>> sf = StateFilter(bn=0.01, t=1.0)
+ * >>> sf.t_avg                           # none unless asked for
+ * 0.0
+ * >>> sf.set_rate_average(900.0)
+ * >>> sf.t_avg
+ * 900.0
+ *
+ * @endcode
+ */
+int dp_state_filter_set_rate_average (dp_state_filter_state_t *state,
+                                      double t_avg);
+
+/**
+ * @brief Trust the present estimate: a later coast runs on it.
+ *
+ * Holds the frequency and the averaged rate, with the weight a new rate has in
+ * that average. Call it after the step whose estimate is good. It is not an
+ * update: it does not advance the filter.
+ *
+ * @param state  Must be non-NULL.
+ *
+ * @code
+ * >>> from doppler.track import StateFilter
+ * >>> sf = StateFilter(bn=0.05, t=1.0)
+ * >>> _ = sf.step(1.0)
+ * >>> sf.mark()
+ * >>> (sf.held_integ, sf.held_rate) == (sf.integ, sf.rate)
+ * True
+ * >>> _ = sf.step(5.0)                   # noise: never marked
+ * >>> sf.held_integ == sf.integ
+ * False
+ *
+ * @endcode
+ */
+void dp_state_filter_mark (dp_state_filter_state_t *state);
+
+/**
+ * @brief Advance the filter one update without a measurement, on the marked
+ *        estimate, and return the control value: the frequency alone.
+ *
+ * It is dp_state_filter_step() with an error of zero, taken from the marked
+ * estimate, so it follows a constant rate exactly. Whatever steps ran since
+ * the mark are discarded, from the rate's average too, which goes on from
+ * where the mark left it; and a second coast starts where an unbroken one
+ * would be. Repeat it for as long as the signal is away; the next step ends
+ * it and carries on from the frequency it reached.
+ *
+ * Exactly one of step, step_held and coast belongs to each update. The filter
+ * cannot see a broken count. An update with none leaves the live and the
+ * marked frequency one @c rate and one @c held_rate short. An update with both
+ * advances the mark twice, so it is one @c held_rate ahead, and the live
+ * estimate is what the later of the two calls made of it.
+ *
+ * @param state  Must be non-NULL.
+ * @return Control value: the marked frequency at this update.
+ *
+ * @code
+ * >>> from doppler.track import StateFilter
+ * >>> sf = StateFilter(bn=0.05, t=1.0)
+ * >>> sf.seed(0.0, 0.5)
+ * >>> sf.coast(), sf.coast()
+ * (0.5, 1.0)
+ * >>> _ = sf.step(3.0)                   # an update on noise, not marked
+ * >>> sf.coast()                         # as if it had coasted throughout
+ * 2.0
+ *
+ * @endcode
+ */
+double dp_state_filter_coast (dp_state_filter_state_t *state);
+
+/**
+ * @brief Put the filter back on its mark, where that is now. It is not an
+ *        update.
+ *
+ * What dp_state_filter_coast() does once it has advanced the mark. For an
+ * embedder that returns to the mark between two updates, whose next step,
+ * step_held or coast is still to come.
+ *
+ * @param state  Must be non-NULL.
+ */
+void dp_state_filter_to_mark (dp_state_filter_state_t *state);
+
+/**
+ * @brief The rms frequency error a coast ends with, from detector noise.
+ *
+ * Exact for this filter in a loop of unit gain and no delay whose detector
+ * error is white: the covariance of the settled discrete loop, carried
+ * through the updates given. The loop has run on a signal long enough for
+ * itself and the average to settle, then @p d updates on noise alone before the mark (a lock flag falls
+ * after the signal does), then @p n updates after it. It costs one Lyapunov
+ * solve and a loop over @p d: a sizing call, not one for every update.
+ *
+ * @param state  Must be non-NULL; its gains and averaging time are used.
+ * @param s      Rms of the detector's error an update, on the signal.
+ * @param n      Updates since the mark.
+ * @param s_d    Rms of the detector's error an update, on noise alone.
+ * @param d      Updates on noise alone before the mark; 0 for none.
+ * @return Rms error of the frequency, control units per update, or NaN where
+ *         the settled loop has none (a frozen loop).
+ *
+ * @code
+ * >>> from doppler.track import StateFilter
+ * >>> sf = StateFilter(bn=0.01, t=1.0)
+ * >>> raw = sf.coast_noise(0.1, 900)
+ * >>> sf.set_rate_average(900.0)
+ * >>> sf.coast_noise(0.1, 900) < raw / 4 # averaging the rate pays
+ * True
+ *
+ * @endcode
+ */
+double dp_state_filter_coast_noise (const dp_state_filter_state_t *state,
+                                    double s, size_t n, double s_d, size_t d);
+
+/**
+ * @brief The frequency error a coast ends with when the rate itself changes.
+ *
+ * A rate that changes by @p j every update leaves the settled estimate behind
+ * by a fixed amount, and the coast adds what the held rate misses:
+ * `j * (kp/kr + n*(ki/kr + (1-g)/g) + n*(n+1)/2)`, with `g` the average's weight.
+ * It is exact, and 0 on a constant rate.
+ *
+ * @param state  Must be non-NULL; its gains and averaging time are used.
+ * @param j      Change of the rate per update.
+ * @param n      Updates since the mark.
+ * @return The frequency the input has while the control is applied, less the
+ *         control, in control units per update; infinite, with the sign of
+ *         @p j, for a frozen loop.
+ *
+ * @code
+ * >>> from doppler.track import StateFilter
+ * >>> sf = StateFilter(bn=0.01, t=1.0)
+ * >>> sf.coast_lag(0.0, 900)             # a constant rate is followed
+ * 0.0
+ *
+ * @endcode
+ */
+double dp_state_filter_coast_lag (const dp_state_filter_state_t *state,
+                                  double j, size_t n);
+
+/**
  * @brief Whether a loop of this order with these gains is stable.
  *
  * The exact test on the characteristic polynomial of the discrete loop of
@@ -365,7 +606,8 @@ void dp_state_filter_reset (dp_state_filter_state_t *state);
  * detector, a different model from a pure fractional delay, whose stability
  * this function does not state; the rectangle's claim is exact at integer
  * delays and holds under this model between them. A detector that averages
- * over a window is a third model the caller owns.
+ * the phase over an update is this model at a delay of 0.5;
+ * dp_state_filter_loop_margins() says how near a longer average is to it.
  *
  * The test is whether the sum `P = sum_k A^k b b^T (A^T)^k` converges (below),
  * which is stability only when the loop's state is driven (the pair (A, b) is
@@ -452,6 +694,58 @@ double dp_state_filter_loop_bandwidth (int order, double kp, double ki,
                                        double kr, double delay, double gain);
 
 /**
+ * @brief How far a loop is from losing stability, from
+ *        dp_state_filter_loop_margins().
+ */
+typedef struct
+{
+  double gain_low;  /**< The loop gain, times nominal, at or below which the
+                         loop is not stable; 0 if it has no lower edge.     */
+  double gain_high; /**< The loop gain, times nominal, at or above which it
+                         is not stable.                                     */
+  double phase_deg; /**< Phase margin, degrees: the least phase that, taken
+                         off where the open loop's gain is 1, puts a pole on
+                         the unit circle. Infinite if it is nowhere 1.      */
+  double delay;     /**< Delay margin, updates: the transport delay, on top
+                         of the one asked about, that does the same.        */
+} dp_state_filter_margins_t;
+
+/**
+ * @brief The gain, phase and delay margins of that loop at its nominal gain.
+ *
+ * The loop is stable for every loop gain between `gain_low` and `gain_high`,
+ * and on neither edge. A pole can only cross the unit circle at a gain where
+ * the open loop reads exactly -1 there, which is a root of a polynomial in
+ * `sin^2(w/2)`; the function finds every root in the band, so no gain is
+ * skipped as one on a grid could be. The edges are exact for the delay model
+ * of dp_state_filter_loop_stable().
+ *
+ * A third-order loop always has a lower edge: near `z = 1` its open loop goes
+ * as `kr/(z-1)^3`, so at a small enough gain two of the three poles there are
+ * outside the circle, whatever the gains are. A second-order loop with no
+ * delay has none.
+ *
+ * **Which delay to ask about.** A detector that averages the phase over an
+ * update, with a control spread over the next one, is exactly `delay = 0.5`.
+ * So is a moving average of two updates. A longer moving average of `m`
+ * updates is `delay = (m-1)/2` only nearly: at `bn*t` from 0.001 to 0.04 and
+ * `m` from 3 to 9 the lower edge is right to 0.5 %, and the upper edge reads
+ * 27 % to 36 % under the true one, so an answer inside it is safe.
+ *
+ * @param order  2 or 3.
+ * @param kp     Proportional gain.
+ * @param ki     Frequency-path gain.
+ * @param kr     Rate-path gain (order 3).
+ * @param delay  Detector delay in updates, from 0 to
+ *   DP_STATE_FILTER_DELAY_LIMIT.
+ * @return The margins, or NaN in every field if the loop is not stable at a
+ *         gain of 1 or an argument is outside its domain.
+ */
+dp_state_filter_margins_t dp_state_filter_loop_margins (int order, double kp,
+                                                        double ki, double kr,
+                                                        double delay);
+
+/**
  * @brief The steady phase error of a loop of this order to a polynomial
  *        input, from the final-value theorem on the discrete loop.
  *
@@ -475,6 +769,67 @@ double dp_state_filter_steady_error (int order, double ki, double kr,
                                      int input_order, double x);
 
 /**
+ * @brief How long that loop takes to settle from a phase step.
+ *
+ * The number of updates after which the phase error of a unit phase step
+ * stays at or under @p eps, from the step. It is read off the loop's own
+ * response, update by update, so it holds at every gain and delay
+ * dp_state_filter_loop_stable() has a verdict on. A loop slower than
+ * `kp = 1e-3`, or a delay past DP_STATE_FILTER_DELAY_LIMIT, is answered on
+ * longer updates, as many at once as brings it back inside: the response of a
+ * slow loop depends on the product of its gains and the time alone, and the
+ * answer is then within 0.1 % for @p eps up to 0.2.
+ *
+ * A loop that has not settled in DP_STATE_FILTER_SETTLE_MAX updates (longer
+ * ones where it is answered on those) is answered infinity, so the call is
+ * short for every loop. It takes a loop all but at its stability edge.
+ *
+ * It is the linear loop's answer. The step has to be inside the detector's
+ * linear range, and time spent slipping or pulling in from a frequency error
+ * comes on top.
+ *
+ * @param order  2 or 3.
+ * @param kp     Proportional gain.
+ * @param ki     Frequency-path gain.
+ * @param kr     Rate-path gain (order 3).
+ * @param delay  Detector delay in updates, >= 0.
+ * @param eps    The error called settled, as a fraction of the step, > 0.
+ * @return The updates; 0 for `eps >= 1`; infinity for a loop that does not
+ *         settle (not stable, or frozen), or not within
+ *         DP_STATE_FILTER_SETTLE_MAX updates, or an argument outside its
+ *         domain.
+ */
+double dp_state_filter_loop_settle_time (int order, double kp, double ki,
+                                         double kr, double delay, double eps);
+
+/**
+ * @brief How long this filter's loop takes to settle from a phase step, in
+ *        samples.
+ *
+ * dp_state_filter_loop_settle_time() times the update period. `t_avg` is not
+ * in it: the averaged rate is what a coast runs on and feeds no detector
+ * while the loop tracks.
+ *
+ * @param state  Must be non-NULL.
+ * @param delay  Detector delay in updates, >= 0.
+ * @param eps    The error called settled, as a fraction of the step, > 0.
+ * @return The samples; infinity for a loop that does not settle.
+ *
+ * @code
+ * >>> from doppler.track import StateFilter
+ * >>> StateFilter(bn=0.01, t=1.0).settle_time()
+ * 566.0
+ * >>> StateFilter(bn=0.0001, t=100.0).settle_time(delay=2.25)
+ * 55800.0
+ * >>> StateFilter(bn=0.0).settle_time()      # a frozen loop
+ * inf
+ *
+ * @endcode
+ */
+double dp_state_filter_settle_time (const dp_state_filter_state_t *state,
+                                    double delay, double eps);
+
+/**
  * @brief Whether this filter is stable at a detector delay and loop gain.
  * @param state  Must be non-NULL.
  * @param delay  Detector delay in updates.
@@ -496,6 +851,28 @@ double dp_state_filter_steady_error (int order, double ki, double kr,
  */
 bool dp_state_filter_stable (const dp_state_filter_state_t *state,
                              double delay, double gain);
+
+/**
+ * @brief This filter's gain, phase and delay margins at a detector delay.
+ * @param state  Must be non-NULL.
+ * @param delay  Detector delay in updates, from 0 to
+ *   DP_STATE_FILTER_DELAY_LIMIT.
+ * @return The margins, or NaN in every field if the loop is not stable there.
+ * @see dp_state_filter_loop_margins()
+ *
+ * @code
+ * >>> from doppler.track import StateFilter
+ * >>> sf = StateFilter(bn=0.01, t=1.0)
+ * >>> m = sf.margins(delay=0.5)          # averaged over an update
+ * >>> round(m.gain_low, 3), round(m.gain_high, 1)
+ * (0.25, 83.7)
+ * >>> round(m.phase_deg, 1), round(m.delay, 1)
+ * (59.3, 43.2)
+ *
+ * @endcode
+ */
+dp_state_filter_margins_t
+dp_state_filter_margins (const dp_state_filter_state_t *state, double delay);
 
 /**
  * @brief This filter's exact delivered noise bandwidth at a detector delay
@@ -522,9 +899,10 @@ double dp_state_filter_bandwidth (const dp_state_filter_state_t *state,
                                   double delay, double gain);
 
 /* ── Serializable state (standard bytes interface; see dp_state.h) ────────
- * The envelope, a flavor u32, a pad u32, then kp ki kr integ rate bn t as
- * doubles. The pad word is written 0 and a blob with any other value is
- * refused, so it stays free to carry something later. The flavor word
+ * The envelope, a flavor u32, a pad u32, then the struct's fourteen doubles in
+ * its order: kp ki kr integ rate bn t rate_avg g_avg t_avg held_integ
+ * held_rate w_avg held_w. The pad word is written 0 and a blob with any other
+ * value is refused, so it stays free to carry something later. The flavor word
  * is a reject key: 0 is the fixed-gain filter, and a blob of any other
  * flavor is refused, so a second flavor can add its own payload under the
  * same version.
@@ -532,13 +910,14 @@ double dp_state_filter_bandwidth (const dp_state_filter_state_t *state,
 /** State-blob magic ("SFLT") checked by dp_state_filter_set_state(). */
 #define DP_STATE_FILTER_STATE_MAGIC DP_FOURCC ('S', 'F', 'L', 'T')
 /** State-blob layout version. */
-#define DP_STATE_FILTER_STATE_VERSION 1u
+#define DP_STATE_FILTER_STATE_VERSION 3u /* v3: the average's start */
 
 /** @brief Serialized-state byte size.
  *  @param state Filter state (unused: the size is fixed).
- *  @return Envelope, the flavor word and the seven doubles. */
+ *  @return Envelope, the flavor word and the fourteen doubles. */
 size_t dp_state_filter_state_bytes (const dp_state_filter_state_t *state);
-/** @brief Serialize the filter into @p blob: gains, estimates, bn and t.
+/** @brief Serialize the filter into @p blob: gains, estimates, bn, t, the
+ *         rate's average and the mark.
  *  @param state Filter state. Must be non-NULL.
  *  @param[out] blob  At least dp_state_filter_state_bytes() bytes. */
 void dp_state_filter_get_state (const dp_state_filter_state_t *state,
@@ -558,8 +937,10 @@ int dp_state_filter_set_state (dp_state_filter_state_t *state,
  * @brief Advance the loop one update with error @p x and return the control
  *        value the tracker should apply.
  *
- * `rate += kr*x; integ += rate + ki*x; control = integ + kp*x`. Inline, with
- * no test of any kind: this is the hot step of a tracking loop.
+ * `rate += kr*x; integ += rate + ki*x; control = integ + kp*x`. It also
+ * averages the rate and advances the mark, neither of which the control
+ * depends on. Inline, with no test of its input: this is the hot step of a
+ * tracking loop.
  *
  * @param state  Must be non-NULL.
  * @param x      Loop error (discriminator output) for this update.
@@ -580,6 +961,48 @@ dp_state_filter_step (dp_state_filter_state_t *state, double x)
 {
   state->rate += state->kr * x;
   state->integ += state->rate + state->ki * x;
+  state->rate_avg += state->w_avg * (state->rate - state->rate_avg);
+  /* 1/n to 1/(n + 1). With no average both weights are 1 and this is one
+     compare. */
+  if (state->w_avg > state->g_avg)
+    {
+      const double w = state->w_avg / (1.0 + state->w_avg);
+      state->w_avg   = w > state->g_avg ? w : state->g_avg;
+    }
+  state->held_integ += state->held_rate;
+  return state->integ + state->kp * x;
+}
+
+/**
+ * @brief Advance the loop one update with error @p x and the rate held.
+ *
+ * `integ += rate + ki*x; control = integ + kp*x`: dp_state_filter_step() with
+ * the rate and its average left as they are. It is a second-order loop, of
+ * damping 0.707, on a ramp taken as known, so it has no lower gain edge and an
+ * error it takes in while pulling in does not move the rate. It follows a
+ * signal whose rate is the one held; on another it has the second-order loop's
+ * steady error, `dr / ki` for a rate @c dr off, and past the detector's range
+ * it does not pull in at all. So its caller limits how long it runs.
+ *
+ * @param state  Must be non-NULL.
+ * @param x      Loop error (discriminator output) for this update.
+ * @return Control value `integ + kp*x`.
+ *
+ * @code
+ * >>> from doppler.track import StateFilter
+ * >>> sf = StateFilter(bn=0.05, t=1.0)
+ * >>> sf.seed(0.0, 0.5)
+ * >>> _ = sf.step_held(3.0)              # the error moves the frequency
+ * >>> sf.integ > 0.5, sf.rate            # and not the rate
+ * (True, 0.5)
+ *
+ * @endcode
+ */
+JM_FORCEINLINE JM_HOT double
+dp_state_filter_step_held (dp_state_filter_state_t *state, double x)
+{
+  state->integ += state->rate + state->ki * x;
+  state->held_integ += state->held_rate;
   return state->integ + state->kp * x;
 }
 

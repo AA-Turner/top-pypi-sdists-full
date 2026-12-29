@@ -7,14 +7,13 @@ import numpy as np
 from pymoo.util.dominator import Dominator
 
 
-def fast_non_dominated_sort(
-    F: Any, dominator: Any = None, **kwargs: Any
-) -> List[List[int]]:
+def fast_non_dominated_sort(F: Any, dominator: Any = None, epsilon: Any = None, **kwargs: Any) -> List[List[int]]:
     """Perform fast non-dominated sorting on objectives.
 
     Args:
         F: Objective values array.
         dominator: Dominator instance for calculating domination matrix.
+        epsilon: Tolerance for the domination relation.
         **kwargs: Additional arguments.
 
     Returns:
@@ -23,7 +22,10 @@ def fast_non_dominated_sort(
     if dominator is None:
         dominator = Dominator()
 
-    M = dominator.calc_domination_matrix(F)
+    if epsilon is None:
+        M = dominator.calc_domination_matrix(F)
+    else:
+        M = dominator.calc_domination_matrix(F, epsilon=float(epsilon))
 
     n = M.shape[0]
 

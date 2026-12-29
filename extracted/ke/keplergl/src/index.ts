@@ -3,23 +3,38 @@
 
 import type {WidgetModel} from './types';
 import {KeplerGlWidget} from './widget';
+import {ConfigSync} from './utils/config-sync';
 import './styles.css';
 
-export default {
-  initialize({model}: {model: WidgetModel}) {
-    return () => {};
-  },
+// anywidget calls this once for each widget model, and `render` for each displayed view of it.
+export default () => {
+  let configSync: ConfigSync;
 
-  render({model, el}: {model: WidgetModel; el: HTMLElement}) {
-    const widget = new KeplerGlWidget(model, el);
-    widget.mount();
+  return {
+    initialize({model}: {model: WidgetModel}) {
+      configSync = new ConfigSync(model);
+      // Each rendered view owns its subscriptions and cleans them up on unmount.
+      return () => configSync.dispose();
+    },
 
-    model.on('change:data', () => widget.onDataChange());
-    model.on('change:config', () => widget.onConfigChange());
-    model.on('change:height', () => widget.onHeightChange());
+    render({model, el}: {model: WidgetModel; el: HTMLElement}) {
+      const widget = new KeplerGlWidget(model, el, configSync);
+      widget.mount();
 
-    return () => {
-      widget.unmount();
-    };
-  }
+      const onDataChange = () => widget.onDataChange();
+      const onConfigChange = () => widget.onConfigChange();
+      const onHeightChange = () => widget.onHeightChange();
+
+      model.on('change:data', onDataChange);
+      model.on('change:config', onConfigChange);
+      model.on('change:height', onHeightChange);
+
+      return () => {
+        model.off('change:data', onDataChange);
+        model.off('change:config', onConfigChange);
+        model.off('change:height', onHeightChange);
+        widget.unmount();
+      };
+    }
+  };
 };

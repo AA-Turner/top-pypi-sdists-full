@@ -7,6 +7,7 @@ import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 from .active_time_by_user import ActiveTimeByUser
 from .csat_response import CsatResponse
+from .discord_info import DiscordInfo
 from .external_incident import ExternalIncident
 from .external_issue import ExternalIssue
 from .google_chat_info import GoogleChatInfo
@@ -109,6 +110,7 @@ class Issue(UniversalBaseModel):
     Whether the issue is visible in the customer portal.
     """
 
+    discord: typing.Optional[DiscordInfo] = None
     external_incidents: typing.Optional[typing.List[ExternalIncident]] = pydantic.Field(default=None)
     """
     Incidents from incident.io or Rootly linked to this issue.

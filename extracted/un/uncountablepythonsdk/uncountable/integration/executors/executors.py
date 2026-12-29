@@ -112,6 +112,7 @@ def execute_job(
         job_logger.log_info(f"Starting job: `{job_location}`")
 
         run_entity: entity_t.Entity | None = None
+        result = job_definition_t.JobResult(success=False)
         try:
             if (
                 job_definition.logging_settings is not None
@@ -129,26 +130,26 @@ def execute_job(
         except Exception as e:
             job_logger.log_exception(e, attributes={"error.kind": type(e).__name__})
             result = job_definition_t.JobResult(success=False)
-
-        submitted_batch_job_ids = args.batch_processor.get_submitted_job_ids()
-        job_logger.log_info(
-            f"Completed job: `{job_location}` (success={result.success})",
-            attributes={
-                "submitted_batch_job_ids": submitted_batch_job_ids,
-                "success": result.success,
-            },
-        )
-        if run_entity is not None:
-            args.client.set_values(
-                entity=run_entity,
-                values=[
-                    field_values_t.ArgumentValueRefName(
-                        field_ref_name=async_jobs_t.ASYNC_JOB_STATUS_FIELD_REF_NAME,
-                        value=async_jobs_t.AsyncJobStatus.COMPLETED
-                        if result.success
-                        else async_jobs_t.AsyncJobStatus.ERROR,
-                    ),
-                ],
+        finally:
+            submitted_batch_job_ids = args.batch_processor.get_submitted_job_ids()
+            job_logger.log_info(
+                f"Completed job: `{job_location}` (success={result.success})",
+                attributes={
+                    "submitted_batch_job_ids": submitted_batch_job_ids,
+                    "success": result.success,
+                },
             )
+            if run_entity is not None:
+                args.client.set_values(
+                    entity=run_entity,
+                    values=[
+                        field_values_t.ArgumentValueRefName(
+                            field_ref_name=async_jobs_t.ASYNC_JOB_STATUS_FIELD_REF_NAME,
+                            value=async_jobs_t.AsyncJobStatus.COMPLETED
+                            if result.success
+                            else async_jobs_t.AsyncJobStatus.ERROR,
+                        ),
+                    ],
+                )
 
         return result

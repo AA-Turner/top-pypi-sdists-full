@@ -19,12 +19,21 @@ class TopUpAndPayRequest:
         amount_minor (int): Credit to add, in the order's currency minor units; at least
             `PaymentOptions.top_up_and_pay.amount_minor`. Ignored on a repeated key (the first attempt's amount stands).
         idempotency_key (str): One per press; send the same key again after a 3-D Secure check.
+        accept_refund_terms (bool | Unset): The customer's EXPRESS agreement that **refunds are issued as Zinn® credit**
+            on their account, not to the original payment method. Asked once per organisation and wording version, before a
+            payment outside the cart. `true`: the customer agreed; it is recorded. `false`: this client can ask; with no
+            agreement on file the request is refused `422 REFUND_TERMS_REQUIRED` before anything is charged, so ask the
+            customer and send the same request with `true`. Omitted: this client cannot ask; the payment goes on and the
+            question comes at a later payment. A bill the organisation already owes (a renewal, metered use) is never
+            refused for it, nor is adding credit or saving a card while one is open. ⛔ No schema `default` (a defaulted
+            property becomes REQUIRED in the generated TypeScript).
         payment_method_id (UUID | Unset): The saved card to charge; omitted = the primary card.
         renew_automatically (bool | Unset): As `payOrder.renew_automatically`; default true.
     """
 
     amount_minor: int
     idempotency_key: str
+    accept_refund_terms: bool | Unset = UNSET
     payment_method_id: UUID | Unset = UNSET
     renew_automatically: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -33,6 +42,8 @@ class TopUpAndPayRequest:
         amount_minor = self.amount_minor
 
         idempotency_key = self.idempotency_key
+
+        accept_refund_terms = self.accept_refund_terms
 
         payment_method_id: str | Unset = UNSET
         if not isinstance(self.payment_method_id, Unset):
@@ -48,6 +59,8 @@ class TopUpAndPayRequest:
                 "idempotency_key": idempotency_key,
             }
         )
+        if accept_refund_terms is not UNSET:
+            field_dict["accept_refund_terms"] = accept_refund_terms
         if payment_method_id is not UNSET:
             field_dict["payment_method_id"] = payment_method_id
         if renew_automatically is not UNSET:
@@ -62,6 +75,8 @@ class TopUpAndPayRequest:
 
         idempotency_key = d.pop("idempotency_key")
 
+        accept_refund_terms = d.pop("accept_refund_terms", UNSET)
+
         _payment_method_id = d.pop("payment_method_id", UNSET)
         payment_method_id: UUID | Unset
         if isinstance(_payment_method_id, Unset):
@@ -74,6 +89,7 @@ class TopUpAndPayRequest:
         top_up_and_pay_request = cls(
             amount_minor=amount_minor,
             idempotency_key=idempotency_key,
+            accept_refund_terms=accept_refund_terms,
             payment_method_id=payment_method_id,
             renew_automatically=renew_automatically,
         )

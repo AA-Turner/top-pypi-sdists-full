@@ -1,6 +1,6 @@
 """Spec 169 slice 7 (S-169-18): the triage read derives its lines in `domain` and reads GitHub in
 `forge`, and prints what it printed, save an issue a waits-on comment holds with no `text-wait`
-label. `state/triage.py` keeps the command and each name its importers use."""
+label."""
 
 import datetime as dt
 import json
@@ -10,10 +10,9 @@ from typing import Any
 
 import pytest
 
-from shipmill import item_facts, item_rules, model
 from shipmill.domain.errors import ShipmillError
-from shipmill.domain.items import closed_rules, triage_rows
-from shipmill.forge import triage_facts, triage_reads
+from shipmill.domain.items import closed_rules, item_rules, state, triage_rows
+from shipmill.forge import item_facts, triage_facts, triage_reads
 
 from . import tag_reads, threads
 from .test_s158_triage_context import project, started_check
@@ -88,7 +87,7 @@ def test_3108_a_comment_whose_id_is_refused_holds_its_issue_unread(tmp_path: Pat
     assert proc.returncode in (0, 1) and "Traceback" not in proc.stderr, proc.stderr
     printed = {line["number"]: (line["state"], line["note"]) for line in map(json.loads, proc.stdout.splitlines())}
     assert printed == {
-        1: (model.UNREAD, item_rules.REFUSED_UNREAD),
+        1: (state.UNREAD, item_rules.REFUSED_UNREAD),
         2: ("NEEDS_DECISION", "waits on a reply"),
     }, proc.stderr
 

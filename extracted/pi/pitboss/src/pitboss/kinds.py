@@ -229,7 +229,7 @@ class Tag(enum.Enum):
         OUTDATED: a failure older than what it read.
         PLAN_UNCHECKED: no plan check of the Plan as it is.
         PLAN_REFUSED: the newest plan check refused the Plan.
-        DRAFT_CHECKS_PENDING: a draft's plan check waits for its head's run (#604).
+        DRAFT_CHECKS_PENDING: a draft waits for its head's run (#604, #767).
         UNREVIEWED: no review grades the head.
         PLAN_EDITED: the Plan changed since the review pinned it.
         DRAFT_PLAN_EDITED: the Plan of a draft changed since the review pinned it.
@@ -261,7 +261,7 @@ class Tag(enum.Enum):
         BRANCH_STALE: a remote branch whose every PR is merged or closed.
         WORKTREE_STALE: a directory of the worktrees' directory that is no link, has
             no process in it, is named by no file given to --keep-env-file and holds
-            the gitdir of no kept linked worktree (no kept worktree depends on it).
+            the gitdir of no linked worktree (no linked worktree depends on it).
         SLOT_IDLE: a worker slot holds nothing live while work is ready (idle-slot).
         PRESSURE_QUEUE: jobs of merge queue runs wait for a runner.
         PRESSURE_BACKLOG: runs of other events wait and none is running.

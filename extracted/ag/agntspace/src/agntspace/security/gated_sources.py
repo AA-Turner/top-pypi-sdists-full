@@ -39,6 +39,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from agntspace.mcp.contract_action import is_mcp_tool
 from agntspace.security.vault_privacy import STRICT, reserved_private, strict_enabled
 
 #: Tools that RETURN stored content, by the logical folder they read.
@@ -235,7 +236,7 @@ def tool_refusal(contract: Any, tool_name: str, inputs: dict | None = None) -> d
         folders = ("collections/contacts",)
     if tool_name == "ingest_receipt" and inputs and isinstance(inputs.get("path"), str):
         folders = ("finance", inputs["path"])
-    if tool_name.startswith("mcp_") and inputs and contract is not None:
+    if is_mcp_tool(tool_name) and inputs and contract is not None:
         # External helpers do not share the reader. Refuse direct requests
         # naming a protected source, regardless of the chat model's mode.
         def protected_arg(arg):

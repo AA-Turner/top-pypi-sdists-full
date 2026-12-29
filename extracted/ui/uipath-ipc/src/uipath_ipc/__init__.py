@@ -4,8 +4,15 @@ from .client import IpcClient, IpcConnection
 from .errors import EndpointNotFoundError, MethodNotFoundError, RemoteException
 from .hooks import BeforeCallHandler, BeforeConnectHandler, CallInfo
 from .markers import ipc_cancellable
+from .call_options import IpcCallOptions
 from .message import INFINITE_REQUEST_TIMEOUT, IClient, Message
 from .server import IpcServer
+from .trace_context import (
+    TelemetryPropagationPolicy,
+    TraceContext,
+    incoming_trace_context,
+    use_trace_context,
+)
 from .transport import (
     ClientTransport,
     NamedPipeClientTransport,
@@ -28,6 +35,7 @@ __all__ = [
     "IpcClient",
     "IpcConnection",
     "IpcServer",
+    "IpcCallOptions",
     "Message",
     "NamedPipeClientTransport",
     "NamedPipeServerTransport",
@@ -35,7 +43,11 @@ __all__ = [
     "ServerTransport",
     "TcpClientTransport",
     "TcpServerTransport",
+    "TelemetryPropagationPolicy",
+    "TraceContext",
     "from_wire",
+    "incoming_trace_context",
     "ipc_cancellable",
     "to_wire",
+    "use_trace_context",
 ]

@@ -13,6 +13,7 @@ from ...artifact.filetype import artifact_kind_for, kind_to_send
 from ...artifact.hashing import fingerprint, local_file_uri
 # scanning disabled: from .secret_gate import FIELD_NAME_RULE, CredentialBlocked, _findings, prepare_upload
 from ...secret_gate import CredentialBlocked
+from ...delivery.ops.ops import POINTER_KEY
 from ...artifact.limits import AUTO_UPLOAD_MAX_BYTES, SCAN_PREFIX_BYTES
 from ...held_files import FileHolds, HeldFile, make_kept_meta
 
@@ -25,18 +26,69 @@ CAPTURE_OUTPUTS = "outputs"
 #: in parts: 16 MiB of text took ~9 s on the devbox. With less left, the
 #: pointer stands.
 HEAD_SCAN_RESERVE_SECONDS = 15.0
-#: The per-team switch (`GET /v1/teams/features`) under which capture uploads a
-#: file between the inspection limit and `AUTO_UPLOAD_MAX_BYTES` in parts.
-AUTO_MULTIPART_FEATURE = "artifact_auto_multipart"
+#: `GET /v1/teams/features`: capture uploads a file between the inspection limit and `AUTO_UPLOAD_MAX_BYTES`, in
+#: parts, after its run closed. Releases before this one ask for `artifact_auto_multipart`, which no server offers any
+#: more: their `finish()` would wait for the upload, so they keep the pointer.
+AFTER_CLOSE_UPLOADS_FEATURE = "big_outputs_upload_after_close"
+#: `meta.upload` of the row that stands for such a file until its bytes are stored: the server puts them in its place
+#: (`app/files/artifacts/uploads/output_pointers.py`). One that fails says `failed`, and why.
+AFTER_CLOSE_UPLOAD = "after_close"
+#: `meta.reason` of that row. True for good if the machine goes away before the upload is done.
+AFTER_CLOSE_REASON = "not uploaded yet when the run closed"
+#: How long a close waits for an older release's worker to leave its queue and this release's to start.
+OLDER_WORKER_SECONDS = 10.0
+#: How often it looks: the one leaving takes up to half a second, its successor about a second to start.
+OLDER_WORKER_LOOK_SECONDS = 1.0
+#: The longest `start_for_close` takes when no service answers: with less of the close left, it is not asked.
+WORKER_START_SECONDS = 15.0
 
 
 class OutputQueueMixin:
     """Part of OutputCapture: its methods run with `self` the OutputCapture; compose() folds them into OutputCapture."""
 
-    def _sends_in_parts(self) -> bool:
+    def _ask_older_worker_to_leave(self) -> None:
+        """Ask a worker of a release that would hold this run's close for its big files to end: after an upgrade it stays
+        as long as it has work. Asked as the run starts and again at its close. Never raises."""
+        from ...delivery.outbox.lease import AFTER_CLOSE_FEATURE, ask_worker_to_step_aside, get_worker_answer
+
+        try:
+            if self.client is not None and get_worker_answer(AFTER_CLOSE_FEATURE, self.journal) is False:
+                ask_worker_to_step_aside(AFTER_CLOSE_FEATURE, str(self.journal.dir))
+        except Exception:  # noqa: BLE001 -- the close looks again
+            pass
+
+    def _has_worker_for_after_close(self, deadline: float) -> bool:
+        """Whether the worker that sends this close sends it ahead of the run's big files. An older one is asked to leave;
+        with none there one is started and asked, since an older service starts an older one. Still none at the end (paused,
+        or slow to start) is a yes: the file waits in line for whichever comes. The run's other files keep
+        `HEAD_SCAN_RESERVE_SECONDS` of the close, without which no big file goes anyway."""
+        from ...delivery.outbox.drainer import DrainerKind
+        from ...delivery.outbox.lease import AFTER_CLOSE_FEATURE, get_worker_answer, live_worker_has
+
+        deadline -= HEAD_SCAN_RESERVE_SECONDS
+        until, is_next = min(deadline, time.monotonic() + OLDER_WORKER_SECONDS), False
+        while (answer := get_worker_answer(AFTER_CLOSE_FEATURE, self.journal)) is not True:
+            if answer is None:
+                if self.client._drainer.kind is not DrainerKind.WORKER or self.journal.paused:
+                    return True  # this process sends it, or nobody does before `probe outbox resume`
+                if live_worker_has(AFTER_CLOSE_FEATURE, str(self.journal.dir)):
+                    return True  # another host's
+                is_next = True
+                if time.monotonic() + WORKER_START_SECONDS < deadline:
+                    self.client._drainer.start_for_close()
+            elif is_next:
+                return False
+            else:
+                self._ask_older_worker_to_leave()
+            if time.monotonic() + OLDER_WORKER_LOOK_SECONDS >= until:
+                return answer is None
+            time.sleep(OLDER_WORKER_LOOK_SECONDS)
+        return True
+
+    def _sends_in_parts(self, deadline: float) -> bool:
         """Whether this close uploads files over the inspection limit in parts:
-        the server takes multipart uploads, THIS team is switched on
-        (`artifact_auto_multipart`, a canary list), the client queues (an
+        the server takes multipart uploads, it lists `AFTER_CLOSE_UPLOADS_FEATURE`,
+        no older worker stays on the queue (`_has_worker_for_after_close`), the client queues (an
         offline run drained by hand keeps pointers), nobody asked that
         nothing uninspected leave (`PROBE_ARTIFACT_OPAQUE_POLICY=block`), and a
         detached worker on durable storage will carry the upload after this
@@ -55,7 +107,8 @@ class OutputQueueMixin:
                     and not secret_gate.strict_policy()
                     and _multipart.settle_reason(self.client) is None
                     and self._server_takes_multipart()
-                    and self._is_team_switched_on()
+                    and self._is_offered_after_close()
+                    and self._has_worker_for_after_close(deadline)
                 )
             except Exception:  # noqa: BLE001 -- unknown is a no: the pointer stands
                 cached = False
@@ -66,7 +119,8 @@ class OutputQueueMixin:
         self, rel: str, full: str, storage: dict, deadline: float, holds: FileHolds, found: HeldFile | None = None,
         *, version: str | None = None,
     ) -> str | HeldFile | None:
-        """Queue one big output file as a multipart upload. ``"queued"``; its hold
+        """Queue one big output file as a multipart upload that its run closes without
+        (`ops.is_sent_after_close`), behind a pointer row that it replaces. ``"queued"``; its hold
         when its staged head has a vendor-shaped key (``found``: what else held it, already let through);
         None when it cannot go
         this way, and the caller records the pointer (or lists it) as before:
@@ -87,7 +141,7 @@ class OutputQueueMixin:
             from ...delivery.transport.deadlines import deadline_scope
 
             with deadline_scope(deadline):  # the feature reads must not outlive the close
-                if not self._sends_in_parts():
+                if not self._sends_in_parts(deadline):
                     return None
         except Exception:  # noqa: BLE001 -- unknown is a no: the pointer stands
             return None
@@ -133,8 +187,15 @@ class OutputQueueMixin:
         if time.monotonic() >= deadline:  # the scan ran the close out of time
             _multipart.release_staged(staged)
             return None
-        staged["team_feature"] = AUTO_MULTIPART_FEATURE  # asked again before it sends (outbox T9.10, A3)
+        staged["team_feature"] = AFTER_CLOSE_UPLOADS_FEATURE  # asked again before it sends (outbox T9.10, A3)
         try:
+            from ...delivery.outbox.waiter import touch_mark
+
+            touch_mark(self.journal.outbox_root, self.run_id)  # first: no part goes before the close this is part of
+            pointer = self._make_reference(
+                rel, full, staged["identity"]["size"], storage, why=AFTER_CLOSE_REASON, version=version)
+            pointer["meta"]["upload"] = AFTER_CLOSE_UPLOAD
+            staged[POINTER_KEY] = {"op_id": self._send_reference(pointer), "body": pointer}
             _multipart.enqueue(self.journal, op)
         except Exception:  # noqa: BLE001 -- a queue that cannot take it: the pointer stands
             _multipart.release_staged(op["multipart"])
@@ -158,11 +219,11 @@ class OutputQueueMixin:
 
             return is_queueable(exc)
 
-    def _is_team_switched_on(self) -> bool:
-        """Whether this team is switched on (`artifact_auto_multipart`). A read Probe did not answer is a yes, as in
+    def _is_offered_after_close(self) -> bool:
+        """Whether the server offers `AFTER_CLOSE_UPLOADS_FEATURE`. A read Probe did not answer is a yes, as in
         `_server_takes_multipart`: the queued op asks again before it sends (`multipart["team_feature"]`, A3)."""
         try:
-            return self.client.has_team_feature(AUTO_MULTIPART_FEATURE)
+            return self.client.has_team_feature(AFTER_CLOSE_UPLOADS_FEATURE)
         except Exception as exc:  # noqa: BLE001 -- advice only
             from ...delivery.sender.resend_rule import is_queueable
 
@@ -249,9 +310,23 @@ class OutputQueueMixin:
         self, rel: str, full: str, size: int, storage: dict, *, why: str, content_hash: str | None = None,
         version: str | None = None,
     ) -> None:
+        self._send_reference(self._make_reference(
+            rel, full, size, storage, why=why, content_hash=content_hash, version=version))
+
+    def _send_reference(self, body: dict) -> str:
+        op_id = self.journal.append_http(
+            "POST", f"/v1/runs/{self.run_id}/artifacts", body, run_ref=self.run_id, blocking=False
+        )
+        self._note_queued(op_id)
+        return op_id
+
+    def _make_reference(
+        self, rel: str, full: str, size: int, storage: dict, *, why: str, content_hash: str | None = None,
+        version: str | None = None,
+    ) -> dict:
         from ....models import ArtifactCreate
 
-        body = ArtifactCreate(
+        return ArtifactCreate(
             kind=artifact_kind_for(rel, checkpoints=False),
             name=OUTPUT_PREFIX + rel,
             uri=local_file_uri(full),
@@ -267,9 +342,6 @@ class OutputQueueMixin:
                 **({"storage": storage["fstype"]} if storage.get("fstype") else {}),
             },
         ).model_dump(mode="json", exclude_none=True)
-        self._note_queued(self.journal.append_http(
-            "POST", f"/v1/runs/{self.run_id}/artifacts", body, run_ref=self.run_id, blocking=False
-        ))
 
     def _queue_generated(self, name: str, data: bytes, *, meta: dict, tag: str | None = None) -> bool:
         """Upload ``data`` from a private temporary file; the journal stages

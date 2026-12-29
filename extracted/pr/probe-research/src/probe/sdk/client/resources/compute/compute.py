@@ -15,12 +15,11 @@ from .... import errors
 from ....delivery.transport.deadlines import deadline_scope
 
 _IDLE_ACTIONS = {
-    IdleActionKind.email: "When a machine goes idle, Probe emails the team.",
-    IdleActionKind.digest: "When a machine goes idle, its GPU-hours go in the team's research digest. "
-                           "Stalled jobs are still emailed.",
-    IdleActionKind.off: "When a machine goes idle, Probe does nothing: the team turned the idle email off.",
+    IdleActionKind.email: "Probe emails you when a machine goes idle.",
+    IdleActionKind.digest: "Idle GPU-hours go in your research digest. Stalled jobs are still emailed.",
+    IdleActionKind.off: "Idle GPU emails are off.",
 }
-_DIGEST_LOST = "No digest reaches the team right now, so Probe emails the team when a machine goes idle."
+_DIGEST_LOST = "No digest reaches you right now, so Probe emails you when a machine goes idle."
 
 
 class ComputeMixin:
@@ -86,9 +85,9 @@ class ComputeMixin:
         return get_items(self.transport.get("/v1/compute/idle-alerts", params=query), "alerts")
 
     def get_idle_action(self) -> dict[str, Any]:
-        """``GET /v1/compute/idle-action``: what Probe does when a machine goes idle: `email`, `digest`
-        (its GPU-hours go in the research digest; stalled jobs are still emailed) or `off`. `digest_available` False
-        under `digest`: no digest reaches the team, so it is emailed. `settings_url`: where owners and admins change it."""
+        """``GET /v1/compute/idle-action``: what you hear when a machine goes idle: `email` (after
+        `after_minutes`), `digest` (stalled jobs are still emailed) or `off`. `digest_available` False under `digest`:
+        no digest reaches you, so you are emailed. `settings_url`: where you change it."""
         return _get_object(self.transport.get("/v1/compute/idle-action"))
 
     def get_compute_usage(
@@ -209,6 +208,8 @@ def describe_idle_action(answer: Mapping[str, Any]) -> str | None:
         return None
     if action == IdleActionKind.digest and answer.get("digest_available") is False:
         return _DIGEST_LOST
+    if action == IdleActionKind.email and (minutes := answer.get("after_minutes")):  # absent on an older server
+        return f"Probe emails you once a machine sits idle for {f'{minutes // 60} h' if minutes >= 60 else f'{minutes} min'}."
     return _IDLE_ACTIONS.get(action) or f"When a machine goes idle, Probe does: {action}."
 
 

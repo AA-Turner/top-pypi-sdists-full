@@ -470,6 +470,11 @@ class OutputSweepMixin:
                 f"{shown}{more}. The stored copies are not byte-identical to your files; "
                 "the files on disk are unchanged."
             )
+        if in_parts := summary.get("uploaded_in_parts"):
+            _diagnostics.warn(
+                f"probe: {in_parts} large output file(s) upload in the background after this run closes. Keep this "
+                "machine on until `probe outbox status` lists none; until then the run shows each file's path and size."
+            )
         is_listed = True
         if listed or listing.is_truncated:
             is_listed = self._queue_manifest(listed, truncated=listing.is_truncated)

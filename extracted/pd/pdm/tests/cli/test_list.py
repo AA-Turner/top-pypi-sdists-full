@@ -112,6 +112,21 @@ def test_list_dependency_graph_with_circular_reverse(project, pdm, repository):
     assert expected in result.outputs
 
 
+@pytest.mark.usefixtures("working_set")
+@pytest.mark.parametrize("args", [(), ("--reverse",), ("--json",), ("--reverse", "--json")])
+def test_list_dependency_graph_with_circular_and_unmatched_pattern(project, pdm, repository, args):
+    repository.add_candidate("foo", "0.1.0")
+    repository.add_candidate("foo-bar", "0.1.0")
+    repository.add_candidate("baz", "0.1.0")
+    repository.add_dependencies("foo", "0.1.0", ["foo-bar"])
+    repository.add_dependencies("foo-bar", "0.1.0", ["foo", "baz"])
+    repository.add_dependencies("baz", "0.1.0", [])
+    pdm(["add", "foo"], obj=project, strict=True)
+
+    result = pdm(["list", "--tree", *args, "unknown"], obj=project, strict=True)
+    assert "foo" not in result.stdout
+
+
 def test_list_reverse_without_graph_flag(project, pdm):
     # results in PDMUsageError since --reverse needs --tree
     result = pdm(["list", "--reverse"], obj=project)
@@ -957,6 +972,11 @@ def test_list_include_exclude_non_normalized_group(project, pdm, args, expected)
     [
         ({"License-Expression": "Apache-2.0 OR BSD-2-Clause"}, "Apache-2.0 OR BSD-2-Clause"),
         ({"License-Expression": "MIT", "License": "MIT\n\nPermission is hereby granted"}, "MIT"),
+        (
+            {"License-Expression": "Apache-2.0 OR BSD-2-Clause OR BSD-3-Clause OR MIT OR MPL-2.0"},
+            "Apache-2.0 OR BSD-2-Clause OR BSD-3-Clause OR MIT OR MPL-2.0",
+        ),
+        ({"License": "A" * 51, "Classifier": "License :: OSI Approved :: MIT License"}, "MIT License"),
         ({"License": "BSD"}, "BSD"),
         ({"Classifier": "License :: OSI Approved :: MIT License"}, "MIT License"),
     ],

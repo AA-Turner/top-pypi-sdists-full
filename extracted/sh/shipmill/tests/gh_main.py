@@ -8,13 +8,13 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Any, TextIO
 
-from shipmill import cli, commands, refused
+from shipmill import cli, commands
 from shipmill.commands import app__login, app__logout, app__token, entry, gh
 from shipmill.forge.app_api import Api, UrllibApi
 from shipmill.forge.credit_reads import CreditReader
 from shipmill.forge.gh_run import GhCapture, GhFeed, GhProbe, GhRunner, GhTee, Runs
 from shipmill.forge.person_login import UrllibWeb, Web
-from shipmill.forge.writer import AppReach
+from shipmill.forge.writer import AppReach, say_refused
 from shipmill.host.app_key import Openssl, Signer
 from shipmill.store.token_files import TokenFiles
 from shipmill.views import View
@@ -58,9 +58,8 @@ def main(
         answer = run(found.rest, place)
         return entry.written(" ".join(found.words), answer, found.rest, sys.stdout, View.of)
     if found is None or found.module != "gh":
-        given = {"api": api, "signer": signer, "web": web, "stdin": stdin, "environ": environ, "home": home}
-        return cli.main(argv, **{name: value for name, value in given.items() if value is not None}, **old)  # type: ignore[arg-type]
-    refused.begin()  # as in a process of its own
+        return cli.main(argv, home=home, **old)
+    say_refused.cache_clear()  # as in a process of its own
     runs: dict[str, Any] = {
         "run": gh_runner,
         "feed": gh_feed,

@@ -10,10 +10,10 @@ from pathlib import Path
 import pytest
 
 from shipmill.commands import history as command
+from shipmill.domain.errors import ShipmillError
 from shipmill.domain.gate.gate_records import SessionEnd, utc
 from shipmill.domain.gate.prompt import headless_paragraph
 from shipmill.domain.gate.tick_journal import summary_of
-from shipmill.errors import ReleaseError
 from shipmill.store.gate_records import SESSIONS_JOURNAL, TICKS, append, load_sessions
 
 from .host_commands import main
@@ -70,6 +70,7 @@ def test_s138_1_the_headless_paragraph_asks_for_a_first_line_naming_each_item_an
         ("* starred #6", "starred #6"),
         ("-- not a marker", "-- not a marker"),
         ("- - one marker only", "- one marker only"),
+        ("Fixed #12 - see #13", "Fixed #12 - see #13"),  # a marker is dropped at the start alone
         ("bell\x07 and\x9b csi", "bell and csi"),
         ("Landed \x1b #12 \x00 and #13", "Landed #12 and #13"),  # a control char between spaces leaves one
         ("", None),
@@ -160,7 +161,7 @@ def test_s138_4_a_line_with_only_one_of_them_or_a_wrong_type_fails_naming_it(
     path = tmp_path / SESSIONS_JOURNAL
     append(path, session_line())
     append(path, session_line(session="new", **more))
-    with pytest.raises(ReleaseError, match="line 2 is malformed"):
+    with pytest.raises(ShipmillError, match="line 2 is malformed"):
         load_sessions(path)
 
 

@@ -14,6 +14,8 @@ the state-serialization round trip is bespoke here rather than in the
 generic `test_state_serialization.py` matrix.
 """
 
+import json
+
 import numpy as np
 import pytest
 
@@ -22,8 +24,9 @@ from doppler.dsss import (
     AsyncDsssReceiver,
     ReceiverStatus,
 )
-from doppler.telemetry import Telemetry
+from doppler.telemetry import EventLog, MemoryCapture, Telemetry
 from doppler.tests._oom import linux_only, run_capped
+from doppler.track import MpskReceiver
 from doppler.track.tests._mpsk_rx_harness import detect_alignment
 from doppler.wfm import Gold
 
@@ -160,7 +163,7 @@ def test_lost_after_switch_off_then_reset_to_searching():
     confirm_s = 0.02
     off = _noise(int(0.2 * FS), 70.0, seed=99)
 
-    rx = _new_receiver(70.0, lost_confirm_s=confirm_s)
+    rx = _new_receiver(70.0, fade_hold_s=confirm_s)
     rx.seed(0.0, 0.0, 70.0)
     _feed(rx, x[PRE_SILENCE:])
     assert (rx.tracking, rx.code_locked, rx.locked, rx.lost) == (1, 1, 1, 0)
@@ -178,7 +181,7 @@ def test_lost_after_switch_off_then_reset_to_searching():
     assert rx.chip_phase == chip_before
     with pytest.raises(ValueError, match="seed refused"):
         rx.seed(0.0, 0.0, 70.0)
-    rx2 = _new_receiver(70.0, lost_confirm_s=confirm_s)
+    rx2 = _new_receiver(70.0, fade_hold_s=confirm_s)
     rx2.set_state(rx.get_state())
     assert rx2.lost == 1
     rx.reset()
@@ -187,10 +190,10 @@ def test_lost_after_switch_off_then_reset_to_searching():
     assert rx.refining == 1
 
 
-def test_lost_confirm_zero_never_releases():
+def test_fade_hold_zero_never_releases():
     x, _data = _make_ramp_signal(70.0, seed=21)
     off = _noise(int(0.2 * FS), 70.0, seed=99)
-    rx = _new_receiver(70.0, lost_confirm_s=0.0)
+    rx = _new_receiver(70.0, fade_hold_s=0.0)
     rx.seed(0.0, 0.0, 70.0)
     _feed(rx, x[PRE_SILENCE:])
     assert rx.tracking == 1
@@ -205,10 +208,10 @@ def test_reacquire_needs_a_release_interval():
     # is refused, not accepted as a silent no-op.
     msg = "at least one input sample with reacquire"
     with pytest.raises(ValueError, match=msg):
-        _new_receiver(70.0, lost_confirm_s=0.0, reacquire=True)
+        _new_receiver(70.0, fade_hold_s=0.0, reacquire=True)
     with pytest.raises(ValueError, match=msg):  # rounds to zero samples
-        _new_receiver(70.0, lost_confirm_s=1e-9, reacquire=True)
-    _new_receiver(70.0, lost_confirm_s=0.02, reacquire=True)
+        _new_receiver(70.0, fade_hold_s=1e-9, reacquire=True)
+    _new_receiver(70.0, fade_hold_s=0.02, reacquire=True)
 
 
 def test_an_unsizable_carrier_lock_is_refused():
@@ -233,7 +236,7 @@ def test_refine_false_needs_a_deep_search():
     # refused, in the receiver and in the pool it builds them for.
     code = np.asarray(Gold().generate(SF)).astype(np.uint8)
     kw = {"chip_rate": CHIP_RATE, "symbol_rate": SYM_RATE, "sample_rate": FS}
-    msg = "refine false needs a search at least 1 / bn code periods deep"
+    msg = "with refine off the search has to be deeper than this design gives"
     with pytest.raises(ValueError, match=msg):
         AsyncDsssReceiver(code, refine=False, **kw)
     with pytest.raises(ValueError, match=msg):
@@ -269,7 +272,7 @@ def test_lifecycle_walks_every_state():
     # the emitter gone -- is lost.
     x, _data = _make_ramp_signal(70.0, seed=21)
     off = _noise(int(0.25 * FS), 70.0, seed=99)
-    rx = _new_receiver(70.0, lost_confirm_s=0.02)
+    rx = _new_receiver(70.0, fade_hold_s=0.02)
     seen = [rx.lifecycle]
     for block in (x, off):
         for pos in range(0, len(block) - TE, TE):
@@ -286,7 +289,7 @@ def test_reacquire_returns_to_searching_never_lost():
     # is the keyword reaching it.
     x, _data = _make_ramp_signal(70.0, seed=21)
     off = _noise(int(0.25 * FS), 70.0, seed=99)
-    rx = _new_receiver(70.0, lost_confirm_s=0.02, reacquire=True)
+    rx = _new_receiver(70.0, fade_hold_s=0.02, reacquire=True)
     _feed(rx, x)
     assert rx.tracking == 1
     states = set()
@@ -303,7 +306,7 @@ def test_reacquire_returns_to_searching_never_lost():
 
 def test_status_record_is_the_getters_other_face():
     x, _data = _make_ramp_signal(70.0, seed=21)
-    rx = _new_receiver(70.0, lost_confirm_s=0.02)
+    rx = _new_receiver(70.0, fade_hold_s=0.02)
     st = rx.status()
     assert isinstance(st, ReceiverStatus)
     assert (st.state, st.doppler_hz, st.code_locked, st.locked) == (
@@ -710,7 +713,7 @@ def test_telemetry_reports_every_loop_and_survives_a_reseed():
     outputs = (
         "rx.car.freq",
         "rx.code.rate",
-        "rx.demod.car.freq",
+        "rx.demod.car.e",
         "rx.demod.sync.rate",
     )
     assert set(outputs) <= set(tlm.probe_names)
@@ -732,6 +735,48 @@ def test_telemetry_reports_every_loop_and_survives_a_reseed():
     _feed(rx, x[PRE_SILENCE:])
     got = tlm.read_dict()
     assert all(len(got[name]) == 0 for name in outputs)
+
+
+def test_an_event_is_on_its_sample_of_the_recording(tmp_path):
+    """A SigMF recording of the receiver's input, pushed in uneven blocks: the
+    annotation of a change of state is on the sample that brought it about. A
+    receiver given the recording up to and with that sample is in the new
+    state, and one given it up to that sample is not. Sabotage: the events on
+    their block's first sample -> red."""
+    x, _data = _make_ramp_signal(70.0, seed=21, n_sym=200)
+    x.tofile(tmp_path / "rx.sigmf-data")
+    rx = _new_receiver(70.0)
+    tlm = Telemetry()
+    rx.set_telemetry(tlm, "rx")
+    pos = k = 0
+    with MemoryCapture(tlm, 30_000, None) as cap:
+        while pos < len(x):
+            block = x[pos : pos + (k * 7919) % 30_000 + 1]
+            tlm.set_now(pos)
+            rx.steps(block)
+            pos, k = pos + len(block), k + 1
+    n, state = cap.read_dict(index=True)["rx.state"]
+    names = {1: "refining", 2: "tracking"}
+    log = EventLog(tmp_path / "rx.events")
+    log.set_dataset("rx.sigmf-data")
+    for k in np.flatnonzero(np.diff(state)) + 1:
+        log.append(int(n[k]), names[int(state[k])])
+    log.finalize(str(tmp_path / "rx.sigmf-meta"), fs=FS)
+    log.close()
+
+    meta = json.loads((tmp_path / "rx.sigmf-meta").read_text("utf-8"))
+    recording = np.fromfile(
+        tmp_path / meta["global"]["core:dataset"], np.complex64
+    )
+    notes = meta["annotations"]
+    assert [a["core:label"] for a in notes] == ["refining", "tracking"]
+    for a in notes:
+        at = a["core:sample_start"]
+        with_it, without = _new_receiver(70.0), _new_receiver(70.0)
+        with_it.steps(recording[: at + 1])
+        without.steps(recording[:at])
+        assert with_it.lifecycle == a["core:label"]
+        assert without.lifecycle != a["core:label"]
 
 
 # set_telemetry first attaches the loops to a scratch context, whose ring
@@ -784,8 +829,13 @@ def test_a_telemetry_attach_that_cannot_allocate_raises_memoryerror(
     ]
 
 
-def test_settle_time_is_the_demodulators():
-    # The demodulator's figure at the bandwidths the receiver builds it
-    # with (test_async_dsss_receiver_core.c), known before a sample is fed.
+def test_settle_time_is_the_carriers_and_the_timings():
+    # The loop ahead of the despreader, then the timing loop's 519 symbols
+    # (test_async_dsss_receiver_core.c measures the first), known before a
+    # sample is fed. The demodulator's own carrier loop is off.
     rx = _new_receiver(40.0)
-    assert rx.settle_time == pytest.approx(778.47, abs=0.01)
+    timing = MpskReceiver(
+        m=2, sps=8, m_out=4, bn_carrier=0.0, bn_timing=0.005
+    ).settle_time
+    assert timing == pytest.approx(519, abs=1)
+    assert rx.settle_time > timing + 10

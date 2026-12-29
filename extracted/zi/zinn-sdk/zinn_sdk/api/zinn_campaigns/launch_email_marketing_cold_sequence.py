@@ -104,7 +104,8 @@ def sync_detailed(
      Gated on `email_marketing.manage`. Refused with `400` until it has a postal address
     (`coldNoPostalAddress`), at least one complete step (`coldNoSteps`) and a verified mailbox
     (`coldNoMailbox`). Each mailbox then sends at most one message per tick, inside the window, within
-    its daily cap, from the customer's own mail server.
+    its daily cap, from the customer's own mail server. A sequence that contains text messages cannot be
+    started by an AI assistant (`403`, `coldTextNeedsPerson`); a person starts it in the dashboard.
 
     Args:
         sequence_id (UUID):
@@ -142,7 +143,8 @@ def sync(
      Gated on `email_marketing.manage`. Refused with `400` until it has a postal address
     (`coldNoPostalAddress`), at least one complete step (`coldNoSteps`) and a verified mailbox
     (`coldNoMailbox`). Each mailbox then sends at most one message per tick, inside the window, within
-    its daily cap, from the customer's own mail server.
+    its daily cap, from the customer's own mail server. A sequence that contains text messages cannot be
+    started by an AI assistant (`403`, `coldTextNeedsPerson`); a person starts it in the dashboard.
 
     Args:
         sequence_id (UUID):
@@ -175,7 +177,8 @@ async def asyncio_detailed(
      Gated on `email_marketing.manage`. Refused with `400` until it has a postal address
     (`coldNoPostalAddress`), at least one complete step (`coldNoSteps`) and a verified mailbox
     (`coldNoMailbox`). Each mailbox then sends at most one message per tick, inside the window, within
-    its daily cap, from the customer's own mail server.
+    its daily cap, from the customer's own mail server. A sequence that contains text messages cannot be
+    started by an AI assistant (`403`, `coldTextNeedsPerson`); a person starts it in the dashboard.
 
     Args:
         sequence_id (UUID):
@@ -211,7 +214,8 @@ async def asyncio(
      Gated on `email_marketing.manage`. Refused with `400` until it has a postal address
     (`coldNoPostalAddress`), at least one complete step (`coldNoSteps`) and a verified mailbox
     (`coldNoMailbox`). Each mailbox then sends at most one message per tick, inside the window, within
-    its daily cap, from the customer's own mail server.
+    its daily cap, from the customer's own mail server. A sequence that contains text messages cannot be
+    started by an AI assistant (`403`, `coldTextNeedsPerson`); a person starts it in the dashboard.
 
     Args:
         sequence_id (UUID):

@@ -27,6 +27,8 @@ class AcquisitionTouchRequest:
             context only, never a touch on its own), and entry (only the value `direct`). Others are dropped, including
             method, which only the server writes.
         org_id (UUID | Unset): The org to record against; optional when the caller owns exactly one.
+        device_id (str | Unset): A random id of this browser, the one the free-trial calls send. Stored only as a keyed
+            hash; recognises a blocked account that signs up again.
         latest (AcquisitionTouchRequestLatest | Unset): The campaign the visitor landed with most recently (the
             marketing edge's zinn_camp slot: the UTM parameters and landing_page), sent when it differs from `touch`.
             `touch` can still become the first touch; this becomes the last touch. Same kept keys as `touch`.
@@ -34,6 +36,7 @@ class AcquisitionTouchRequest:
 
     touch: AcquisitionTouchRequestTouch
     org_id: UUID | Unset = UNSET
+    device_id: str | Unset = UNSET
     latest: AcquisitionTouchRequestLatest | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -43,6 +46,8 @@ class AcquisitionTouchRequest:
         org_id: str | Unset = UNSET
         if not isinstance(self.org_id, Unset):
             org_id = str(self.org_id)
+
+        device_id = self.device_id
 
         latest: dict[str, Any] | Unset = UNSET
         if not isinstance(self.latest, Unset):
@@ -57,6 +62,8 @@ class AcquisitionTouchRequest:
         )
         if org_id is not UNSET:
             field_dict["org_id"] = org_id
+        if device_id is not UNSET:
+            field_dict["device_id"] = device_id
         if latest is not UNSET:
             field_dict["latest"] = latest
 
@@ -77,6 +84,8 @@ class AcquisitionTouchRequest:
         else:
             org_id = UUID(_org_id)
 
+        device_id = d.pop("device_id", UNSET)
+
         _latest = d.pop("latest", UNSET)
         latest: AcquisitionTouchRequestLatest | Unset
         if isinstance(_latest, Unset):
@@ -87,6 +96,7 @@ class AcquisitionTouchRequest:
         acquisition_touch_request = cls(
             touch=touch,
             org_id=org_id,
+            device_id=device_id,
             latest=latest,
         )
 

@@ -14235,6 +14235,7 @@ def register_generated_tools(mcp, _get_client):
     @_with_doc
     def branded_calling_update_branded_calling_identity(
         id: str,
+        resubmit: bool | None = None,
         display_name: str | None = None,
         call_reasons: list[str] | None = None,
         logo_url: str | None = None,
@@ -14247,6 +14248,7 @@ def register_generated_tools(mcp, _get_client):
         try:
             response = client.branded_calling.update_branded_calling_identity(
                 id=id,
+                resubmit=resubmit,
                 display_name=display_name,
                 call_reasons=call_reasons,
                 logo_url=logo_url,

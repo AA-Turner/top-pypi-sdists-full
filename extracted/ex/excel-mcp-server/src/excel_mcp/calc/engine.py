@@ -16,6 +16,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from excel_mcp.calc import functions as functions
 from excel_mcp.calc.cells import CellKey, constant
+from excel_mcp.calc.dateparts import date_system
 from excel_mcp.calc.functions.lambdas import Lambda, run
 from excel_mcp.calc.operators import (
     apply_binary,
@@ -92,6 +93,7 @@ class Engine:
         max_work: int | None = None,
     ) -> None:
         self.workbook = formulas
+        self.epoch = formulas.epoch
         self.max_work = max_work or MAX_WORK
         self.filename = filename
         self.sheets = {ws.title.casefold(): ws for ws in worksheets(formulas)}
@@ -117,7 +119,8 @@ class Engine:
 
     def calculate(self, sheet: Worksheet, row: int, col: int) -> Scalar:
         """The value of a cell, calculating its formula if Excel stored no result."""
-        return self.scheduler.calculate(sheet, row, col)
+        with date_system(self.epoch):
+            return self.scheduler.calculate(sheet, row, col)
 
     def sheets_in(self, ref: Ref, home: Worksheet) -> list[Worksheet]:
         """The sheets a reference names, read as if the formula sat on ``home``."""
@@ -133,7 +136,8 @@ class Engine:
     def tree(self, cell: Any) -> Node:
         key = (cell.parent.title, cell.row, cell.column)
         if key not in self.trees:
-            tree = parse(str(cell.value))
+            value = cell.value
+            tree = parse(str(value.text if isinstance(value, ArrayFormula) else value))
             self.trees[key] = bind(tree, self.workbook, cell.parent, cell.row, cell.column)
         return self.trees[key]
 
@@ -238,11 +242,12 @@ class Engine:
         outer = self.here
         self.here = Position(sheet, row, col, array=True)
         try:
-            self.scheduler.calculate_precedents(tree, sheet)
-            try:
-                value = self.eval(tree, array=True)
-            except FormulaError as error:
-                value = error.error
+            with date_system(self.epoch):
+                self.scheduler.calculate_precedents(tree, sheet)
+                try:
+                    value = self.eval(tree, array=True)
+                except FormulaError as error:
+                    value = error.error
         finally:
             self.here = outer
         rows = value.rows if isinstance(value, Grid) else [[value]]
@@ -529,7 +534,12 @@ class Engine:
                 return spec.call(self, *args)
             finally:
                 self.array_mode = outer
-        values = [self.eval(arg, array or spec.array_at(index)) for index, arg in enumerate(args)]
+        values = [
+            spec.omitted[index]
+            if index in spec.omitted and arg == Literal(None)
+            else self.eval(arg, array or spec.array_at(index))
+            for index, arg in enumerate(args)
+        ]
         if spec.kind in ("scalar", "check"):
             return self.call_scalar(spec, values, array)
         if spec.cost is not None:

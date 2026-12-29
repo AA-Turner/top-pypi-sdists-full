@@ -1,4 +1,3 @@
-import sys
 import json
 import shutil
 import decimal
@@ -84,7 +83,6 @@ class TestDialect:
         t.write(items, fname=fpath)
         return fpath.read_text(encoding='utf-8'), list(t.iterdicts(fname=fpath))
 
-    @pytest.mark.xfail(sys.version_info >= (3, 10), reason="https://bugs.python.org/issue44861")
     def test_doubleQuote(self, tmp_path):
         fpath = tmp_path / 'test'
         t = csvw.Table.fromvalue({
@@ -105,19 +103,19 @@ class TestDialect:
         t.dialect.doubleQuote = False
         c, res = self._roundtrip(t, fpath, {"col1": "", "col2": value})
         assert r'\"a\\\\b\\c\\\"d' in c
-        assert res[0]['col2'] == value  # pragma: no cover
+        assert res[0]['col2'] == value
 
-        t.dialect.quoteChar = '*'  # pragma: no cover
-        c, res = self._roundtrip(t, fpath, {"col1": "", "col2": value})  # pragma: no cover
-        assert res[0]['col2'] == value  # pragma: no cover
+        t.dialect.quoteChar = '*'
+        c, res = self._roundtrip(t, fpath, {"col1": "", "col2": value})
+        assert res[0]['col2'] == value
 
-        t.dialect.doubleQuote = True  # pragma: no cover
-        c, res = self._roundtrip(t, fpath, {"col1": "", "col2": value})  # pragma: no cover
-        assert res[0]['col2'] == value  # pragma: no cover
+        t.dialect.doubleQuote = True
+        c, res = self._roundtrip(t, fpath, {"col1": "", "col2": value})
+        assert res[0]['col2'] == value
 
-        value = value.replace('"', '*')  # pragma: no cover
-        c, res = self._roundtrip(t, fpath, {"col1": "", "col2": value})  # pragma: no cover
-        assert res[0]['col2'] == value  # pragma: no cover
+        value = value.replace('"', '*')
+        c, res = self._roundtrip(t, fpath, {"col1": "", "col2": value})
+        assert res[0]['col2'] == value
 
     @pytest.mark.xfail(reason='commentPrefix is checked only after csv.reader has parsed the line')
     def test_commentPrefix(self, tmp_path):
@@ -901,6 +899,17 @@ def test_fk_non_matching_datatypes(tables, breakage, match_error):
             tg.check_referential_integrity()
     else:
         tg.validate_schema()
+
+
+def test_CSVW_local_path_without_metadata(tmp_path):
+    folder = tmp_path / 'data#1'
+    folder.mkdir()
+    path = folder / 'table.csv'
+    path.write_text('a,b\n1,2\n', encoding='utf8')
+
+    table = csvw.CSVW(str(path)).to_json()['tables'][0]
+    assert table['url'] == str(path)
+    assert table['row'][0]['url'] == f'{path}#row=2'
 
 
 def test_CSVW():

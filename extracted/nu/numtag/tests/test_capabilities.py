@@ -10,7 +10,7 @@ from numtag import (NoWriterError, UnsupportedFormError, UnsupportedLanguageErro
                     tag_numbers, writer_languages)
 
 # The writer-only lexicons: CLDR RBNF writers with no reader (scripts/writer_rbnf.py).
-WRITER_ONLY = {"af", "am", "cy", "fil", "ga", "hy", "ka", "kk", "km", "lo", "my", "th"}
+WRITER_ONLY = {"af", "am", "cy", "fil", "ga", "hy", "is", "ka", "kk", "km", "lo", "my", "ta", "th"}
 
 
 def test_the_language_lists():
@@ -41,6 +41,35 @@ class TestNoWriter(unittest.TestCase):
             spell("1", "mt")
 
 
+def test_the_second_call_reads_no_lexicon(monkeypatch):
+    read, seen = numtag.lexicon._read, []
+    monkeypatch.setattr(numtag.lexicon, "_read", lambda lang: seen.append(lang) or read(lang))
+    numtag.writer._capabilities.cache_clear()
+    first = capabilities("de")
+    assert "de" in seen
+    seen.clear()
+    assert capabilities("de") == capabilities("de-AT") == first
+    assert seen == []
+
+
+def test_a_caller_that_changes_the_table_changes_its_own_copy():
+    before = repr(capabilities("ar"))
+    table = capabilities("ar")
+    table["forms"]["cardinal"]["cases"].clear()
+    table["forms"]["cardinal"]["maximum"] = "0"
+    del table["forms"]["ordinal"], table["reader"]
+    assert repr(capabilities("ar")) == before
+
+
+def test_an_unknown_language_raises_each_time():
+    for _ in range(3):
+        assert capabilities("xx")["writer"] is False
+        with pytest.raises(UnsupportedLanguageError):
+            spell("1", "xx")
+        with pytest.raises(UnsupportedLanguageError):
+            tag_numbers("1", "xx")
+
+
 def test_a_tag_resolves_to_its_lexicon():
     assert capabilities("pt")["lang"] == "pt-PT"
     assert capabilities("en-GB")["lang"] == "en"
@@ -67,6 +96,7 @@ def test_hand_typed_rows():
     assert capabilities("gl")["decimals"] == ("digits", "number", "fraction")
     assert "long" in capabilities("en")["scales"]
     assert capabilities("zh")["decimals"] == ()
+    assert capabilities("kk")["decimals"] == ("number",)
     maximum = {lang: capabilities(lang)["forms"]["cardinal"]["maximum"] for lang in ("pt-BR", "pt-PT")}
     assert len(maximum["pt-BR"]) < len(maximum["pt-PT"])
     ru = capabilities("ru")["forms"]["cardinal"]["cases"]["genitive"]
@@ -78,16 +108,6 @@ def test_scientific_is_not_true_for_each_language():
     assert capabilities("ja")["scientific"] is False
 
 
-# The cells that a writer refuses until its reader gap is fixed: he writes no masculine ordinal 2 (#782).
-REFUSED_CELLS = {("he", "ordinal", None), ("he", "ordinal", "masculine")}
-
-
-@pytest.mark.xfail(strict=True, raises=UnsupportedFormError, reason="#782: the masculine ordinal 2 of he reads as the cardinal 2")
-def test_the_refused_cells_spell():
-    for lang, form, gender in sorted(REFUSED_CELLS, key=str):
-        assert spell("2", lang, form=form, **({"gender": gender} if gender else {}))
-
-
 @pytest.mark.parametrize("lang", writer_languages())
 def test_each_cell_of_the_table_spells_and_each_missing_cell_raises(lang):
     table = capabilities(lang)
@@ -97,11 +117,9 @@ def test_each_cell_of_the_table_spells_and_each_missing_cell_raises(lang):
                 spell("2", lang, form=form)
             continue
         spec = table["forms"][form]
-        if (lang, form, None) not in REFUSED_CELLS:
-            assert spell("2", lang, form=form)
+        assert spell("2", lang, form=form)
         for gender in spec["genders"]:
-            if (lang, form, gender) not in REFUSED_CELLS:
-                assert spell("2", lang, form=form, gender=gender)
+            assert spell("2", lang, form=form, gender=gender)
         for case, genders in spec["cases"].items():
             for gender in genders:
                 assert spell("2", lang, form=form, case=case, gender=gender), (form, case, gender)

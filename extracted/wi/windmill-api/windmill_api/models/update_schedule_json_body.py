@@ -25,6 +25,10 @@ class UpdateScheduleJsonBody:
         schedule (str): Cron expression with 6 fields (seconds, minutes, hours, day of month, month, day of week).
             Example '0 0 12 * * *' for daily at noon
         timezone (str): IANA timezone for the schedule (e.g., 'UTC', 'Europe/Paris', 'America/New_York')
+        script_path (Union[Unset, str]): Path to the script or flow to trigger. Changes the current one only when
+            is_flow is set too
+        is_flow (Union[Unset, bool]): True if script_path points to a flow, false if it points to a script. Read only
+            when script_path is set too
         args (Optional[UpdateScheduleJsonBodyArgs]): The arguments to pass to the script or flow
         on_failure (Union[Unset, None, str]): Path to a script or flow to run when the scheduled job fails
         on_failure_times (Union[Unset, None, float]): Number of consecutive failures before the on_failure handler is
@@ -65,6 +69,8 @@ class UpdateScheduleJsonBody:
     schedule: str
     timezone: str
     args: Optional["UpdateScheduleJsonBodyArgs"]
+    script_path: Union[Unset, str] = UNSET
+    is_flow: Union[Unset, bool] = UNSET
     on_failure: Union[Unset, None, str] = UNSET
     on_failure_times: Union[Unset, None, float] = UNSET
     on_failure_exact: Union[Unset, None, bool] = UNSET
@@ -91,6 +97,8 @@ class UpdateScheduleJsonBody:
     def to_dict(self) -> Dict[str, Any]:
         schedule = self.schedule
         timezone = self.timezone
+        script_path = self.script_path
+        is_flow = self.is_flow
         args = self.args.to_dict() if self.args else None
 
         on_failure = self.on_failure
@@ -141,6 +149,10 @@ class UpdateScheduleJsonBody:
                 "args": args,
             }
         )
+        if script_path is not UNSET:
+            field_dict["script_path"] = script_path
+        if is_flow is not UNSET:
+            field_dict["is_flow"] = is_flow
         if on_failure is not UNSET:
             field_dict["on_failure"] = on_failure
         if on_failure_times is not UNSET:
@@ -198,6 +210,10 @@ class UpdateScheduleJsonBody:
         schedule = d.pop("schedule")
 
         timezone = d.pop("timezone")
+
+        script_path = d.pop("script_path", UNSET)
+
+        is_flow = d.pop("is_flow", UNSET)
 
         _args = d.pop("args")
         args: Optional[UpdateScheduleJsonBodyArgs]
@@ -286,6 +302,8 @@ class UpdateScheduleJsonBody:
         update_schedule_json_body = cls(
             schedule=schedule,
             timezone=timezone,
+            script_path=script_path,
+            is_flow=is_flow,
             args=args,
             on_failure=on_failure,
             on_failure_times=on_failure_times,

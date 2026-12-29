@@ -19,12 +19,14 @@ from datetime import datetime, timezone
 from typing import Any
 
 from probe.generated.samples import MESSAGE_FIELDS, CaptureField, TurnsSource
+from probe.integrations.miles.samples.context_limit import ContextLimits
 from probe.integrations.miles.samples.messages import MESSAGES, MESSAGES_KEY
 from probe.integrations.miles.samples.tokenizer import get_decode
 from probe.sdk.run.samples import to_failure_reason, to_sampling_settings
+from probe.sdk.run.samples.dataset_row import PROMPT_KEY_PREFIX
 from probe.sdk.run.samples.rollout import add_reply_usage, build_decoded_turns, build_turns
 
-from ...task_label import TASK_ID_FIELD, get_task_label
+from ...task_label import TASK_ID_FIELD, get_dataset_name, get_task_label
 
 log = logging.getLogger(__name__)
 
@@ -121,6 +123,8 @@ class MappingConfig:
     tool_specs: tuple = ()
     #: The run's agent function (`--custom-agent-function-path`): a sample no live try named still keeps its task.
     agent_path: str | None = None
+    #: The most tokens a sample could hold (`sampling.max_context_tokens`).
+    context_limits: ContextLimits = field(default_factory=ContextLimits)
 
     @classmethod
     def from_args(cls, args: Any, *, metric_paths: Mapping[str, str] | None = None, run_id: str | None = None):
@@ -138,6 +142,8 @@ class MappingConfig:
             environment=read_environment_labels(args),
             tool_specs=load_tool_specs(getattr(args, "generate_tool_specs_path", None)),
             agent_path=read_agent_path(args),
+            context_limits=ContextLimits.from_args(args, max_seq_len=read_generate_flag(args, "max_seq_len"),
+                                                   is_miles_generate=get_generate_path(args).startswith("miles.")),
         )
 
 
@@ -198,9 +204,10 @@ def get_harbor_key(sample: Any) -> str | None:
 
 def build_generator_part(sample: Any, *, key: str, split: str, step: int, config: MappingConfig,
                          scheduled_step: int | None = None, group_key: str | None = None,
-                         drop_reason: str | None = None, events: list[dict] | None = None) -> dict:
-    """The generator part for one sample. Raises only on a sample with no shape at all; the caller
-    counts that and moves on."""
+                         drop_reason: str | None = None, events: list[dict] | None = None,
+                         eval_name: str | None = None) -> dict:
+    """The generator part for one sample (``eval_name``: Miles' name for its eval set). Raises only on a sample with
+    no shape at all; the caller counts that and moves on."""
     metadata = getattr(sample, "metadata", None)
     metadata = metadata if isinstance(metadata, Mapping) else {}
     started = metadata.get(START_TASK_KEY)  # the task its live try started under
@@ -208,6 +215,7 @@ def build_generator_part(sample: Any, *, key: str, split: str, step: int, config
     agent_fields = {} if started else get_agent_task_fields(sample, metadata, config.agent_path)
     part: dict[str, Any] = {"key": key, "split": split, **build_task(sample, {**metadata, **agent_fields}, started)}
     attempt_key = metadata.get("probe_attempt_key")  # the live try it came from (rl-next W36, `../live/`)
+    part["dataset_name"] = get_dataset_name(metadata, eval_name)
     if isinstance(attempt_key, str) and attempt_key:
         part["attempt_key"] = attempt_key[:512]
     if scheduled_step is not None:
@@ -227,7 +235,9 @@ def build_generator_part(sample: Any, *, key: str, split: str, step: int, config
     part["scored_by"] = build_scorers(sample, config)
     part["metrics"] = read_sample_metrics(sample, metadata, config.metric_paths)
     _add_engine_facts(part, sample, metadata)
-    part["sampling"] = to_sampling_settings(metadata.get(SAMPLING_KEY))
+    part["sampling"] = to_sampling_settings(metadata.get(SAMPLING_KEY)) or {}
+    if (limit := config.context_limits.get_limit(sample, metadata, split)) is not None:
+        part["sampling"]["max_context_tokens"] = limit
     part["extras"] = _build_extras(sample, metadata)
     if config.environment and not get_harbor_key(sample):  # a Harbor try's own part names its dataset
         part.update(config.environment)
@@ -424,7 +434,7 @@ def build_task(sample: Any, metadata: Mapping, started_as: Any = None) -> dict:
     elif isinstance(started_as, str) and started_as:
         task_key = started_as
     else:
-        task_key = "prompt:" + hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
+        task_key = PROMPT_KEY_PREFIX + hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
     task: dict[str, Any] = {"task_key": task_key[:512], "prompt": text or None, **get_task_label(metadata)}
     scenario = read_scenario(metadata.get("scenario"))
     if scenario:

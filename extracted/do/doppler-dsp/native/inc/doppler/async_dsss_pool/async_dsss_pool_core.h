@@ -35,10 +35,11 @@
  *    next, and a release or a seed comes up to a group's periods less one
  *    after the period that called for it. It reads every receiver's
  *    status() and:
- *    - **releases the lost.** A receiver in the lost state (its release
- *      rule fired: the emitter left, or the seed never locked) is reset to
- *      idle. With `reacquire` the receiver does this itself and is never
- *      lost.
+ *    - **releases the lost.** A receiver whose release rule fired (the
+ *      emitter left, or the seed never locked) goes back to idle, and
+ *      `released_lost` counts it. With `reacquire` the receiver lets go by
+ *      itself, on its symbol lock alone; without it, it is lost once both
+ *      lock flags are down, and the controller resets it.
  *    - **resolves duplicates.** Two receivers that hold a signal
  *      (refining or tracking) within one chip of each other's code phase,
  *      circularly, hold the same signal. The one that keeps it is the one
@@ -74,8 +75,8 @@
  *      parent's own carrier (k = 0) is not this rule's: a true emitter
  *      sharing a stronger one's carrier looks the same
  *      (docs/design/async-dsss-receiver.md §8). It leaves by the loss
- *      release when both its lock flags are down, and is held while it
- *      decodes its parent's data (its symbol lock up).
+ *      release, and is held while it decodes its parent's data (its symbol
+ *      lock up).
  *      dp_async_dsss_pool_ghost_of() is the test. The ghost is reset to
  *      idle, its ring emptied. Whether the search seeds that cell again is
  *      the search's sidelobe rule
@@ -253,7 +254,7 @@ extern "C"
     size_t   n_receivers;        /**< Receivers, fixed at create.         */
     uint64_t samples;            /**< Input samples pushed since create or
                                       reset: the pool's shared clock.   */
-    uint64_t released_lost;      /**< Lost receivers the controller reset. */
+    uint64_t released_lost;      /**< Tracks that ended by the release rule. */
     uint64_t released_duplicate; /**< Duplicate holders it reset.          */
     uint64_t released_ghost;     /**< Sidelobe ghosts it reset.            */
     double   lattice_hz;   /**< The ghost lattice spacing: chip_rate /
@@ -272,6 +273,9 @@ extern "C"
     dp_tlm_t *tlm;               /**< Attached context; NULL = detached.  */
     char      tlm_prefix[DP_TLM_NAME_MAX]; /**< Its prefix.               */
     uint32_t  tlm_decim;                   /**< Its decimation.           */
+    dp_tlm_event_t tlm_push; /**< "<prefix>.push": numbers push()'s input. */
+    uint64_t feed_place;     /**< Where feed_x lies on the context's index;
+                                  read only while attached.                */
   } dp_async_dsss_pool_state_t;
 
   /**
@@ -291,10 +295,9 @@ extern "C"
    * @param sample_rate  The rate of the samples pushed, Hz: any ratio to
    *                     chip_rate of at least one, or 0 for two samples a
    *                     chip (AsyncDsssReceiver's).
-   * @param m            PSK order: 2 or 4. 8 is refused, as by
-   *                     dp_async_dsss_receiver_create(): its DTTL timing
-   *                     decides each rail by its sign, which is not the
-   *                     8PSK decision.
+   * @param m            PSK order: 2 (BPSK). Any other is refused, and @p why
+   *                     names it: QPSK and 8PSK are not supported yet
+   *                     (doppler#4159).
    * @param cn0_dbhz     Design C/N0, dB-Hz.
    * @param pfa          Search false-alarm probability.
    * @param pd           Search detection probability.
@@ -306,8 +309,8 @@ extern "C"
    * @param refine_samples_per_symbol  With @p refine_n_fft, the refine
    *                     stage's block (AsyncDsssReceiver's).
    * @param refine_design_margin_db  Refine stage's design margin, dB; acts
-   *                     only with the fine estimate off (m = 4, or no
-   *                     design at this configuration).
+   *                     only with the fine estimate off (no design at this
+   *                     configuration).
    * @param refine_n_fft  With @p refine_samples_per_symbol, the refine
    *                     stage's block.
    * @param refine_zero_pad  Refine stage's zero-pad factor; acts only with
@@ -316,12 +319,19 @@ extern "C"
    *                     with the fine estimate off.
    * @param refine_max_n_blocks  Refine stage's block cap.
    * @param carrier_freq_hz  RF carrier for code aiding, Hz; 0 = none.
-   * @param lost_confirm_s  The release rule's confirm time, s (default 2.0
+   * @param fade_hold_s  The release rule's hold time, s (default 2.0
    *                        here: a pool whose receivers never release
    *                        never frees one). 0 = never lost.
    * @param reacquire    The receiver's own release-to-search.
    * @param code_only_s  Code-only window, s: sets the slow-time depth D.
-   * @param doppler_rate Doppler rate bound, Hz/s.
+   * @param doppler_rate Doppler rate bound, Hz/s. The receivers' carrier loops
+   *                     are second order. A rate steeper than
+   *                     dp_async_dsss_receiver_max_doppler_rate() is refused,
+   *                     and @p why gives the most they hold: 67 Hz/s at the
+   *                     415.1-B-1 floor and 2.2 GHz, 62 at 2.8 GHz, and half
+   *                     that with @p refine off. For more,
+   *                     pre-compensate the signals or run an
+   *                     AsyncDsssReceiver with @p refine on for each.
    * @param threads      Workers push() steps the receivers on, the calling
    *                     thread included: 1 = serial, 0 = the online cores
    *                     (default). The receivers' step uses at most
@@ -336,6 +346,10 @@ extern "C"
    *                     receiver refuses it, when the search's depth is
    *                     under 25 (dp_async_dsss_receiver_create()). Default
    *                     true.
+   * @param why    Where a refusal's sentence goes when it is @p m or
+   *               @p doppler_rate that is refused; NULL for every other
+   *               refusal and when the object is built. Good until this
+   *               thread's next refusal. May be NULL.
    * @return A new pool, every receiver idle; NULL on an invalid
    *         argument, or one any receiver refuses.
    * @note Caller must call dp_async_dsss_pool_destroy() when done.
@@ -356,6 +370,42 @@ extern "C"
    *
    * @endcode
    */
+  dp_async_dsss_pool_state_t *dp_async_dsss_pool_create_why (
+      const uint8_t *code, size_t code_len, size_t n_receivers,
+      double chip_rate, double symbol_rate, double sample_rate, int m,
+      double cn0_dbhz, double pfa, double pd, double doppler_uncertainty,
+      size_t segments, size_t sps, int differential,
+      double refine_max_error_db, size_t refine_samples_per_symbol,
+      double refine_design_margin_db, size_t refine_n_fft,
+      size_t refine_zero_pad, bool refine_sequential,
+      size_t refine_max_n_blocks, double carrier_freq_hz,
+      double fade_hold_s, bool reacquire, double code_only_s,
+      double doppler_rate, int threads, bool refine, const char **why);
+
+  /**
+   * @brief dp_async_dsss_pool_create_why() without the sentence: the same pool,
+   *        and NULL in the same cases.
+   *
+   * @param code,code_len           The code and its length, chips.
+   * @param n_receivers             Receivers, the most signals held.
+   * @param chip_rate,symbol_rate,sample_rate  The rates, Hz.
+   * @param m                       PSK order: 2 (BPSK).
+   * @param cn0_dbhz,pfa,pd         The design point.
+   * @param doppler_uncertainty     Half the searched span, Hz.
+   * @param segments,sps            The tracking chain's grid.
+   * @param differential            Differential demap.
+   * @param refine_max_error_db,refine_samples_per_symbol  The refine's.
+   * @param refine_design_margin_db,refine_n_fft,refine_zero_pad  The refine's.
+   * @param refine_sequential,refine_max_n_blocks  The refine's.
+   * @param carrier_freq_hz         The carrier, Hz; 0 for none.
+   * @param fade_hold_s,reacquire  The release rule.
+   * @param code_only_s             The code-only window, s.
+   * @param doppler_rate            The Doppler rate bound, Hz/s.
+   * @param threads                 Worker threads; 0 for the default.
+   * @param refine                  Refine before tracking.
+   * @return The pool, or NULL where dp_async_dsss_pool_create_why()
+   *         refuses.
+   */
   dp_async_dsss_pool_state_t *dp_async_dsss_pool_create (
       const uint8_t *code, size_t code_len, size_t n_receivers,
       double chip_rate, double symbol_rate, double sample_rate, int m,
@@ -365,7 +415,7 @@ extern "C"
       double refine_design_margin_db, size_t refine_n_fft,
       size_t refine_zero_pad, bool refine_sequential,
       size_t refine_max_n_blocks, double carrier_freq_hz,
-      double lost_confirm_s, bool reacquire, double code_only_s,
+      double fade_hold_s, bool reacquire, double code_only_s,
       double doppler_rate, int threads, bool refine);
 
   /**
@@ -374,7 +424,11 @@ extern "C"
    *
    * dp_async_dsss_pool_create() with the arguments dp_ccsds_415_rx() fills,
    * as dp_async_dsss_receiver_create_ccsds415() reads them for one
-   * receiver.
+   * receiver, and like that receiver each of these finds its bits' sign in
+   * the frame's code-only window
+   * (dp_async_dsss_receiver_configure_reference()). status().polarity_known
+   * says when; until then its symbols may be inverted. A released receiver
+   * forgets the sign, so the next signal it takes starts without one.
    *
    * @param code             The mission's spreading code, one chip a byte
    *                         (0/1): 1,023 chips. Any other length is refused.
@@ -384,8 +438,9 @@ extern "C"
    * @param carrier_freq_hz  The carrier, F_fwd: 2.2 to 2.8 GHz at the point;
    *                         built from #DP_CCSDS_415_RX_FC_MIN to
    *                         #DP_CCSDS_415_RX_FC_MAX at @p sample_rate.
-   * @param lost_confirm_s   A receiver whose flags are down longer than this
-   *                         is released, as on the full create.
+   * @param fade_hold_s      A receiver whose symbol lock is down longer than
+   *                         this is released, whatever its code lock says; 0
+   *                         never releases one.
    * @param threads          Worker threads; 0 is the pool's own choice.
    * @param refine           The refine stage on (true) or off.
    * @param sample_rate      The rate of the samples push() is fed, complex
@@ -408,7 +463,7 @@ extern "C"
    */
   dp_async_dsss_pool_state_t *dp_async_dsss_pool_create_ccsds415 (
       const uint8_t *code, size_t code_len, size_t n_receivers,
-      double carrier_freq_hz, double lost_confirm_s, int threads,
+      double carrier_freq_hz, double fade_hold_s, int threads,
       bool refine, double sample_rate, const char **why);
 
   /**
@@ -632,6 +687,12 @@ extern "C"
    * refused unless push() runs on one worker (get_threads() 1), and while
    * a context is attached set_threads() refuses more. Parallel telemetry,
    * one context per receiver, is doppler#2547.
+   *
+   * A record is on the pushed sample its event closed on, however the input
+   * is cut into pushes; dp_tlm_set_now() before a push names its first
+   * sample. What a push leaves over, less than a group of code periods, runs
+   * with the next push and keeps its samples: where a caller's numbers jump
+   * between the two, it counts as lying directly before the new push.
    *
    * Whole or nothing: every receiver's names must fit before any
    * registers on @p tlm (they are first attached to a scratch context),

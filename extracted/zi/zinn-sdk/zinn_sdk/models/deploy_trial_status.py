@@ -20,6 +20,8 @@ class DeployTrialStatus:
         url (str):  Example: https://shop-a1b2c3.zinncontainers.com.
         status (str):
         build_status (str): The newest build's state, empty before the first.
+        failure_code (str): A failed build's cause, with the codes of `ContainerBuild.failure_code`, or empty.
+        failure_file (str): The file, library or branch the cause names, or empty.
         expires_at (datetime.datetime | None):
     """
 
@@ -28,6 +30,8 @@ class DeployTrialStatus:
     url: str
     status: str
     build_status: str
+    failure_code: str
+    failure_file: str
     expires_at: datetime.datetime | None
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -41,6 +45,10 @@ class DeployTrialStatus:
         status = self.status
 
         build_status = self.build_status
+
+        failure_code = self.failure_code
+
+        failure_file = self.failure_file
 
         expires_at: None | str
         if isinstance(self.expires_at, datetime.datetime):
@@ -57,6 +65,8 @@ class DeployTrialStatus:
                 "url": url,
                 "status": status,
                 "build_status": build_status,
+                "failure_code": failure_code,
+                "failure_file": failure_file,
                 "expires_at": expires_at,
             }
         )
@@ -75,6 +85,10 @@ class DeployTrialStatus:
         status = d.pop("status")
 
         build_status = d.pop("build_status")
+
+        failure_code = d.pop("failure_code")
+
+        failure_file = d.pop("failure_file")
 
         def _parse_expires_at(data: object) -> datetime.datetime | None:
             if data is None:
@@ -97,6 +111,8 @@ class DeployTrialStatus:
             url=url,
             status=status,
             build_status=build_status,
+            failure_code=failure_code,
+            failure_file=failure_file,
             expires_at=expires_at,
         )
 

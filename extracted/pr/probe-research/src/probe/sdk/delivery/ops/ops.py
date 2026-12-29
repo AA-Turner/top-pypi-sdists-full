@@ -56,6 +56,9 @@ HANDOFF_TAG = "daemon_handoff"
 AFTER_FINISH_TAG = "after_finish"
 #: How long such a copy waits for a key it can go out with (`outbox/after_finish`, D-B2.2).
 AFTER_FINISH_KEEP_SECONDS = 24 * 3600.0
+#: In a big captured output's `multipart` state: the pointer row queued ahead of it, `{"op_id", "body"}`
+#: (`is_sent_after_close`). The file replaces that row; an upload that fails says why on it.
+POINTER_KEY = "pointer"
 #: On a command write's dead letter from a CLI up to 0.1021.0: the 403 code of a team switch that has since gone
 #: (`decisions_off`, `threads_off`). Those CLIs never sent it again by themselves; this one does, at its first look
 #: whatever the letter's age (`auto_retries._get_first_refused_at`), and drops the mark as it goes (`forget_setting_refusal`).
@@ -212,6 +215,15 @@ def is_after_finish(op: Any) -> bool:
     name = upload.get("name") if isinstance(upload, dict) else None
     return (op.get("kind") == "upload" and op.get("blocking") is False
             and isinstance(name, str) and _RUN_LOG_NAME.fullmatch(name) is not None)
+
+
+def is_sent_after_close(op: Any) -> bool:
+    """Whether ``op`` is a big output file that capture picked up by itself: its run closes without waiting for it, and
+    shows its path and size until the bytes are stored. A file the user logged has no pointer, and is waited for."""
+    if not isinstance(op, dict) or op.get("kind") != "multipart_upload":
+        return False
+    state = op.get("multipart")
+    return isinstance(state, dict) and isinstance(state.get(POINTER_KEY), dict)
 
 
 def is_unfinished_rename(op: dict) -> bool:

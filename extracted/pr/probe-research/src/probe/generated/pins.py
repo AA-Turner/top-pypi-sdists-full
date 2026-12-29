@@ -2,8 +2,10 @@
 # Do not edit: change the list there and rerun.
 """Pinned views: what a project's Pinned area can hold. A pin saves a ref (what to show and where
 it lives), never a picture, and is shared by the team. Run and experiment pins are list pins,
-capped apart from views. Its identity is its ref key: the kind, a colon, then the ref's
-canonical JSON (sorted keys, no spaces, non-ASCII kept as is).
+capped apart from views. Task and dataset pins belong to the Episodes tab of every run in the
+project: each has its own cap, and a list returns them only when asked (?kinds=). Its identity
+is its ref key: the kind, a colon, then the ref's canonical JSON (sorted keys, no spaces, non-
+ASCII kept as is).
 """
 
 from __future__ import annotations
@@ -20,11 +22,15 @@ class StrEnum(str, Enum):
         return str(self.value)
 
 __all__ = [
+    "MAX_DATASET_NAME_CHARS",
+    "MAX_DATASET_PINS",
     "MAX_LISTED_PINS",
     "MAX_LIST_PINS",
     "MAX_METRIC_KEY_CHARS",
     "MAX_METRIC_KIND_CHARS",
     "MAX_PINS_PER_PROJECT",
+    "MAX_TASK_KEY_CHARS",
+    "MAX_TASK_PINS",
     "MAX_VISUAL_ID_CHARS",
     "PinAnchorKind",
     "PinErrorCode",
@@ -55,6 +61,12 @@ class PinKind(StrEnum):
     RUN = "run"
     #: An experiment pinned for the whole team: {kind, experiment_id}. A list pin, like run.
     EXPERIMENT = "experiment"
+    #: An RL or eval task pinned for every run in the project: {kind, task_key, dataset_name}.
+    #: dataset_name is null for a task recorded with none. It matches a task with the same key when
+    #: the datasets are equal or one side has none.
+    TASK = "task"
+    #: A dataset (or eval set) pinned for every run in the project: {kind, dataset_name}.
+    DATASET = "dataset"
 
 
 class PinAnchorKind(StrEnum):
@@ -82,8 +94,8 @@ class PinMetricKind(StrEnum):
 class PinErrorCode(StrEnum):
     """A refused pin call's `detail.code`."""
 
-    #: 422: the ref's group (views, or runs and experiments) is at its cap and the ref is new; the
-    #: message names the group.
+    #: 422: the ref's group (views, runs and experiments, tasks, or datasets) is at its cap and the
+    #: ref is new; the message names the group.
     PINS_FULL = "pins_full"
     #: 422: no run under the anchor logged the metric as a drawable line; the message names the key.
     UNKNOWN_METRIC = "unknown_metric"
@@ -96,12 +108,16 @@ class PinErrorCode(StrEnum):
     NOT_A_PROJECT = "not_a_project"
 
 
-#: Views (every kind but run and experiment) a project can reach by adding: a new view past this
-#: many is refused. A restore or a move back can list more.
+#: Views (every kind but run, experiment, task and dataset) a project can reach by adding: a new
+#: view past this many is refused. A restore or a move back can list more.
 MAX_PINS_PER_PROJECT = 24
 #: Runs and experiments a project can reach by pinning (hidden ones included), counted apart from
 #: views. A restore or a move back can list more.
 MAX_LIST_PINS = 24
+#: Tasks a project can reach by pinning, counted on their own.
+MAX_TASK_PINS = 50
+#: Datasets a project can reach by pinning, counted on their own.
+MAX_DATASET_PINS = 24
 #: Pins one list returns, oldest first (restores and moves back can take a project past its cap).
 MAX_LISTED_PINS = 200
 #: Characters of a chart pin's metric key.
@@ -110,6 +126,10 @@ MAX_METRIC_KEY_CHARS = 1024
 MAX_METRIC_KIND_CHARS = 64
 #: Characters of a visual pin's id (an AI visual's own id cap).
 MAX_VISUAL_ID_CHARS = 64
+#: Characters of a task pin's key (a recorded task's own key cap).
+MAX_TASK_KEY_CHARS = 512
+#: Characters of a task or dataset pin's dataset name (a recorded name's own cap).
+MAX_DATASET_NAME_CHARS = 256
 
 
 def build_ref_key(ref: Mapping[str, object]) -> str:

@@ -1,25 +1,25 @@
 [package]
 name = "davey"
-version = "0.2.1"
+version = "0.3.0"
 description = "A Rust implementation of Discord Audio & Video End-to-End Encryption (DAVE) Protocol"
 license = "MIT"
 repository = "https://github.com/Snazzah/davey"
 authors = ["Snazzah <me@snazzah.com>"]
 keywords = ["MLS", "Encryption", "E2EE", "Discord", "DAVE"]
 edition = "2024"
+rust-version = "1.94"
 readme = "README.md"
 
 [dependencies]
-openmls = { features = ["js"], version = "0.8.1" }
-openmls_basic_credential = "0.5.0"
-openmls_rust_crypto = "0.5.1"
-openmls_traits = "0.5.0"
+openmls = { features = ["js"], version = "0.10.0" }
+openmls_basic_credential = "0.7.0"
+openmls_rust_crypto = "0.7.0"
+openmls_traits = "0.7.0"
 tracing = "0.1.41"
 memchr = "2"
 thiserror = "2.0.12"
 # Crypto utils
-p256 = { version = "0.13" }
-rand = "0.8"
+p256 = { version = "0.14" }
 sha2 = { version = "0.10" }
 hmac = { version = "0.12" }
 zeroize = { version = "1.8" }
@@ -39,6 +39,9 @@ napi-derive = { version = "3", optional = true }
 napi = { version = "3", optional = true }
 # PyO3
 pyo3 = { version = "0.29.3", optional = true }
+
+[dev-dependencies]
+rand = "0.8"
 
 [features]
 default = []

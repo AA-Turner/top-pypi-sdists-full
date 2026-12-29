@@ -40,6 +40,14 @@ __all__ = (
     "Ac3DrcProfileType",
     "Ac3LfeFilterType",
     "Ac3MetadataControlType",
+    "Ac4BitstreamModeType",
+    "Ac4CenterMixLevelType",
+    "Ac4CodingModeType",
+    "Ac4DrcProfileType",
+    "Ac4HeightDownmixGainType",
+    "Ac4HeightDownmixTargetType",
+    "Ac4StereoDownmixType",
+    "Ac4SurroundMixLevelType",
     "AcceptHeaderType",
     "AccessibilityTypeType",
     "AfdSignalingType",
@@ -464,6 +472,43 @@ Ac3CodingModeType = Literal[
 Ac3DrcProfileType = Literal["FILM_STANDARD", "NONE"]
 Ac3LfeFilterType = Literal["DISABLED", "ENABLED"]
 Ac3MetadataControlType = Literal["FOLLOW_INPUT", "USE_CONFIGURED"]
+Ac4BitstreamModeType = Literal["COMPLETE_MAIN", "EMERGENCY"]
+Ac4CenterMixLevelType = Literal[
+    "AUTO",
+    "LEVEL_0_0",
+    "LEVEL_MINUS_1_5",
+    "LEVEL_MINUS_3_0",
+    "LEVEL_MINUS_4_5",
+    "LEVEL_MINUS_6_0",
+    "LEVEL_PLUS_1_5",
+    "LEVEL_PLUS_3_0",
+]
+Ac4CodingModeType = Literal["CODING_MODE_2_0", "CODING_MODE_5_1", "CODING_MODE_5_1_4"]
+Ac4DrcProfileType = Literal[
+    "AUTO", "FILM_LIGHT", "FILM_STANDARD", "MUSIC_LIGHT", "MUSIC_STANDARD", "NONE", "SPEECH"
+]
+Ac4HeightDownmixGainType = Literal[
+    "AUTO",
+    "GAIN_0_0",
+    "GAIN_MINUS_12_0",
+    "GAIN_MINUS_1_5",
+    "GAIN_MINUS_3_0",
+    "GAIN_MINUS_4_5",
+    "GAIN_MINUS_6_0",
+    "GAIN_MINUS_9_0",
+    "GAIN_MINUS_INF",
+]
+Ac4HeightDownmixTargetType = Literal["AUTO", "FRONT", "FRONT_AND_SURROUND", "SURROUND"]
+Ac4StereoDownmixType = Literal["AUTO", "LO_RO", "LT_RT"]
+Ac4SurroundMixLevelType = Literal[
+    "AUTO",
+    "LEVEL_0_0",
+    "LEVEL_MINUS_1_5",
+    "LEVEL_MINUS_3_0",
+    "LEVEL_MINUS_4_5",
+    "LEVEL_MINUS_6_0",
+    "LEVEL_MINUS_INF",
+]
 AcceptHeaderType = Literal["image/jpeg"]
 AccessibilityTypeType = Literal[
     "DOES_NOT_IMPLEMENT_ACCESSIBILITY_FEATURES", "IMPLEMENTS_ACCESSIBILITY_FEATURES"
@@ -1409,6 +1454,7 @@ ServiceName = Literal[
     "kinesisanalytics",
     "kinesisanalyticsv2",
     "kinesisvideo",
+    "kiro-admin",
     "kms",
     "lakeformation",
     "lambda",
@@ -1426,7 +1472,6 @@ ServiceName = Literal[
     "lightsail",
     "location",
     "logs",
-    "lookoutequipment",
     "m2",
     "machinelearning",
     "macie2",
@@ -1509,7 +1554,6 @@ ServiceName = Literal[
     "polly",
     "pricing",
     "pricing-plan-manager",
-    "proton",
     "qapps",
     "qbusiness",
     "qconnect",

@@ -29,23 +29,26 @@ sweeps are committed and rendered: `data/sweep.txt` -- twenty settled dropout
 draws a carrier at 10 and 4 dB -- in section 2.5, `data/ber_sweep.txt` -- the
 error rate at both carriers, 4 to 7 dB, 4,000 errors on data symbols a point --
 in section 2.6,
-`data/noise_search.txt` -- three hours of noise through the receiver's own
-search -- in section 2.4, `data/loss_sweep.txt` -- the loss by stage at 5 and 8
-dB -- in section 2.7, and `data/pullin_windows.txt` -- the errors in the
+`data/noise_search.txt` -- hours of noise through the receiver's own
+search, on either link -- and `data/noise_track.txt` -- noise tracked, and its
+control -- in section 2.4, `data/loss_sweep.txt` -- the loss by stage at 5
+and 8 dB -- in section 2.7, and `data/pullin_windows.txt` -- the errors in the
 demodulator's timing pull-in after each hand-over -- in section 2.8, and
 `data/speed_*.json` -- the C benchmark's times, which `make bench-levels`
 records and no sweep refreshes -- in section 2.9. `data/hold.txt` -- one-second
 dropouts at the 4 dB floor -- is section 2.11's, and `make
-validate-async-receiver-hold` alone refreshes it. The loss
+validate-async-receiver-hold` alone refreshes it. `data/leaves.txt` -- the
+signal goes, and another or the same one comes -- is section 2.14's, and `make
+validate-async-receiver-leaves` alone refreshes it. `data/events.txt` --
+signals that come and go at random -- is section 2.16's, by `make
+validate-async-receiver-events`. The loss
 harness asserts its own gates in ctest (`--check`); this report renders its
 sweep and asserts nothing on it. The findings and the executive summary quote
 them, computed from those files, never typed. `make
 validate-async-receiver-sweep` refreshes them all on purpose, and `make
 validate-async-receiver-noise` the noise alone.
 
-**Scope: BPSK.** The receiver accepts m = 2 or 4; the owner scoped this
-certification to BPSK (2026-10-19), and the test library spreads BPSK only,
-so m = 4 and 8 are not certified here.
+**Scope: BPSK**, the one order the receiver takes (doppler#4159).
 
 **Three kinds of row.** A claim with a source (a header sentence, a bound,
 a specification row) is asserted. A claim with a source the receiver does
@@ -58,26 +61,34 @@ gate.
 from __future__ import annotations
 
 import csv
+import functools
+import hashlib
 import json
 import math
 import os
+import random
+import re
 import statistics
 import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Union
+from typing import Any, Union
 
 import numpy as np
 
-from doppler.dsss import Ccsds415Receiver
+from doppler.dsss import (
+    AsyncDsssReceiver,
+    Ccsds415Receiver,
+    DsssReceiver,
+)
+from doppler.telemetry import read_capture
 from doppler.tests._repo import build_dir, exe, repo_root
 from doppler.tests._validation_common import (
     Report,
     cli,
     parse_blocks,
-    read_capture,
     run_stamp,
     wilson,
 )
@@ -93,12 +104,30 @@ BER_PROVENANCE = DATA / "ber_sweep_provenance.txt"
 BER_RATES = DATA / "ber_rates.txt"
 BER_RATES_PROVENANCE = DATA / "ber_rates_provenance.txt"
 OTHER_FS = ("12",)
+#: The same points on the link without pre-compensation, at every rate.
+BER_RAW = DATA / "ber_raw.txt"
+#: Section 2.15's runs: the points on the release named by BASE, draw for
+#: draw, and the short starts of both; and where and on what they ran.
+RELEASE = DATA / "release.txt"
+RELEASE_PROVENANCE = DATA / "release_provenance.txt"
+#: Standard deviations at the ends of a 99% interval.
+Z99 = statistics.NormalDist().inv_cdf(0.995)
+#: Doppler rates the raw setting is run at beside a release without it, Hz/s,
+#: and the bursts a cell there. The first the two-loop receiver follows; at the
+#: second it settles few.
+RELEASE_RATES = ("29.4", "100")
+RELEASE_BURSTS = 20
+#: Short starts a cell, and how long each runs, s.
+RELEASE_STARTS = 200
+RELEASE_START_S = 3
 LOSS_SWEEP = DATA / "loss_sweep.txt"
 # Where and on what the full sweeps ran: `--sweep` writes it, the report
 # names it, so a regenerated report carries its machine and commit.
 SWEEP_PROVENANCE = DATA / "sweep_provenance.txt"
 PULLIN_WINDOWS = DATA / "pullin_windows.txt"
 ROOT = repo_root(__file__)
+#: Every run's own output, by a hash of its command, which is its first line.
+RUNS = build_dir(__file__) / "validation-runs"
 HARNESS = exe(
     build_dir(__file__) / "native/validation/validate_async_dsss_receiver_lock"
 )
@@ -116,6 +145,13 @@ REFINE_HARNESS = exe(
     build_dir(__file__)
     / "native/validation/validate_async_dsss_receiver_refine"
 )
+RATE_HARNESS = exe(
+    build_dir(__file__) / "native/validation/validate_async_dsss_receiver_rate"
+)
+RELEASE_HARNESS = exe(
+    build_dir(__file__)
+    / "native/validation/validate_async_dsss_receiver_release"
+)
 #: Section 2.4's gated run: false seeds given by hand, one after another.
 NOISE_ARGS = ["--check", "--noise-only", "--emit"]
 #: And its other side: a real signal at the 4 dB floor, given by hand.
@@ -124,6 +160,13 @@ SIGNAL_ARGS = ["--check", "--signal-rates", "--emit"]
 NOISE_DWELLS = 96_000
 NOISE_RATES = DATA / "noise_rates.txt"
 NOISE_SEARCH = DATA / "noise_search.txt"
+#: The noise the receiver tracks, and the real signals that show the count
+#: sees `locked`: seeds a carrier and link. The search on the raw link runs
+#: at about a tenth the speed, so on fewer streams.
+NOISE_TRACK = DATA / "noise_track.txt"
+TRACK_SEEDS = 50_000
+TRACK_SIGNALS = 200
+RAW_STREAMS = 4
 #: The fewest tests a carrier at which 1.8 times the pfa would be rejected
 #: with room: the committed run makes about 117,000 (#4042).
 SEARCH_TESTS = 100_000
@@ -153,6 +196,45 @@ NOISE_PROVENANCE = DATA / "noise_search_provenance.txt"
 HOLD = DATA / "hold.txt"
 HOLD_PROVENANCE = DATA / "hold_provenance.txt"
 HOLD_DRAWS = 100
+#: Section 2.14's run, a line a cell, and the machine and commit it ran on.
+LEAVES = DATA / "leaves.txt"
+LEAVES_PROVENANCE = DATA / "leaves_provenance.txt"
+#: The harness's cases, and the draws a carrier, Es/N0 and link of each.
+LEAVES_DRAWS = {
+    "other": 40, "same": 20, "held-phase": 20, "code": 2, "steady": 1,
+}  # fmt: skip
+#: The draws a cell run a second time, in calls of a second.
+LEAVES_TWIN = {"other": 2, "same": 2, "code": 1}
+#: The fewest draws a row's limit is asserted on.
+LEAVES_LEAST = {"other": 300, "same": 150, "code": 8, "steady": 4}
+#: The random events' draws, their control's, and the fewest stretches: a draw
+#: has seven, one after each event and the first.
+EVENTS_DRAWS = 112
+EVENTS_CONTROL = 28
+EVENTS_LEAST = 7 * EVENTS_DRAWS
+#: Section 2.16's run, a line an event and Es/N0, and the machine and commit.
+EVENTS = DATA / "events.txt"
+EVENTS_PROVENANCE = DATA / "events_provenance.txt"
+#: The harness's LV_RUN: its inverted runs are of this many symbols.
+EVENTS_RUN = 32
+#: Section 2.13's runs at the steepest rate a second-order loop is given: the
+#: starts a carrier, and the machine and commit they ran on.
+RATE = DATA / "rate.txt"
+RATE_PROVENANCE = DATA / "rate_provenance.txt"
+RATE_DRAWS = 600
+#: Starts a carrier from the receiver's own search, and past either limit.
+RATE_SEARCH_DRAWS = 1200
+RATE_PAST_DRAWS = 200
+#: A minute over the peak of the raw link's steepest pass: draws a cell, and
+#: with the loop's rate taken away.
+PASS_DRAWS = 60
+PASS_NO_RATE_DRAWS = 10
+#: The harness's START_S: a start has its flags up this long after the
+#: hand-over.
+RATE_START_S = 2.0
+#: DP_ASYNC_DSSS_RX_CAR_SLOPE (async_dsss_receiver_core.h); the harness's
+#: --check holds the run to the header's own.
+RATE_SLOPE = 0.8
 #: The scenes, a cut this long after the hand-over each: plain, the point's
 #: ramp (11 Hz/s) and the most the chip rate may be off the carrier's ratio
 #: (415.1-B-1 table 4-2, 0.01 chips/s), either sign.
@@ -206,16 +288,19 @@ Blocks = dict[str, Rows]
 
 #: Columns kept as text: the dropout's per-length hold profile is a bit
 #: string, which float() would read as a 60-digit number.
-_TEXT = {"held"}
+_TEXT = {"held", "start"}
 
 
-def _run(args: list[str], harness: Path = HARNESS) -> str:
+def _run(
+    args: list[str], harness: Path = HARNESS, passing: bool = True
+) -> str:
     """Run a harness; its stdout, or a hard failure that says why.
 
     A missing binary, or a run whose own assertions failed, is a failure
     rather than a skip: this report has no measurement of its own, and a
     skipped or half-run one is indistinguishable from a passing one in a
-    log. `make build` builds both.
+    log. `make build` builds both. A trial at too few errors to show the
+    loss's limit fails that limit, and is read all the same: `passing` False.
     """
     if not harness.exists():
         raise SystemExit(
@@ -223,10 +308,18 @@ def _run(args: list[str], harness: Path = HARNESS) -> str:
             f"-- run `make build` first. Every number in this report is the "
             f"C harnesses'."
         )
-    run = subprocess.run(
-        [str(harness), *args], capture_output=True, text=True, check=False
+    cmd = [str(harness), *args]
+    run = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    # One failure stops a sweep that ran for an hour: what each run printed
+    # is kept, whatever it says.
+    RUNS.mkdir(exist_ok=True)
+    name = hashlib.sha256(" ".join(cmd).encode()).hexdigest()[:16]
+    (RUNS / f"{name}.txt").write_text(
+        f"$ {' '.join(cmd)}\n# exit {run.returncode}\n{run.stdout}"
+        f"# stderr\n{run.stderr}",
+        encoding="utf-8",
     )
-    if run.returncode != 0:
+    if run.returncode != 0 and (passing or not run.stdout):
         raise SystemExit(
             f"async_dsss_receiver: `{harness.name} {' '.join(args)}` failed "
             f"(exit {run.returncode}):\n{run.stderr[-2000:]}"
@@ -349,16 +442,16 @@ def _ber_sweep() -> Blocks:
     return blocks
 
 
-def _ber_rates() -> Rows:
-    if not BER_RATES.exists():
+def _ber_rates(path: Path = BER_RATES) -> Rows:
+    if not path.exists():
         raise SystemExit(
-            "async_dsss_receiver: data/ber_rates.txt is missing -- run this "
-            "validator with --sweep-ber"
+            f"async_dsss_receiver: data/{path.name} is missing -- run "
+            "`make validate-async-receiver-certify`"
         )
     return _with_kinds(
         _blocks(
-            BER_RATES.read_text(encoding="utf-8"),
-            "data/ber_rates.txt",
+            path.read_text(encoding="utf-8"),
+            f"data/{path.name}",
             ("ber", "split"),
         )
     )
@@ -403,8 +496,153 @@ def _rate_span(k: int, n: int) -> str:
     return f"{lo:.3%} to {hi:.3%}"
 
 
-def section_noise(ns: Rows, nr: Rows, sr: Rows) -> None:
+def _link(r: dict[str, float | str]) -> str:
+    """A noise row's carrier and link, for a table's cell or a limit."""
+    raw = ", not pre-compensated" if float(r["raw"]) else ""
+    return f"{float(r['fc_ghz']):.1f} GHz{raw}"
+
+
+def _none_in(n: float) -> float:
+    """The most a rate can be, 95%, when `n` of something showed none."""
+    return -math.log(0.05) / n
+
+
+def _tracked(rows: Rows, signal: int) -> Rows:
+    return [r for r in rows if int(float(r["signal"])) == signal]
+
+
+def _section_track(ns: Rows, tr: Rows) -> None:
+    """Section 2.4's last part: does `locked` come up on noise?"""
+    R.md("#### 2.4.1 `locked` on noise")
+    R.md()
+    R.md(
+        "`locked` must not come up on noise, ever (#3143). It can only "
+        "while the receiver tracks, and the fine check lets so few "
+        "false seeds through that the search alone gives next to no time on "
+        "noise. So a third run lets nearly every false seed through: the "
+        "check's "
+        "false-alarm rate is raised to all but one in a million once the "
+        "receiver is built, where nothing but that decision reads it, and "
+        "all else is the receiver a user gets, its 0.3 s hold time and its "
+        "new search included. Each seed has a drawn code phase, a Doppler "
+        "drawn over the whole searched range and noise of its own, and is "
+        "followed until the receiver lets go by itself. The flags are read "
+        "every 0.19 ms, less than a code period. The control is the same loop "
+        "and count "
+        "with a real signal at the 4 dB floor under each seed, in runs of "
+        "its own, so none of its time is in the noise's "
+        "(`validate_async_dsss_receiver_refine --track-noise`, "
+        "`data/noise_track.txt`):"
+    )
+    R.md()
+    flags = ("code", "carrier", "timing", "symbol", "demod")
+    R.table(
+        [
+            "receiver",
+            "seeds",
+            "refused still",
+            "tracked",
+            "a track",
+            *[f"`{f}` came up" for f in flags],
+            "most tests up at once",
+            "`locked` came up",
+        ],
+        [
+            [
+                _link(r) + (", a real signal" if signal else ""),
+                f"{int(r['seeds']):,}",
+                f"{int(r['refused']):,}",
+                f"{float(r['tracked_s']):,.0f} s",
+                f"{float(r['shortest_s']):.2f} to "
+                f"{float(r['longest_s']):.2f} s",
+                *[f"{int(r[f'{f}_rises']):,}" for f in flags],
+                f"{int(r['most_up'])} of 4",
+                f"**{int(r['locked_rises']):,}**",
+            ]
+            for signal in (0, 1)
+            for r in _tracked(tr, signal)
+        ],
+    )
+    R.md()
+    noise = _tracked(tr, 0)
+    secs = sum(float(r["tracked_s"]) for r in noise)
+    least = min(float(r["tracked_s"]) for r in noise)
+    rose = sum(int(r["locked_rises"]) for r in noise)
+    code = sum(int(r["code_rises"]) for r in noise)
+    tracks = sum(int(r["tracks"]) for r in noise)
+    R.md(
+        f"`locked` came up {rose} times in {secs:,.0f} s of tracked noise. "
+        + (
+            f"None in that long shows at most {600 * _none_in(secs):.3f} in "
+            "600 s of tracking noise (95%, all four cases together), and "
+            f"{600 * _none_in(least):.1f} for one case alone. "
+            if rose == 0
+            else ""
+        )
+        + "With and without pre-compensation, a carrier's runs draw the "
+        "same noise and code phases, and only the Doppler differs. "
+        "`symbol` and `demod` are one test under two names."
+    )
+    R.md()
+    R.md(
+        f"The `code` flag alone came up {code} times, {600 * code / secs:.1f} "
+        "in 600 s of tracked noise. That is above the limit for a flag "
+        "alone, a 1 in 100 chance in 600 s, and is open in "
+        "[doppler#3143](https://github.com/doppler-dsp/doppler/issues/3143)."
+    )
+    R.md()
+    R.md(
+        "How often the receiver tracks noise by itself is the search's to say:"
+    )
+    R.md()
+    cells = sorted({(float(r["raw"]), float(r["fc_ghz"])) for r in ns})
+    table = []
+    for raw, fc in cells:
+        rs = [
+            r for r in ns if (float(r["raw"]), float(r["fc_ghz"])) == (raw, fc)
+        ]
+        t = sum(float(r["secs"]) for r in rs)
+        n = sum(int(r["seeds"]) - int(r["open"]) for r in rs)
+        k = sum(int(r["fine"]) for r in rs)
+        most = 600 * n / t * wilson(k, n)[1]
+        table.append(
+            [
+                _link(rs[0]),
+                f"{t:,.0f} s",
+                f"{n}",
+                f"{k}",
+                f"{sum(float(r['tracked_s']) for r in rs):.1f} s",
+                f"{most:.2f}",
+                f"**{sum(int(r['locked_rises']) for r in rs)}**",
+                f"{most * _none_in(tracks):.1e}" if rose == 0 else "",
+            ]
+        )
+    R.table(
+        [
+            "receiver",
+            "noise searched",
+            "false seeds",
+            "passed the check",
+            "tracked",
+            "tracks in 600 s, at most",
+            "`locked` came up",
+            "`locked` in 600 s of noise, at most",
+        ],
+        table,
+    )
+    R.md()
+    R.md(
+        "This second table's own tracked time is too short to say anything "
+        "of `locked` alone. Its last column is the most tracks 600 s of "
+        "noise can give, times the most a track can give by the first table "
+        "(each at 95%)."
+    )
+    R.md()
+
+
+def section_noise(ns: Rows, nr: Rows, sr: Rows, tr: Rows) -> None:
     """Section 2.4: what a false detection does to the receiver."""
+    every, ns = ns, [r for r in ns if not float(r["raw"])]
     R.md("### 2.4 False detections: noise alone")
     R.md()
     R.md(
@@ -552,16 +790,13 @@ def section_noise(ns: Rows, nr: Rows, sr: Rows) -> None:
     R.md()
     R.md(
         "**What it does not.** How often a signal weaker than the design "
-        "C/N0 is refused is not measured. Whether the lock flags declare on "
-        "noise "
-        "while such a hand-over is tracked is not measured: their false-lock "
-        "limit needs the lock budget, which waits on the owner "
-        "(doppler#3143, doppler#3157). A receiver built with `refine` false, "
-        "or at a configuration with no fine hand-over (m = 4), tracks its "
+        "C/N0 is refused is not measured. A receiver built with `refine` "
+        "false, or at a configuration with no fine hand-over, tracks its "
         "seed unconfirmed. And this noise is white: a self-jammer or another "
         "code's sidelobe is not in it."
     )
     R.md()
+    _section_track(every, tr)
 
 
 #: The loss harness's stages, in the order they compose, and what each adds.
@@ -575,8 +810,8 @@ LOSS_STAGES = (
 )
 
 
-def section_rates(rows: Rows) -> None:
-    """Section 2.6's points again, at the other certified capture rate."""
+def section_rates(rows: Rows, raw: Rows) -> None:
+    """Section 2.6's points again: the other capture rate, the raw link."""
     R.md("#### At the other capture rate (`data/ber_rates.txt`)")
     R.md()
     R.md(
@@ -586,6 +821,20 @@ def section_rates(rows: Rows) -> None:
         "is inside the loss beside it. Held to the same limit (section 4)."
     )
     R.md()
+    _rates_table(rows)
+    R.md("#### Without pre-compensation (`data/ber_raw.txt`)")
+    R.md()
+    R.md(
+        "The same points and error count on the raw link's receiver, at both "
+        "capture rates: the offset uniform over what the link has at its "
+        "carrier, on its way to zero as fast as an overhead pass's moves. "
+        "Held to the same limit."
+    )
+    R.md()
+    _rates_table(raw)
+
+
+def _rates_table(rows: Rows) -> None:
     R.table(
         [
             "capture",
@@ -990,6 +1239,191 @@ def section_hold(rows: Rows) -> None:
     R.md()
 
 
+#: Section 2.14's rows, as the harness names them.
+LEAVES_WHAT = {
+    "other": "another signal, {} after the first",
+    "same": "the same signal, back after {}",
+    "code": "no data for {}, after data",
+    "code-first": "no data for {}, from the arrival",
+    "steady": "a steady signal for {}",
+    "held-phase": "another signal at once, on the held code phase and half "
+    "the symbol rate off",
+}
+
+
+def _ms(t: float) -> str:
+    return "none" if not math.isfinite(t) else f"{t:,.0f} ms"
+
+
+#: Section 2.16's rows, as the harness names them. `-out` is the stretch
+#: outside the range, before the first signal is back.
+EVENTS_WHAT = {
+    "start": "the first signal",
+    "fade": "gone for 5 ms to 1.5 s, and back",
+    "partial": "2 to 20 dB weaker for up to 2 s",
+    "flicker": "on and off for 2 s, every 10 to 400 ms",
+    "swap": "another signal, at once or up to 0.6 s later",
+    "pull-in": "back for up to 1.2 s and gone again",
+    "twice": "two short losses close together",
+    "far-out": "another signal, outside the range",
+    "far": "the first one again, after that",
+}
+
+
+def section_events(rows: Rows, total: dict[str, float | str]) -> None:
+    """Section 2.16: what a user sees as signals come and go at random."""
+    R.md("### 2.16 Signals that come and go at random (`data/events.txt`)")
+    R.md()
+    R.md(
+        f"{int(total['draws'])} draws of six events each, in random order and "
+        "at random lengths, each followed by 4 s of steady signal. Two "
+        "emitters, each with its own code phase, Doppler, rate and data; "
+        "2.2 and 2.8 GHz pre-compensated at 4, 10 and 18 dB, and 2.8 GHz at "
+        "10 dB without. A signal never steps in frequency: carrier and code "
+        "change together, because it is another one, or the same one back. "
+        "Run on "
+        + EVENTS_PROVENANCE.read_text(encoding="utf-8").strip()
+        + ", by `make validate-async-receiver-events`."
+    )
+    R.md()
+
+    def three(r: dict[str, float | str], k: str) -> str:
+        return ", ".join(
+            _ms(float(r[f"{k}_{q}"])) for q in ("med", "p95", "max")
+        )
+
+    R.table(
+        [
+            "what happens", "Es/N0", "times",
+            "`locked` for good after: median, 95%, longest", "not by the end",
+            "`locked` up with no signal: median, 95%, longest",
+            "up off the signal there, longest",
+            "went up or down with none; with one",
+            "the last, after its end; its start",
+            "with an inverted run", "until", "too few symbols to see one",
+        ],
+        [
+            [
+                EVENTS_WHAT[str(r["event"])],
+                f"{float(r['esn0_db']):.0f} dB",
+                f"{int(r['n'])}",
+                three(r, "back_ms") if int(r["never"]) < int(r["n"]) else "",
+                f"{int(r['never'])}",
+                three(r, "quiet_ms") if int(r["quiets"]) else "",
+                _ms(float(r["other_ms_max"])),
+                f"{int(r['quiet_turns'])}; {int(r['turns'])}",
+                f"{_ms(float(r['quiet_last_ms']))}; {_ms(float(r['last_ms']))}",  # noqa: E501
+                f"{int(r['inverted'])}",
+                _ms(float(r["inverted_ms_max"])) if int(r["inverted"]) else "",
+                f"{int(r['few_sym'])}",
+            ]
+            for r in rows
+        ],
+    )  # fmt: skip
+    R.md()
+    R.md(
+        "These are what to expect, and nothing is asserted on them. The "
+        "times count from the start of the steady signal, or of the signal "
+        "outside the range. `locked` goes down once after a signal ends and "
+        "up once after one starts, and more than that is it going up and "
+        "down on the way. An inverted run is 32 symbols of which 16 or more "
+        "are wrong, with `locked` and `polarity_known` both up, in the "
+        "steady signal. It counts the symbols of a `locked` that is still "
+        "up from the signal before, which are not the new one's data; "
+        "section 2.14 counts only those with `locked` on the signal there. "
+        f"In {int(total['quiets']):,} stretches with no signal the receiver "
+        f"let go in {int(total['released'])}, at most "
+        f"{_ms(float(total['release_ms']))} after the signal's end, and the "
+        "longest it held on to is "
+        f"{_ms(float(total['kept_ms']))} long. After it let go it was "
+        f"watched on noise for {float(total['noise_s']):.0f} s in all. A "
+        "silence that begins while the receiver is searching is not in those: "
+        "[section 2.4.1](#241-locked-on-noise) counts the locks on noise "
+        "during the search."
+    )
+    R.md()
+
+
+def section_leaves(rows: Rows, cuts: Rows) -> None:
+    """Section 2.14: the signal goes, and another or the same one comes."""
+    R.md("### 2.14 The signal leaves (`data/leaves.txt`)")
+    R.md()
+    R.md(
+        "`Ccsds415Receiver` as it comes: it holds on for 0.3 s and then "
+        "searches again. Both carriers and both links, with and without "
+        "pre-compensation, each at its steepest Doppler rate where the run "
+        "is short enough to stay in range, and the code always moves with "
+        "the carrier. Another signal is drawn afresh in code phase, Doppler, "
+        "symbol phase and data. `locked` means on the signal that is there: "
+        "carrier within 100 Hz and code within a chip, kept for 0.2 s, and "
+        "the times count from the arrival, or from the data's return. "
+        "Inverted means a run of 32 symbols with 16 or more of them wrong. "
+        "Run on " + LEAVES_PROVENANCE.read_text(encoding="utf-8").strip() + "."
+    )
+    R.md()
+    R.table(
+        [
+            "what happens", "Es/N0", "draws", "ends `locked`",
+            "`locked` after, median", "worst", "longest false `locked`",
+            "let go",
+            "inverted, `locked`", "and `polarity_known`",
+            "`locked` up with no signal: median, longest",
+            "went up or down with none; with one", "the last, after",
+            "seconds on noise", "`locked` on noise",
+        ],
+        [
+            [
+                LEAVES_WHAT[str(r["case"])].format(f"{float(r['t_s']):g} s"),
+                f"{float(r['esn0_db']):.0f} dB",
+                f"{int(r['draws'])}",
+                f"{int(r['ends_on'])}",
+                _ms(float(r["median_ms"])),
+                _ms(float(r["worst_ms"])),
+                _ms(float(r["false_ms"])),
+                f"{int(r['let_go'])}",
+                f"{int(r['inverted_locked'])}",
+                f"{int(r['inverted_known'])}",
+                f"{_ms(float(r['quiet_med_ms']))}, "
+                f"{_ms(float(r['quiet_max_ms']))}"
+                if int(r["quiets"])
+                else "",
+                f"{int(r['quiet_turns'])}; {int(r['turns'])}",
+                _ms(float(r["last_ms"])),
+                f"{float(r['noise_s']):.0f}" if int(r["quiets"]) else "",
+                f"{int(r['noise_locks'])}" if int(r["released"]) else "",
+            ]
+            for r in rows
+        ],
+    )  # fmt: skip
+    R.md(
+        "`Let go` and the two inverted columns count draws. The next two say "
+        "what `locked` did while the signal went and the next one came: for "
+        "how long it stayed up with nothing there, and how often it went up "
+        "or down in all the draws, where one time each way is normal. The "
+        "last two are the time watched after the receiver let go and before "
+        "a signal came, and how often `locked` came up in it, which fails. "
+        "The symbols right after a loss "
+        "can be inverted under `locked`, and `polarity_known` says so: it is "
+        "0 until a code-only window has been read since the symbol lock came "
+        "back. The last rows are the known limit, and nothing is claimed of "
+        "them: the new signal has to land within a chip of the held code "
+        "phase, before the old one is let go. The symbol lock flag can then "
+        "come up again and again on the wrong carrier, and each time the "
+        "release clock starts from 0. These rows are watched for 30 s and "
+        "the others for 5 s; a `worst` of none is a draw that was not "
+        "`locked` on the new signal by then. The worst is the longest of "
+        "these draws, not a bound."
+    )
+    R.md()
+    R.md(
+        f"{int(cuts[0]['draws'])} of the draws gave a second receiver the "
+        "same input in calls of a second and not of 4,096 samples. "
+        f"{int(cuts[0]['same'])} of them gave the same symbols, byte for "
+        "byte, and ended in the same state at the same sample."
+    )
+    R.md()
+
+
 #: The point's capture rate, samples a second.
 FS_IN = 11.0e6
 #: The lock harness's stories: each one's carrier, Hz.
@@ -999,61 +1433,63 @@ EPOCH_STORIES = {
     "lifecycle-10db-lo": 2.2e9,
     "lifecycle-4db-lo": 2.2e9,
 }
-#: A close is placed to a hundredth of a chip, the count to one epoch.
+#: The code NCO's phase is on its sample to a hundredth of a chip, the count of
+#: epochs to one.
 EPOCH_CHIP = 0.01
 EPOCH_COUNT = 1.0
 
 
-def epoch_closes(path: Path, fc: float, moved: float = 0.0) -> dict:
-    """How far one capture's code epochs close from where they should.
+def code_phases(path: Path, fc: float, moved: float = 0.0) -> dict:
+    """How far one capture's code phases are from where they should be.
 
-    A close is the wrap of the receiver's own code NCO. The emitter's code
-    phase at that instant is its truth at the block's start run on at its
-    chip rate; what the receiver's own error (``err.code_chip``) does not
-    account for is the close's misplacing. The receiver's code reads half an
-    input sample low (the header, ``<prefix>.phase.code``). ``moved`` puts
-    every close that many chips late: the case the limit rejects.
+    ``rx.phase.code`` is the receiver's own code NCO on the record's input
+    sample, once a code period while it tracks. The emitter's code phase on
+    that sample is its truth at the block's start run on at its chip rate; what
+    the receiver's own error (``err.code_chip``) does not account for is the
+    record's misplacing: a sample is 0.28 of a chip. The receiver's code reads
+    half an input sample low (the header, ``<prefix>.phase.code``). ``moved``
+    puts every record that many chips late: the case the limit rejects.
     """
     cap = read_capture(path, index=True)
     chip = fc * 31.0 / (221.0 * 96.0)
-    number = cap["rx.epoch.n"][1]
-    at = cap["rx.epoch.t"][0] + cap["rx.epoch.t"][1] + moved * FS_IN / chip
+    closed, number = cap["rx.epoch.n"]
+    at, own = cap["rx.phase.code"]
+    at = at.astype(np.float64)
     block, code = cap["truth.code"]
     k = np.clip(np.searchsorted(block, at, "right") - 1, 0, None)
     rate = chip * (1.0 + cap["truth.hz"][1][k] / fc)
-    phase = code[k] + (at - block[k]) / FS_IN * rate - 0.5 * chip / FS_IN
-    off = (phase + 511.5) % 1023.0 - 511.5
-    off = off + np.interp(at, *cap["err.code_chip"])
-    # Tracking in this block and in the one before: the closes of the block
-    # that hands over are the refine's and the tracker's both.
-    when, state = cap["rx.state"]
-    j = np.searchsorted(when, at, "right") - 1
-    live = (state[np.clip(j, 0, None)] == 2) & (
-        state[np.clip(j - 1, 0, None)] == 2
-    )
+    truth = code[k] + (at - block[k]) / FS_IN * rate - 0.5 * chip / FS_IN
+    err_at, err = cap["err.code_chip"]
+    off = own + moved - truth - np.interp(at, err_at, err)
+    off = (off + 511.5) % 1023.0 - 511.5
+    # Between two blocks that both have an error: the loops ran in between.
+    j = np.searchsorted(err_at, at, "right")
+    inside = (j > 0) & (j < len(err_at))
+    j = np.clip(j, 1, len(err_at) - 1)
+    live = inside & (err_at[j] - err_at[j - 1] <= np.diff(block).max())
     return {
         "tracked": int(live.sum()),
         "placed": int((live & np.isfinite(off)).sum()),
         "worst": float(np.max(np.abs(off[live]))),
         "last": float(number[-1]),
-        "elapsed": float(at[-1] / FS_IN * chip / 1023.0),
+        "elapsed": float(closed[-1] / FS_IN * chip / 1023.0),
         "steps": sorted({int(x) for x in np.diff(number)}),
     }
 
 
 def epoch_rows() -> Rows:
-    """The four stories' closes, and the first one's moved half a chip."""
+    """The four stories' phases, and the first one's moved half a chip."""
     with tempfile.TemporaryDirectory() as tmp:
         _run(["--telemetry", tmp, "--emit"])
         rows = [
             {"story": s, "moved": 0.0}
-            | epoch_closes(Path(tmp) / f"{s}.tlm", fc)
+            | code_phases(Path(tmp) / f"{s}.tlm", fc)
             for s, fc in EPOCH_STORIES.items()
         ]
         s, fc = next(iter(EPOCH_STORIES.items()))
         rows.append(
             {"story": s, "moved": 0.5}
-            | epoch_closes(Path(tmp) / f"{s}.tlm", fc, moved=0.5)
+            | code_phases(Path(tmp) / f"{s}.tlm", fc, moved=0.5)
         )
     return rows
 
@@ -1065,12 +1501,14 @@ def section_epoch(rows: Rows) -> None:
     R.md(
         "Four captures of one emitter's life, noise, arrival, three fades "
         "and departure (`validate_async_dsss_receiver_lock --telemetry DIR "
-        "--emit`, 2.6 s each). While the receiver tracks, `.epoch.t` says "
-        "where each code period closed. The table compares that with where "
-        "the emitter's own code period ended, less the code error the "
-        "receiver has at that instant. The count is `.epoch.n` at the end, "
+        "--emit`, 2.6 s each). While the receiver tracks, `.phase.code` is "
+        "its code NCO's phase on the record's own input sample, once a code "
+        "period. The table compares that with the emitter's code phase on "
+        "the same sample, less the code error the receiver has there. A "
+        "record one sample off would read 0.28 of a chip or more. The count "
+        "is `.epoch.n` at the end, "
         "against the time gone by in nominal code periods. The last row is "
-        "the first capture with every close moved half a chip. What each "
+        "the first capture with every phase moved half a chip. What each "
         "probe shows is drawn in the "
         "[measurements](../../../../../../docs/design/"
         "async-dsss-receiver-measurements.md"
@@ -1080,7 +1518,7 @@ def section_epoch(rows: Rows) -> None:
     R.table(
         [
             "story",
-            "closes while tracking",
+            "phases while tracking",
             "placed",
             "furthest off, chips",
             "last number",
@@ -1100,6 +1538,189 @@ def section_epoch(rows: Rows) -> None:
             ]
             for r in rows
         ],
+    )
+    R.md()
+
+
+def _release_text() -> str:
+    if not RELEASE.exists():
+        raise SystemExit(
+            "async_dsss_receiver: data/release.txt is missing -- run `make "
+            "validate-async-receiver-certify`"
+        )
+    return RELEASE.read_text(encoding="utf-8")
+
+
+def _more(r: dict[str, float | str]) -> tuple[float, float, float]:
+    """How many times the release's errors a symbol, and the 99% interval.
+
+    Over the symbols each scored, which differ by under a percent.
+    Two counts of rare errors, taken as independent. The draws are the same,
+    so where the errors are the noise's own the interval is too wide.
+    """
+    new, old = float(r["new_errors"]), float(r["old_errors"])
+    if not (new and old):
+        return math.nan, math.nan, math.nan
+    ratio = (new / float(r["new_scored"])) / (old / float(r["old_scored"]))
+    half = math.exp(Z99 * math.sqrt(1.0 / new + 1.0 / old))
+    return ratio, ratio / half, ratio * half
+
+
+@functools.cache
+def _lock_s() -> float:
+    """The time `locked` is due in, s: the point's, as the harness says."""
+    out = _run(["limits", "--emit"], RATE_HARNESS)
+    rows = _blocks(out, "the rate harness's `limits`", ("limits",))["limits"]
+    return float(rows[0]["lock_s"])
+
+
+def _later_ms(b: Blocks) -> dict[float, float]:
+    """The most a start may be later than the release's, ms, by carrier."""
+    return {float(r["fc_ghz"]): float(r["later_ms"]) for r in b["later"]}
+
+
+def _later_block(name: str) -> str:
+    """How much later than the release's this receiver's loops settle.
+
+    The release's demodulator has a carrier loop that this tree's has not:
+    its bandwidth and damping are read from the release's own header, and the
+    rate harness works out the rest from the loops as they are built.
+    """
+    path = "native/inc/doppler/async_dsss_receiver/async_dsss_receiver_core.h"
+    header = subprocess.run(
+        ["git", "show", f"{name}:{path}"],
+        capture_output=True, text=True, check=True, cwd=ROOT,
+    ).stdout  # fmt: skip
+    loop = []
+    for key in ("BN_CARRIER", "ZETA"):
+        full = f"DP_ASYNC_DSSS_RX_DEMOD_{key}"
+        got = re.findall(rf"^#define {full} (\S+)$", header, re.M)
+        if len(got) != 1:
+            raise SystemExit(
+                f"async_dsss_receiver: {name} has no `#define {full}`, so "
+                "how much later a start may lock is not known"
+            )
+        loop += got
+    out = _run(["later", *loop, "--emit"], RATE_HARNESS)
+    return "# later\n" + "\n".join(_join([out])["later"]) + "\n"
+
+
+def section_release(b: Blocks) -> None:
+    """Section 2.15: the points and the starts on a release as well."""
+    said = RELEASE_PROVENANCE.read_text(encoding="utf-8").strip()
+    name = said.rsplit(" ", 1)[1]
+    R.md(f"### 2.15 Against {name} (`data/release.txt`)")
+    R.md()
+    R.md(
+        f"The error-rate harness and the pull-in harness as {name} had them, "
+        "built from its tag, beside this tree's. A seed is the same signal "
+        "and noise on both. Errors are counted over the bursts that settled "
+        "and did not slip on either, every symbol of them, and compared a "
+        "symbol scored. Run on "
+        f"{said}, by `make validate-async-receiver-certify`."
+    )
+    R.md()
+    R.md(
+        f"{name} has one receiver for both links, so the raw rows compare it "
+        "with the raw setting, whose offsets are drawn over the raw span: "
+        "the noise is the same, the offset is not. These rows are measured "
+        "and nothing is asserted on them."
+    )
+    R.md()
+
+    def both(r: dict[str, float | str], k: str) -> str:
+        return f"{int(r['new_' + k])}, {int(r['old_' + k])}"
+
+    R.table(
+        [
+            "link",
+            "Doppler rate",
+            "capture",
+            "carrier",
+            "Es/N0",
+            "bursts",
+            f"settled: now, {name}",
+            "slipped",
+            "errors",
+            "times as many (99% interval)",
+        ],
+        [
+            [
+                str(r["link"]),
+                f"{float(r['rate_hz_s']):g} Hz/s",
+                f"{float(r['fs_msps']):.0f} MSa/s",
+                f"{float(r['fc_ghz']):.1f} GHz",
+                f"{float(r['esn0_db']):.0f} dB",
+                f"{int(r['bursts'])}",
+                both(r, "settled"),
+                both(r, "slipped"),
+                both(r, "errors"),
+                "{:.3f} ({:.3f} to {:.3f})".format(*_more(r))
+                if min(float(r["new_errors"]), float(r["old_errors"])) >= 100
+                else "too few",
+            ]
+            for r in b["bursts"]
+        ],
+    )
+    R.md()
+    R.md(
+        f"**Time to `locked`**, {RELEASE_STARTS} starts a cell of "
+        f"{RELEASE_START_S} s, from the signal's first sample. `later by` is "
+        "the one to read: each start is compared with itself on the other "
+        "receiver, and this is the median of those differences, with its 99% "
+        "interval (bootstrap). The last two columns are each receiver's own "
+        "median and 95%. They can lie tens of milliseconds apart where "
+        "`later by` is 0: the starts are spread widely, and some "
+        "come a little sooner and some a little later, so another start is in "
+        "the middle. A start not locked in its run counts as the latest."
+    )
+    R.md()
+    R.table(
+        [
+            "carrier",
+            "Es/N0",
+            "Doppler rate",
+            f"locked: now, {name}",
+            "later by, start by start",
+            "median, 95%: now",
+            name,
+        ],
+        [
+            [
+                f"{float(r['fc_ghz']):.1f} GHz",
+                f"{float(r['esn0_db']):.0f} dB",
+                f"{float(r['rate_hz_s']):g} Hz/s",
+                f"{both(r, 'locked')} of {int(r['starts'])}",
+                f"{float(r['diff_ms']):.0f} ms "
+                f"({float(r['diff_lo']):.0f} to {float(r['diff_hi']):.0f})",
+                f"{float(r['new_med_ms']):.0f}, "
+                f"{float(r['new_p95_ms']):.0f} ms",
+                f"{float(r['old_med_ms']):.0f}, "
+                f"{float(r['old_p95_ms']):.0f} ms",
+            ]
+            for r in b["starts"]
+        ],
+    )
+    R.md()
+    R.md(
+        "A start may be later by what this receiver's loops take to settle "
+        f"beyond {name}'s: "
+        + " and ".join(
+            f"{v:.1f} ms at {fc:g} GHz" for fc, v in _later_ms(b).items()
+        )
+        + ". This limit was computed after these starts had been read, and is "
+        "tighter than the 100 ms the run was started with."
+    )
+    R.md()
+    R.md(
+        "The comparison's failing case is this tree at 4 dB against "
+        f"{name} at 10 dB, the same starts: "
+        + ", ".join(
+            f"{float(r['diff_ms']):.0f} ms later ({float(r['fc_ghz']):.1f} "
+            f"GHz, {float(r['rate_hz_s']):g} Hz/s)"
+            for r in b["control"]
+        )
+        + "."
     )
     R.md()
 
@@ -1461,8 +2082,8 @@ def section_object() -> None:
         "C/N0 the true one. The dropout (section 2.3) and the error rate "
         "(section 2.6) run there. The loss harness (section 2.7) still runs "
         "at the retired 3.069 Mcps point, two samples a chip and 2,700 "
-        "sym/s, until it moves. **BPSK only**: m = 4 and 8 are accepted by "
-        "the object and not certified here (the owner's scope, 2026-10-19)."
+        "sym/s, until it moves. **BPSK only**: the receiver refuses every "
+        "other order (doppler#4159)."
     )
     R.md()
     R.md(
@@ -1482,7 +2103,7 @@ def section_object() -> None:
                 "`_test_symbol_lock_detector_symbol_by_symbol`",
             ],
             [
-                "both flags down for longer than `lost_confirm_s` -> lost; "
+                "both flags down for longer than `fade_hold_s` -> lost; "
                 "not a sample early, not a call late",
                 "`_test_lost_after_switch_off`",
             ],
@@ -1544,9 +2165,10 @@ def section_object() -> None:
                 "one draw each, both locks up within 1.2 s of 0.3 s",
             ],
             [
-                "with no fine hand-over (`m` other than 2) the seed is "
+                "with no fine hand-over (a seed error past what the "
+                "refine covers) the seed is "
                 "tracked without being confirmed",
-                "`_test_fine_hands_over` (its M = 4 row)",
+                "`_test_fine_hands_over` (its row with no fine estimate)",
             ],
             [
                 "a hand-off that never locks is released, on time",
@@ -1556,6 +2178,17 @@ def section_object() -> None:
                 "`reacquire` releases on symbol lock alone, back to searching",
                 "`_test_reacquire_is_symbol_lock_alone`, "
                 "`_test_reacquire_after_switch_off`",
+            ],
+            [
+                "`Ccsds415Receiver` holds on for 0.3 s and searches again; "
+                "at 0 it never lets go, and the pool keeps its own rule",
+                "`_test_the_ccsds415_view_is_the_point`, "
+                "`test_the_default_lets_go_and_zero_does_not`",
+            ],
+            [
+                "a lost symbol lock takes `polarity_known` down, and only a "
+                "window wholly after the lock's return brings it back",
+                "`_test_reference_a_loss_takes_the_sign_down`",
             ],
             [
                 "a refined Doppler at or past fs/2 is refused at the "
@@ -1602,12 +2235,29 @@ def section_object() -> None:
                 "`_test_differential_does_not_change_the_symbols`",
             ],
             [
-                "telemetry's `.epoch.n` and `.epoch.t` name each code period "
-                "and where it closed: on the nominal period while it "
-                "searches, on the despreader's own code after; the pair "
-                "comes last in its group; a probe attached changes no symbol",
+                "telemetry's `.epoch.n` numbers each code period on the "
+                "sample that closed it: on the nominal period while it "
+                "searches, on the despreader's own code after",
                 "`_test_tlm_epoch_axis`; against the emitter's truth, "
                 "section 2.12",
+            ],
+            [
+                "a telemetry record is on the input sample of its event, the "
+                "same however the input is cut into blocks",
+                "`_test_tlm_part_places`, `_test_tlm_life_places`, "
+                "`_test_tlm_refine_places`; against the emitter's truth, "
+                "section 2.12",
+            ],
+            [
+                "and that place does not drift: ten minutes of tracking on, "
+                "each record is on the same sample",
+                "`_test_tlm_places_do_not_drift`",
+            ],
+            [
+                "a probe attached changes no symbol, no flag and no state, "
+                "through a search, a refine, tracking, a coast and a "
+                "release, nor does attaching or detaching in mid-track",
+                "`_test_telemetry_moves_no_output`",
             ],
             [
                 "a new receiver's search asks for four threads "
@@ -1618,13 +2268,26 @@ def section_object() -> None:
                 "`_test_search_threads_default`, "
                 "`_test_threads_change_nothing_but_cost`",
             ],
+            [
+                "the hand-over's fine estimate, where it searches chirp "
+                "rates, runs on the count `set_threads()` asked for, and the "
+                "symbols are the same",
+                "`_test_fine_estimate_takes_the_threads`; the estimator's "
+                "own report, section 2.12, for the search",
+            ],
         ],
     )
     R.md()
 
 
 def characterise(
-    d: Blocks, sw: Blocks, bsw: Blocks, ns: Rows, nr: Rows, sr: Rows
+    d: Blocks,
+    sw: Blocks,
+    bsw: Blocks,
+    ns: Rows,
+    nr: Rows,
+    sr: Rows,
+    tr: Rows,
 ) -> None:
     R.md("## 2. Characterisation")
     R.md()
@@ -1696,15 +2359,17 @@ def characterise(
     )
     R.md()
 
-    section_noise(ns, nr, sr)
+    section_noise(ns, nr, sr, tr)
 
     R.md("### 2.5 The full sweep (`data/sweep.txt`)")
     R.md()
     R.md(
         "The dropout over more draws, committed and rendered, never re-run "
         "on a push: up to twenty settled draws a carrier and Es/N0, at 10 "
-        "and 4 dB, from at most forty tried. Printed, not asserted "
-        "(doppler#3157)."
+        "and 4 dB, from at most forty tried. One draw's return varies by "
+        "tens of milliseconds, so read section 2.3's against the last two "
+        "columns, whose times are from the signal's return. Printed, not "
+        "asserted (doppler#3157)."
     )
     R.md()
     rows = []
@@ -1715,6 +2380,10 @@ def characterise(
             ]
             ok = [r for r in dr if r["settled"]]
             drops = [float(r["drop_ms"]) for r in ok if r["drop_ms"] >= 0]
+            backs = [
+                [float(r[f"back_{ms}_ms"]) for r in ok if r[f"fell_{ms}"]]
+                for ms in (50, 200)
+            ]
             rows.append(
                 [
                     f"{fc:.1f} GHz",
@@ -1726,6 +2395,12 @@ def characterise(
                         else "--"
                     ),
                     f"{sum(1 for r in ok if r['drop_ms'] < 0)}",
+                    *(
+                        f"{statistics.fmean(b):.1f} / {max(b):.1f} ms"
+                        if b and min(b) >= 0
+                        else "--"
+                        for b in backs
+                    ),
                 ]
             )
     R.table(
@@ -1735,6 +2410,8 @@ def characterise(
             "draws settled",
             "lock falls after a loss, median / worst",
             "held through the watch",
+            "back after 50 ms out, mean / worst",
+            "back after 200 ms out, mean / worst",
         ],
         rows,
     )
@@ -2027,9 +2704,16 @@ def limits(
     rates: Rows,
     hits: Rows,
     search: Rows,
+    track: Rows,
     hold: Rows,
+    leaves: Rows,
+    cuts: Rows,
     other: Rows,
     epochs: Rows,
+    rate: Blocks,
+    raw: Rows,
+    against: Blocks,
+    total: dict[str, float | str],
 ) -> None:
     R.md("## 4. Limits — claims a caller may rely on")
     R.md()
@@ -2040,7 +2724,7 @@ def limits(
         "(415.1-B-1 section 7.4.1); the dropout time and "
         "the decoding time wait on the owner, and their rows are printed "
         "(doppler#3157); what a false detection does is asserted below, and "
-        "the lock flags on noise wait on the lock budget (doppler#3143). "
+        "so is that `locked` never comes up on noise (doppler#3143). "
         "The error rate below is at 415.1-B-1, held to the BPSK bound and "
         "to within 1 dB of it, on the data symbols. The run on every push "
         "holds the 4 dB floor at both carriers to it; at 7 dB and 2.8 GHz it "
@@ -2052,6 +2736,11 @@ def limits(
         "The confidence is each point's own, not all of them together."
     )
     R.md()
+    R.limit(
+        all(_takes_only_bpsk(c) for c in _BPSK_ONLY),
+        "[BPSK only] `AsyncDsssReceiver` and `DsssReceiver` build at m = 2, "
+        "and refuse m = 4 and m = 8 with a ValueError that names the value",
+    )
     # Noise alone: false seeds given one after another, so the gate has
     # hundreds of them in seconds where the search makes one a minute.
     refused = [r for r in noise if int(r["ho_src"]) == 0]
@@ -2079,13 +2768,44 @@ def limits(
     )
     # The harness holds the same test to the receiver's own pfa, and shows
     # that it rejects 1.8 times it on as many tests.
-    for fc in sorted({float(r["fc_ghz"]) for r in search}):
-        m, k = _false_alarms([r for r in search if float(r["fc_ghz"]) == fc])
+    for link, fc in sorted({(r["raw"], r["fc_ghz"]) for r in search}):
+        cell = [r for r in search if (r["raw"], r["fc_ghz"]) == (link, fc)]
+        m, k = _false_alarms(cell)
         R.limit(
             m >= SEARCH_TESTS and wilson(k, m)[0] <= FINE_PFA,
-            f"[{fc:.1f} GHz, noise alone] the search declares on {k} of "
+            f"[{_link(cell[0])}, noise alone] the search declares on {k} of "
             f"{m:,} tests: not shown to exceed the {FINE_PFA:.1%} it is "
             f"configured for ({_rate_span(k, m)}, 95%; section 2.4)",
+        )
+        rose = sum(int(r["locked_rises"]) for r in cell)
+        secs = sum(float(r["secs"]) for r in cell)
+        R.limit(
+            rose == 0,
+            f"[{_link(cell[0])}, noise alone] `locked` came up {rose} times "
+            f"in {secs:,.0f} s of the receiver's own search on noise "
+            "(section 2.4)",
+        )
+    # `locked` on noise: zero, and no other number (#3143). The same count
+    # has to see it on a signal, and a single flag on noise, or it watched
+    # nothing.
+    for r in _tracked(track, 0):
+        seeds, secs = int(r["seeds"]), float(r["tracked_s"])
+        rose, held = int(r["locked_rises"]), int(r["held"])
+        R.limit(
+            seeds == TRACK_SEEDS
+            and int(r["tracks"]) + int(r["refused"]) == seeds
+            and rose == held == 0
+            and int(r["code_rises"]) > 0,
+            f"[{_link(r)}, tracking noise] `locked` came up {rose} times in "
+            f"{secs:,.0f} s over {int(r['tracks']):,} false seeds it "
+            f"tracked, and the receiver let all but {held} go (section 2.4)",
+        )
+    for r in _tracked(track, 1):
+        seeds, seen = int(r["seeds"]), int(r["with_lock"])
+        R.limit(
+            seeds == TRACK_SIGNALS and seen > 0,
+            f"[{_link(r)}, the control] the same count sees `locked` come up "
+            f"on {seen} of {seeds} real signals (section 2.4)",
         )
     # A regression check, named for what it is: the committed run is not
     # shown to exceed the design. One cell a sum, the count before #3293,
@@ -2121,6 +2841,108 @@ def limits(
         rx.coherent_bins > 1 and default == min(4, rx.threads),
         "a receiver nobody set a count on searches on four threads, or on "
         "every core of a machine with fewer (#4037)",
+    )
+    # The third order: built by default, its start inside the loop's budget
+    # wherever the refine leaves the rate out.
+    left = [r for r in d["refine"] if r["rates"] == 1]
+    R.limit(
+        len(left) == 3
+        and all(r["order"] == 3 and r["sum"] <= 1.0 for r in d["refine"])
+        and all(r["rates"] > 1 for r in d["refine"] if r not in left),
+        f"the carrier loop is third order in all {len(d['refine'])} designs "
+        "of `data/refine.csv`, and where the refine leaves the rate out, "
+        f"{len(left)} of them, what it leaves is at most "
+        f"{max(r['sum'] for r in left):.2f} of what the loop can start from "
+        "(#4130)",
+    )
+    whole = Ccsds415Receiver(
+        np.asarray(Gold().generate(1023), np.uint8),
+        carrier_freq_hz=2.8e9,
+        precompensated=False,
+    )
+    R.limit(
+        whole.coherent_bins < rx.coherent_bins,
+        "precompensated=False builds for the whole Doppler of a pass: its "
+        f"search sums {whole.coherent_bins} code periods coherently, against "
+        f"{rx.coherent_bins}",
+    )
+    # The steepest rate a second-order loop is given: it starts and holds
+    # there, the slope the limit counts on is there, and past it create()
+    # says what to do.
+    for start, most, how in (
+        ("pool", RATE_DRAWS, "with a refine"),
+        ("search", RATE_SEARCH_DRAWS, "with none, from the search alone"),
+    ):
+        got = [r for r in rate["hold"] if r["start"] == start]
+        n, *bad = _rate_sum(
+            got, "draws", "starts_lost", "slipped", "flag_down"
+        )
+        kept = min(float(r["shortest_hold_s"]) for r in got)
+        R.limit(
+            n >= 2 * most and bad == [0, 0, 0],
+            f"at the steepest `doppler_rate` a second-order carrier loop is "
+            f"given {how}, at the 4 dB floor, {n} starts all lock, slip "
+            f"nowhere and "
+            f"keep every flag for {kept:.0f} s (at most "
+            f"{1 - 0.05 ** (1 / n):.2%} of such runs would not, 95%; "
+            "section 2.13)",
+        )
+    least = min(float(r["slope"]) for r in rate["slope"])
+    R.limit(
+        least >= RATE_SLOPE,
+        f"the carrier detector's slope is {least:.2f} of the loop's design "
+        f"or more, and that limit counts on {RATE_SLOPE:g}",
+    )
+    n, lost = _rate_sum(rate["third"], "draws", "starts_lost")
+    R.limit(
+        n >= 900 and lost == 0,
+        f"a third-order start on the steepest rate the refine leaves out "
+        f"locks: none of {n} lost, with up to "
+        f"{max(float(r['start_share']) for r in rate['third']):.2f} of the "
+        "loop's start budget used",
+    )
+    cells = _pass_cells(rate["pass"])
+    good = {c: at for c, at in cells.items() if c[0] == "refine"}
+    n, *bad = _rate_sum(
+        [r for at in good.values() for r in at],
+        "draws",
+        "late",
+        "slipped",
+        "flag_down",
+    )
+    # A row of the control is one draw, and each has to have failed.
+    ctl = [r for c, at in cells.items() if c[0] != "refine" for r in at]
+    R.limit(
+        len(good) == 4
+        and all(
+            _rate_sum(at, "draws")[0] >= PASS_DRAWS for at in good.values()
+        )
+        and bad == [0, 0, 0]
+        and len(ctl) == 4 * PASS_NO_RATE_DRAWS
+        and all(
+            int(r["draws"]) == 1
+            and int(r["late"]) + int(r["slipped"]) + int(r["flag_down"]) > 0
+            for r in ctl
+        ),
+        f"without pre-compensation, over the peak of the steepest pass, "
+        f"{n} runs of a minute at 4 and 10 dB are all `locked` within "
+        f"{_lock_s():g} s and stay so to the end with no slip, "
+        f"{PASS_DRAWS} a cell; with the loop's rate taken away none of "
+        f"{len(ctl)} is",
+    )
+    try:
+        Ccsds415Receiver(
+            np.asarray(Gold().generate(1023), np.uint8),
+            refine=False,
+            precompensated=False,
+        )
+        said = ""
+    except ValueError as e:
+        said = str(e)
+    R.limit(
+        "turn refine on" in said,
+        "precompensated=False with refine off is refused, and the error says "
+        "to turn refine on",
     )
     # The error rate at 415.1: what the harness asserts, read from the row
     # it asserted -- valid, not below the bound, and no burst handed over
@@ -2189,6 +3011,60 @@ def limits(
         f"{len(ctl)} (#4086)",
     )
 
+    # The signal goes: from the committed run.
+    for case, what in (
+        ("other", "another signal arrives, and every draw ends `locked` on"),
+        ("same", "the same signal returns, and every draw ends `locked` on"),
+    ):
+        got = [r for r in leaves if r["case"] == case]
+        n = sum(int(r["draws"]) for r in got)
+        R.limit(
+            all(int(r["draws"]) >= LEAVES_LEAST[case] // 2 for r in got)
+            and n > 0
+            and n == sum(int(r["ends_on"]) for r in got),
+            f"[415.1-B-1, 4 and 10 dB, both links] {what} it: {n} draws",
+        )
+    for case, what in (
+        ("code", "a stretch with no data, up to 60 s, is never let go"),
+        ("steady", "a steady signal is never let go in 600 s, at 4 dB"),
+    ):
+        got = [r for r in leaves if str(r["case"]).startswith(case)]
+        n = sum(int(r["draws"]) for r in got)
+        R.limit(
+            n >= LEAVES_LEAST[case]
+            and n == sum(int(r["ends_on"]) for r in got)
+            and not any(int(r["let_go"]) for r in got),
+            f"[415.1-B-1, both links] {what}: {n} draws",
+        )
+    # On noise alone: after the receiver let go, before a signal came.
+    n = sum(int(r["released"]) for r in leaves)
+    R.limit(
+        n > 0 and not any(int(r["noise_locks"]) for r in leaves),
+        "[415.1-B-1] once the receiver has let go and nothing is there, "
+        f"`locked` does not come up: {n} times, "
+        f"{sum(float(r['noise_s']) for r in leaves):.0f} s",
+    )
+    # The count sees an inverted run when there is one: under `locked` alone
+    # there are some.
+    known, seen = (
+        sum(int(r[k]) for r in leaves if r["case"] != "held-phase")
+        for k in ("inverted_known", "inverted_locked")
+    )
+    R.limit(
+        known == 0 and seen > 0,
+        "[415.1-B-1] no run of symbols is inverted while `locked` and "
+        f"`polarity_known` are both up ({seen} draws have one under `locked` "
+        "alone)",
+    )
+
+    n, same = int(cuts[0]["draws"]), int(cuts[0]["same"])
+    R.limit(
+        n >= 100 and same == n,
+        "[415.1-B-1] a signal that leaves, returns or carries no data gives "
+        f"the same symbols and the same release in calls of a second: {same} "
+        f"of {n} draws, byte for byte",
+    )
+
     # The telemetry's code epochs, against the emitter's truth.
     good, bad = epochs[:-1], epochs[-1]
     R.limit(
@@ -2197,14 +3073,14 @@ def limits(
             r["placed"] == r["tracked"] > 0 and r["worst"] <= EPOCH_CHIP
             for r in good
         ),
-        f"[415.1-B-1, 4 and 10 dB, both carriers] every code epoch the "
-        f"telemetry closes while tracking is within {EPOCH_CHIP:g} chip of "
-        f"the receiver's code against the emitter's",
+        f"[415.1-B-1, 4 and 10 dB, both carriers] the code phase on "
+        f"every telemetry record while tracking is within {EPOCH_CHIP:g} chip "
+        f"of the receiver's code against the emitter's",
     )
     R.limit(
         bad["worst"] > EPOCH_CHIP,
-        f"[2.8 GHz 10 dB] and the limit rejects closes {bad['moved']:g} "
-        f"chip late",
+        f"[2.8 GHz 10 dB] and the limit rejects phases {bad['moved']:g} "
+        f"chip off",
     )
     R.limit(
         all(abs(r["last"] - r["elapsed"]) <= EPOCH_COUNT for r in good),
@@ -2228,10 +3104,15 @@ def limits(
         f"every point: at most {float(top['data_loss_hi_db']):.2f} dB, at "
         f"{float(top['fc_ghz']):.1f} GHz and {float(top['esn0_db']):.0f} dB",
     )
-    # The other capture rates, held to every condition the 11 MSa/s points
-    # are, and to being all there.
-    for fs in OTHER_FS:
-        at = [r for r in other if float(r["fs_msps"]) == float(fs)]
+    # The other capture rates and the raw link, held to every condition the
+    # 11 MSa/s points are, and to being all there.
+    for where, fs, rows in [
+        (f"in a {fs} MSa/s capture", fs, other) for fs in OTHER_FS
+    ] + [
+        (f"without pre-compensation in a {fs} MSa/s capture", fs, raw)
+        for fs in ("11", *OTHER_FS)
+    ]:
+        at = [r for r in rows if float(r["fs_msps"]) == float(fs)]
         want = {(float(fc), float(es)) for fc, es in BER_POINTS}
         high = max((float(r["data_loss_hi_db"]) for r in at), default=math.nan)
         R.limit(
@@ -2245,12 +3126,257 @@ def limits(
                 and float(r["data_loss_hi_db"]) <= LOSS_LIMIT_DB
                 for r in at
             ),
-            f"[the committed sweep in a {fs} MSa/s capture, {len(at)} points] "
+            f"[the committed sweep {where}, {len(at)} points] "
             f"on data symbols the receiver is within {LOSS_LIMIT_DB:.0f} dB "
             f"of the BPSK bound at every point, at most {high:.2f} dB "
             f"at 99% confidence, and "
             "every burst settles and ends aligned",
         )
+    name = RELEASE_PROVENANCE.read_text(encoding="utf-8").split()[-1]
+    at = [r for r in against["bursts"] if r["link"] != "raw"]
+    most = max((_more(r)[0] for r in at), default=math.nan)
+    R.limit(
+        len(at) == len(BER_POINTS) * (1 + len(OTHER_FS))
+        and all(
+            _more(r)[1] <= 1.0
+            and float(r["old_errors"]) >= LOSS_ERRORS
+            and int(r["new_settled"]) == int(r["bursts"])
+            and int(r["new_slipped"]) == 0
+            for r in at
+        ),
+        f"[{len(at)} points, the same draws as {name}] no more errors a "
+        f"symbol than {name} at any point, at 99% confidence: {most:.3f} "
+        "times as many at the most, where "
+        f"{math.exp(Z99 * math.sqrt(2 / BER_ERRORS)):.3f} would be seen at "
+        f"{BER_ERRORS:,} errors on each, with every burst settled and none "
+        "slipped",
+    )
+    late = max(
+        (float(r["diff_ms"]) for r in against["starts"]), default=math.nan
+    )
+    most_ms = _later_ms(against)
+    over = min(
+        (float(r["diff_lo"]) for r in against["control"]), default=math.nan
+    )
+    R.limit(
+        len(against["starts"]) == 8
+        and all(
+            int(r["starts"]) >= RELEASE_STARTS
+            and float(r["diff_hi"]) <= most_ms[float(r["fc_ghz"])]
+            for r in against["starts"]
+        )
+        and len(against["control"]) == 4
+        and all(
+            float(r["diff_lo"]) > most_ms[float(r["fc_ghz"])]
+            for r in against["control"]
+        ),
+        f"[{len(against['starts'])} cells of {RELEASE_STARTS} starts, the "
+        f"same draws as {name}] the median start has `locked` at most "
+        + " and ".join(f"{v:.1f} ms ({fc:g} GHz)" for fc, v in most_ms.items())
+        + f" later than on {name}, at 99% confidence, what this receiver's "
+        "loops take to settle beyond that one's: "
+        f"{late:.0f} ms at the most. With 6 dB less signal than {name} is "
+        "given it is over that in every cell, at least "
+        f"{over:.0f} ms",
+    )
+    R.limit(
+        int(total["draws"]) >= EVENTS_DRAWS
+        and int(total["stretches"]) >= EVENTS_LEAST
+        and int(total["failed"]) == int(total["noise_locks"]) == 0
+        and float(total["noise_s"]) > 0.0
+        and int(total["control_failed"]) > 0,
+        f"[415.1-B-1, 4 to 18 dB] signals that come and go at random: all "
+        f"{int(total['stretches'])} steady stretches of "
+        f"{int(total['draws'])} draws end `locked` on the signal that is "
+        "there, or not `locked` where it is outside the range, and once let "
+        "go `locked` does not come up on noise. With nothing let go "
+        f"{int(total['control_failed'])} of {int(total['control'])} do not",
+    )
+
+
+def _rate_cells(rows: Rows) -> dict[tuple[str, int], Rows]:
+    """The shards' rows of `data/rate.txt`, by carrier and Es/N0."""
+    cells: dict[tuple[str, int], Rows] = {}
+    for r in rows:
+        key = f"{float(r['fc_ghz']):.1f}", int(r["esn0_db"])
+        cells.setdefault(key, []).append(r)
+    return cells
+
+
+def _rate_sum(rows: Rows, *keys: str) -> list[int]:
+    return [sum(int(r[k]) for r in rows) for k in keys]
+
+
+def section_rate(hold: Rows, past: Rows, slope: Rows, third: Rows) -> None:
+    """Section 2.13: the steepest rate, for either order of the loop."""
+    R.md("### 2.13 The steepest Doppler rate (`data/rate.txt`)")
+    R.md()
+    R.md(
+        "`validate_async_dsss_receiver_rate` runs the 415.1-B-1 receiver on "
+        "an emitter that keeps moving: seeded at the truth and through its "
+        "own refine, or with no refine, from its own search on a carrier "
+        "anywhere in the span. The search's Doppler is older and coarser, so "
+        "that limit is half the other. "
+        "A receiver of a pool, or one with no refine, has a second-order "
+        "carrier loop, and create() refuses it a rate over "
+        "`dp_async_dsss_receiver_max_doppler_rate()`. These runs are at that "
+        "limit, at the 4 dB floor, and past it, where a flag gives first with "
+        "a refine and the start without one. A start has all five flags up "
+        "within "
+        f"{RATE_START_S:g} s; a slip is a half turn of the carrier after "
+        "that. Run on "
+        + RATE_PROVENANCE.read_text(encoding="utf-8").strip()
+        + "."
+    )
+    R.md()
+    names = {"pool": "the refine", "search": "the search alone"}
+    runs: dict[tuple[str, float], Rows] = {}
+    for r in hold + past:
+        key = str(r["start"]), float(r["of_limit"])
+        runs.setdefault(key, []).append(r)
+    table = []
+    for (start, of), (fc, es), rows in (
+        (key, *cell)
+        for key in sorted(runs)
+        for cell in _rate_cells(runs[key]).items()
+    ):
+        n, lost, slip, flag = _rate_sum(
+            rows, "draws", "starts_lost", "slipped", "flag_down"
+        )
+        table.append(
+            [
+                names[start],
+                f"{fc} GHz",
+                f"{es} dB",
+                f"{float(rows[0]['rate_hz_s']):.1f} Hz/s",
+                f"{of:.1f}",
+                f"{lost} of {n}",
+                f"{slip}",
+                f"{flag}",
+                f"{max(float(r['latest_lock_s']) for r in rows):.2f} s",
+                f"{min(float(r['shortest_hold_s']) for r in rows):.1f} s",
+            ]
+        )
+    R.table(
+        [
+            "started by",
+            "carrier",
+            "Es/N0",
+            "rate",
+            "of its limit",
+            "starts lost",
+            "slipped",
+            "a flag down",
+            "latest lock",
+            "held at least",
+        ],
+        table,
+    )
+    R.md(
+        "The limit counts on a detector slope of 0.8 of the one the loop is "
+        "designed for. The slope read from the angle the loop rests at:"
+    )
+    R.md()
+    R.table(
+        ["carrier", "Es/N0", "runs", "slope, least and most of the means"],
+        [
+            [
+                f"{fc} GHz",
+                f"{es} dB",
+                f"{_rate_sum(rows, 'draws')[0]}",
+                f"{min(float(r['slope']) for r in rows):.3f} to "
+                f"{max(float(r['slope']) for r in rows):.3f}",
+            ]
+            for (fc, es), rows in _rate_cells(slope).items()
+        ],
+    )
+    R.md(
+        "With a refine the loop is third order and has no such limit. What "
+        "it can fail on is its start, where the refine leaves the rate out. "
+        "These starts are at the steepest rate for which it does:"
+    )
+    R.md()
+    R.table(
+        [
+            "carrier",
+            "Es/N0",
+            "rate",
+            "of the start budget",
+            "starts lost",
+            "latest lock",
+        ],
+        [
+            [
+                f"{fc} GHz",
+                f"{es} dB",
+                f"{float(rows[0]['rate_hz_s']):.1f} Hz/s",
+                f"{float(rows[0]['start_share']):.2f}",
+                "{1} of {0}".format(*_rate_sum(rows, "draws", "starts_lost")),
+                f"{max(float(r['latest_lock_s']) for r in rows):.2f} s",
+            ]
+            for (fc, es), rows in _rate_cells(third).items()
+        ],
+    )
+
+
+def _pass_cells(rows: Rows) -> dict[tuple[str, int, float], Rows]:
+    """A pass's rows by where the loop's rate is from, Es/N0 and carrier."""
+    cells: dict[tuple[str, int, float], Rows] = {}
+    for r in rows:
+        key = str(r["rate_from"]), int(r["esn0_db"]), float(r["fc_ghz"])
+        cells.setdefault(key, []).append(r)
+    return dict(sorted(cells.items(), key=lambda c: (c[0][0] == "none", c[0])))
+
+
+def section_pass(rows: Rows) -> None:
+    """The rest of section 2.13: the raw link on its steepest pass."""
+    R.md("#### Over the peak of a pass, without pre-compensation")
+    R.md()
+    R.md(
+        "The receiver the raw link gets, `Ccsds415Receiver` with "
+        "`precompensated=False`, from its own search, on the pass model's "
+        "steepest pass: the lowest altitude, overhead, with the Earth's "
+        "rotation against it. It hears a minute, the largest rate in the "
+        "middle. The code phase and the frame's start are drawn. In the last "
+        "rows the rate the refine measured is taken from the carrier loop at "
+        "every hand-over. 11 MSa/s."
+    )
+    R.md()
+    table = []
+    for (given, es, fc), at in _pass_cells(rows).items():
+        n, late, slip, down = _rate_sum(
+            at, "draws", "late", "slipped", "flag_down"
+        )
+        some = n > late
+        table.append(
+            [
+                "the refine's" if given == "refine" else "taken away",
+                f"{fc:.1f} GHz",
+                f"{es} dB",
+                f"{float(at[0]['peak_hz_s']):,.0f} Hz/s",
+                f"{n}",
+                f"{late}",
+                f"{slip}",
+                f"{down}",
+                f"{max(float(r['latest_lock_s']) for r in at):.2f} s"
+                if some
+                else "none",
+            ]
+        )
+    R.table(
+        [
+            "the loop's rate",
+            "carrier",
+            "Es/N0",
+            "largest rate",
+            "draws",
+            f"not `locked` in {_lock_s():g} s",
+            "slipped",
+            "a flag down after",
+            "latest lock",
+        ],
+        table,
+    )
 
 
 def _takeaways(sw: Blocks, bsw: Blocks) -> list[str]:
@@ -2287,6 +3413,33 @@ def _takeaways(sw: Blocks, bsw: Blocks) -> list[str]:
     ]
 
 
+_BPSK_ONLY = (DsssReceiver, AsyncDsssReceiver)
+
+
+def _takes_only_bpsk(cls: Any) -> bool:
+    """Whether `cls` builds at m = 2 and names 4 and 8 as it refuses them.
+
+    The m = 2 build is the control: without it a point the class refuses for
+    another reason would pass.
+    """
+    code = np.asarray(Gold().generate(1023)).astype(np.uint8)
+    point = {
+        "chip_rate": 3.069e6,
+        "symbol_rate": 2700.0,
+        "sample_rate": 6.138e6,
+    }
+    cls(code, m=2, **point)
+    for m in (4, 8):
+        try:
+            cls(code, m=m, **point)
+        except ValueError as e:
+            if not str(e).startswith(f"m = {m} is not supported yet"):
+                return False
+        else:
+            return False
+    return True
+
+
 def build(write: bool = True) -> Report:
     global R
     R = Report(write=write)
@@ -2306,22 +3459,31 @@ def build(write: bool = True) -> Report:
     )["noise"]
     ns = _noise_data(NOISE_SEARCH, "search_noise")
     nr = _noise_data(NOISE_RATES, "noise_rates")
+    tr = _noise_data(NOISE_TRACK, "track_noise")
     sr = _noise_data(SIGNAL_RATES, "signal_rates")
     signal = _blocks(
         _run(SIGNAL_ARGS, REFINE_HARNESS), "the signal run", ("signal_rates",)
     )["signal_rates"]
+    # The designs alone: no draw, so no time.
+    d.update(
+        _blocks(
+            _run(["--refine", "--draws", "0", "--emit"], PULLIN_HARNESS),
+            "the refine's designs",
+            ("refine",),
+        )
+    )
     sw = _sweep()
     bsw = _ber_sweep()
     lsw = _loss_sweep()
-    rates = _ber_rates()
+    rates, raw = _ber_rates(), _ber_rates(BER_RAW)
     if write:
         _write_csv(d)
     d["ber"] = _with_kinds(d)
     if write:
         _plot_ber(bsw["ber"])
         _plot_loss(bsw["burst"])
-    characterise(d, sw, bsw, ns, nr, sr)
-    section_rates(rates)
+    characterise(d, sw, bsw, ns, nr, sr, tr)
+    section_rates(rates, raw)
     section_loss(lsw)
     section_pullin(_pullin_windows())
     section_speed()
@@ -2329,10 +3491,46 @@ def build(write: bool = True) -> Report:
     section_hits(hits)
     hold = _noise_data(HOLD, "longdrop", "hold")
     section_hold(hold)
+    leaves = _noise_data(LEAVES, "leaves", "leaves")
+    cuts = _noise_data(LEAVES, "cuts", "leaves")
     epochs = epoch_rows()
     section_epoch(epochs)
+    rate = {
+        name: _noise_data(RATE, name, "rate")
+        for name in ("hold", "past", "slope", "third", "pass")
+    }
+    section_rate(rate["hold"], rate["past"], rate["slope"], rate["third"])
+    section_pass(rate["pass"])
+    section_leaves(leaves, cuts)
+    against = _blocks(
+        _release_text(),
+        "data/release.txt",
+        ("bursts", "starts", "control", "later"),
+    )
+    section_release(against)
+    events = _noise_data(EVENTS, "events", "events")
+    total = _noise_data(EVENTS, "total", "events")[0]
+    section_events(events, total)
     review(sw, bsw)
-    limits(d, bsw["ber"], noise, signal, nr, hits, ns, hold, rates, epochs)
+    limits(
+        d,
+        bsw["ber"],
+        noise,
+        signal,
+        nr,
+        hits,
+        ns,
+        tr,
+        hold,
+        leaves,
+        cuts,
+        rates,
+        epochs,
+        rate,
+        raw,
+        against,
+        total,
+    )
     R.executive("AsyncDsssReceiver", _takeaways(sw, bsw))
     R.summary(
         "\n- Raw run: `data/dropout.csv`, `data/ramp.csv`, "
@@ -2353,13 +3551,19 @@ def build(write: bool = True) -> Report:
         "`data/pullin_windows.txt` -- the pull-in harness's `--windows 25` "
         "on the bank as built; "
         "`data/hold.txt` -- the lock harness's `--longdrop`; "
+        "`data/leaves.txt` and `data/events.txt` -- the release harness's "
+        "`--leaves` and `--events`, a line a cell; "
+        "`data/rate.txt` -- the rate harness's `hold`, `search`, `past`, "
+        "`slope` and `third`; "
         "`data/speed_*.json` -- `make bench-levels`' records of the C "
         "benchmark; "
-        "`data/noise_search.txt`, `data/noise_rates.txt` and "
-        "`data/signal_rates.txt` -- the refine harness's `--search-noise`, "
-        "`--noise-only --rates` and `--signal-rates`, run on "
+        "`data/noise_search.txt`, `data/noise_track.txt`, "
+        "`data/noise_rates.txt` and `data/signal_rates.txt` -- the refine "
+        "harness's `--search-noise`, `--track-noise`, `--noise-only "
+        "--rates` and `--signal-rates`, run on "
         + NOISE_PROVENANCE.read_text(encoding="utf-8").strip()
-        + ". "
+        + ". The searches and the rates ran before the tracking did, and "
+        "only the tracking part of the harness was changed in between. "
         + (
             "The full sweeps ran on "
             + SWEEP_PROVENANCE.read_text(encoding="utf-8").strip()
@@ -2370,7 +3574,7 @@ def build(write: bool = True) -> Report:
             + " and ".join(OTHER_FS)
             + " MSa/s capture, on "
             + BER_RATES_PROVENANCE.read_text(encoding="utf-8").strip()
-            + "."
+            + ", with `data/ber_raw.txt`."
             if SWEEP_PROVENANCE.exists()
             else ""
         )
@@ -2379,26 +3583,69 @@ def build(write: bool = True) -> Report:
     return R
 
 
-def _sweep_noise() -> None:
-    # Five runs of one core each, side by side; the two carriers' rows are
-    # one block.
-    rates = ["--noise-only", "--rates", "--emit", "--dwells"]
-    jobs = [["--search-noise", "--emit"]] + [
-        [*rates, str(NOISE_DWELLS), "--fc", fc] for fc in ("2.2", "2.8")
+def _one_block(outs: list[str]) -> str:
+    """Runs of one block, each with its two head lines, as one block."""
+    return outs[0] + "".join(
+        "".join(o.splitlines(keepends=True)[2:]) for o in outs[1:]
+    )
+
+
+def _track_cell(outs: list[str]) -> dict[str, float]:
+    """The shards of one carrier and link, as one row."""
+    rows = [
+        r
+        for o in outs
+        for r in _blocks(o, "a shard of --track-noise", ("track_noise",))[
+            "track_noise"
+        ]
     ]
+    how = {
+        **dict.fromkeys(("fc_ghz", "raw", "signal", "longest_s"), max),
+        "most_up": max,
+        "shortest_s": min,
+    }
+    return {
+        k: round(how.get(k, sum)(float(r[k]) for r in rows), 4)
+        for k in rows[0]
+    }
+
+
+def _sweep_track(run: Any) -> str:
+    """Noise tracked, and the control, a process a shard on every core."""
+    n = 2 * (os.cpu_count() or 1)
+    cells = []
+    for extra, seeds in ((), TRACK_SEEDS), (("--signal",), TRACK_SIGNALS):
+        for raw in (), ("--raw",):
+            for fc in "2.2", "2.8":
+                one = ["--track-noise", "--emit", *extra, *raw, "--fc", fc]
+                one += ["--seeds", str(seeds), "--shard"]
+                cells.append(
+                    _track_cell(run([[*one, f"{i}/{n}"] for i in range(n)]))
+                )
+    rows = [",".join(f"{v:.12g}" for v in c.values()) for c in cells]
+    return "\n".join(["# track_noise", ",".join(cells[0]), *rows]) + "\n"
+
+
+def _sweep_noise() -> None:
+    # Eight runs side by side, then the shards; the carriers' and the links'
+    # rows are one block.
+    both = ("2.2", "2.8")
+    find = ["--search-noise", "--emit"]
+    wide = [*find, "--raw", "--streams", str(RAW_STREAMS)]
+    rates = ["--noise-only", "--rates", "--emit", "--dwells"]
     sig = ["--signal-rates", "--emit", "--dwells", str(SIGNAL_DWELLS)]
-    jobs += [[*sig, "--fc", fc] for fc in ("2.2", "2.8")]
-    with ThreadPoolExecutor(len(jobs)) as pool:
-        found, lo, hi, slo, shi = pool.map(
-            lambda a: _run(a, REFINE_HARNESS), jobs
-        )
-    NOISE_SEARCH.write_text(found, encoding="utf-8")
-    NOISE_RATES.write_text(
-        lo + "".join(hi.splitlines(keepends=True)[2:]), encoding="utf-8"
-    )
-    SIGNAL_RATES.write_text(
-        slo + "".join(shi.splitlines(keepends=True)[2:]), encoding="utf-8"
-    )
+    kinds = (find, wide, [*rates, str(NOISE_DWELLS)], sig)
+    with ThreadPoolExecutor(os.cpu_count() or 1) as pool:
+
+        def run(jobs: list[list[str]]) -> list[str]:
+            return list(pool.map(lambda a: _run(a, REFINE_HARNESS), jobs))
+
+        outs = run([[*kind, "--fc", fc] for kind in kinds for fc in both])
+        track = _sweep_track(run)
+    NOISE_SEARCH.write_text(_one_block(outs[:4]), encoding="utf-8")
+    NOISE_RATES.write_text(_one_block(outs[4:6]), encoding="utf-8")
+    SIGNAL_RATES.write_text(_one_block(outs[6:]), encoding="utf-8")
+    NOISE_TRACK.write_text(track, encoding="utf-8")
     NOISE_PROVENANCE.write_text(run_stamp(ROOT) + "\n", encoding="utf-8")
 
 
@@ -2479,6 +3726,41 @@ def _sweep_hold() -> None:
     HOLD_PROVENANCE.write_text(run_stamp(ROOT) + "\n", encoding="utf-8")
 
 
+def _sweep_rate() -> None:
+    """Section 2.13's starts and holds into data/, a process a shard."""
+    n = 60
+    each = RATE_DRAWS // n
+    jobs = [["hold", str(each), str(1 + i * each), "--emit"] for i in range(n)]
+    jobs += [
+        ["search", "10", str(1 + i), "--emit"]
+        for i in range(0, RATE_SEARCH_DRAWS, 10)
+    ]
+    jobs += [
+        ["past", "10", str(1 + i), "--emit"]
+        for i in range(0, RATE_PAST_DRAWS, 10)
+    ]
+    jobs += [["third", "30", str(1 + i * 30), "--emit"] for i in range(5)]
+    jobs += [["slope", "4", str(1 + 4 * i), "--emit"] for i in range(2)]
+    jobs += [
+        [what, "1", str(1 + i), "--emit"]
+        for what, draws in (
+            ("pass", PASS_DRAWS),
+            ("pass-norate", PASS_NO_RATE_DRAWS),
+        )
+        for i in range(draws)
+    ]
+    with ThreadPoolExecutor(os.cpu_count() or 1) as pool:
+        outs = list(pool.map(lambda a: _run(a, RATE_HARNESS), jobs))
+    RATE.write_text(
+        "".join(
+            "\n".join([f"# {name}", *lines]) + "\n"
+            for name, lines in _join(outs).items()
+        ),
+        encoding="utf-8",
+    )
+    RATE_PROVENANCE.write_text(run_stamp(ROOT) + "\n", encoding="utf-8")
+
+
 def _sweep_ber() -> None:
     """The error-rate sweep into data/: one process a point, and the pool's.
 
@@ -2513,6 +3795,452 @@ def _sweep_ber_rates() -> None:
         outs = list(pool.map(lambda a: _run(a, BER_HARNESS), jobs))
     BER_RATES.write_text(join_rates(outs), encoding="utf-8")
     BER_RATES_PROVENANCE.write_text(run_stamp(ROOT) + "\n", encoding="utf-8")
+
+
+def _sweep_leaves() -> None:
+    """Section 2.14's run into data/, a line a cell of the draws."""
+    cores = os.cpu_count() or 1
+    jobs = [
+        ["--leaves", case, str(n), f"{i}/{shards}"]
+        for case, n in LEAVES_DRAWS.items()
+        for shards in [4 if case == "steady" else 2 * cores]
+        for i in range(shards)
+    ]
+    # The harness itself fails when the calls of a second differ.
+    twins = [
+        ["--leaves", case, str(n), f"{i}/{cores}", "twin"]
+        for case, n in LEAVES_TWIN.items()
+        for i in range(cores)
+    ]
+    with ThreadPoolExecutor(cores) as pool:
+        outs = list(pool.map(lambda a: _run(a, RELEASE_HARNESS), jobs))
+        cut = list(pool.map(lambda a: _run(a, RELEASE_HARNESS), twins))
+    n_cut = sum(
+        x.startswith(tuple(LEAVES_TWIN)) and "," in x
+        for out in cut
+        for x in out.splitlines()
+    )
+    cells: dict[tuple[str, float, float], list[dict[str, str]]] = {}
+    for out in outs:
+        head, *rows = [x.split(",") for x in out.splitlines() if "," in x]
+        for row in rows:
+            r = dict(zip(head, row))
+            key = (r["case"], float(r["t_s"]), float(r["esn0_db"]))
+            cells.setdefault(key, []).append(r)
+    lines = [
+        "# leaves",
+        "case,t_s,esn0_db,draws,ends_on,median_ms,worst_ms,false_ms,let_go,"
+        "inverted_locked,inverted_known,known_sym,known_wrong,"
+        "quiets,released,quiet_med_ms,quiet_max_ms,quiet_turns,turns,last_ms,"
+        "noise_s,noise_locks",
+    ]
+    order = ["other", "same", "code", "code-first", "steady", "held-phase"]
+    for (case, t, es), rs in sorted(
+        cells.items(), key=lambda c: (order.index(c[0][0]), c[0][1:])
+    ):
+        back = sorted(float(r["back_ms"]) for r in rs)
+        n = [
+            sum(int(r[k]) > 0 for r in rs)
+            for k in ("left", "locked_runs", "known_runs")
+        ] + [
+            sum(int(r[k]) for r in rs)
+            for k in ("known_sym", "known_wrong", "quiets", "released")
+        ]
+        quiet = [float(r["quiet_ms"]) for r in rs]
+        lines.append(
+            f"{case},{t:g},{es:g},{len(rs)},"
+            f"{sum(int(r['ends_on']) for r in rs)},"
+            f"{back[len(back) // 2]:.1f},{back[-1]:.1f},"
+            f"{max(float(r['false_run_ms']) for r in rs):.1f},"
+            + ",".join(map(str, n))
+            + f",{statistics.median(quiet):.1f},{max(quiet):.1f},"
+            f"{sum(int(r['quiet_turns']) for r in rs)},"
+            f"{sum(int(r['turns']) for r in rs)},"
+            f"{max(float(r['last_ms']) for r in rs):.1f},"
+            f"{sum(float(r['noise_s']) for r in rs):.1f},"
+            f"{sum(int(r['noise_locks']) for r in rs)}"
+        )
+    lines += ["# cuts", "draws,same", f"{n_cut},{n_cut}"]
+    LEAVES.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    LEAVES_PROVENANCE.write_text(run_stamp(ROOT) + "\n", encoding="utf-8")
+
+
+def _csv(name: str, rows: list[dict[str, object]]) -> str:
+    lines = [",".join(rows[0])]
+    lines += [",".join(str(v) for v in r.values()) for r in rows]
+    return "\n".join([f"# {name}", *lines]) + "\n"
+
+
+def _release_name(harness: Path, base: Path) -> Path:
+    """The same program in the other tree's build."""
+    return base / "native/validation" / harness.name
+
+
+def _burst(args: list[str], harness: Path) -> dict[str, float]:
+    """The row of one `--burst`, by the names a sweep of it prints."""
+    head = _burst_head(harness)
+    row = _run(args, harness).rstrip("\n").split("\n")[-1].split(",")
+    if len(row) != len(head):
+        raise SystemExit(
+            f"async_dsss_receiver: `{harness.name}`: a burst's "
+            f"row has {len(row)} fields, its header {len(head)}"
+        )
+    return {k: float(v) for k, v in zip(head, row)}
+
+
+@functools.cache
+def _burst_head(harness: Path) -> list[str]:
+    point = ["--point", "2.8", "7", "--errors", "1", "--emit"]
+    lines = _run(point, harness, passing=False).split("\n")
+    return lines[lines.index("# burst") + 1].split(",")
+
+
+def _release_cell(new: Rows, old: Rows) -> dict[str, object]:
+    """Bursts of one cell on both versions, over the draws both ran."""
+    pair = {float(r["seed"]): r for r in old}
+    both = [
+        (r, pair[float(r["seed"])]) for r in new if float(r["seed"]) in pair
+    ]
+    out: dict[str, object] = {"bursts": len(both)}
+    for i, name in enumerate(("new", "old")):
+        rows = [p[i] for p in both]
+        out[f"{name}_settled"] = sum(int(r["settled"]) for r in rows)
+        out[f"{name}_slipped"] = sum(int(r["slipped"]) for r in rows)
+        # Only where both have a figure, so the two count the same bits.
+        rows = [
+            p[i]
+            for p in both
+            if all(int(q["settled"]) and not int(q["slipped"]) for q in p)
+        ]
+        out[f"{name}_errors"] = sum(int(r["errors"]) for r in rows)
+        out[f"{name}_scored"] = sum(int(r["scored"]) for r in rows)
+    return out
+
+
+def _starts_cell(new: Rows, old: Rows) -> dict[str, object]:
+    """Short starts of one cell: `locked` when, on both, and the difference.
+
+    A start that has not locked in its run counts as later than any that has.
+    """
+
+    def at(r: dict[str, float | str]) -> float:
+        t = float(r["t_lock_s"])
+        return math.inf if math.isnan(t) else 1e3 * t
+
+    def key(r: dict[str, float | str]) -> float:
+        return float(r["seed"])
+
+    a, b = ([at(r) for r in sorted(rows, key=key)] for rows in (new, old))
+    if sorted(map(key, new)) != sorted(map(key, old)):
+        raise SystemExit("async_dsss_receiver: the two ran different starts")
+    diff = [0.0 if x == y else x - y for x, y in zip(a, b)]
+    rng = random.Random(1)
+    med = sorted(
+        statistics.median(rng.choices(diff, k=len(diff))) for _ in range(1000)
+    )
+    return {
+        "starts": len(diff),
+        **{
+            f"{name}_{k}": v
+            for name, t in (("new", sorted(a)), ("old", sorted(b)))
+            for k, v in (
+                ("locked", sum(x < math.inf for x in t)),
+                ("med_ms", f"{statistics.median(t):.1f}"),
+                ("p95_ms", f"{t[int(0.95 * len(t))]:.1f}"),
+            )
+        },
+        "diff_ms": f"{statistics.median(diff):.1f}",
+        "diff_lo": f"{med[5]:.1f}",
+        "diff_hi": f"{med[994]:.1f}",
+    }
+
+
+def _sweep_certify(base: Path, name: str, errors: int) -> None:
+    """The error-rate points on both links and rates, and on a release.
+
+    `base` is the release's build tree and `name` what the report calls it.
+    A process a point, a process a burst or a shard of starts, on every core.
+    """
+    n = os.cpu_count() or 1
+    size = ["--errors", str(errors), "--emit"]
+    old_ber = _release_name(BER_HARNESS, base)
+    old_pull = _release_name(PULLIN_HARNESS, base)
+    rates = ("11", *OTHER_FS)
+    points = [(fs, *pt) for fs in rates for pt in BER_POINTS]
+    levels = [(fc, es) for fc in ("2.2", "2.8") for es in ("4", "10")]
+    with ThreadPoolExecutor(n) as pool:
+
+        def point(link: list[str], at: tuple[str, ...], h: Path) -> Any:
+            fs, fc, es = at
+            args = [*size, "--point", fc, es, "--fs", fs, *link]
+            return pool.submit(_run, args, h, errors >= LOSS_ERRORS)
+
+        # The longest first, so that none runs on alone at the end.
+        spec = pool.submit(_run, ["--spec-only", "--emit"], BER_HARNESS)
+        pre, raw, old = {}, {}, {}
+        for at in sorted(points, key=lambda p: -float(p[2])):
+            pre[at] = point([], at, BER_HARNESS)
+            raw[at] = point(["--raw"], at, BER_HARNESS)
+            old[at] = point([], at, old_ber)
+        moved = {
+            (rate, fc, es): [
+                [
+                    pool.submit(
+                        _burst,
+                        [*link, "--burst", fc, es, str(k), "--rate",
+                         rate if k % 2 else f"-{rate}"],
+                        h,
+                    )
+                    for k in range(1, RELEASE_BURSTS + 1)
+                ]
+                for link, h in ((["--raw"], BER_HARNESS), ([], old_ber))
+            ]
+            for rate in RELEASE_RATES
+            for fc, es in levels
+        }  # fmt: skip
+        starts = {
+            (fc, es): [
+                [
+                    pool.submit(
+                        _run,
+                        ["--dynamics", "pass", "--fc", fc, "--esn0", es,
+                         "--draws", str(RELEASE_STARTS), "--secs",
+                         str(RELEASE_START_S), "--shard", f"{i}/{n}",
+                         "--emit"],
+                        h,
+                    )
+                    for i in range(n)
+                ]
+                for h in (PULLIN_HARNESS, old_pull)
+            ]
+            for fc, es in levels
+        }  # fmt: skip
+
+    def bursts(run: Any) -> Rows:
+        return _blocks(run.result(), "the bursts", ("burst",))["burst"]
+
+    ber: list[dict[str, object]] = [
+        {
+            "link": "pre-compensated",
+            "rate_hz_s": 11,
+            **dict(zip(("fs_msps", "fc_ghz", "esn0_db"), at)),
+            **_release_cell(bursts(pre[at]), bursts(old[at])),
+        }
+        for at in points
+    ] + [
+        {
+            "link": "raw",
+            "rate_hz_s": rate,
+            **dict(zip(("fs_msps", "fc_ghz", "esn0_db"), ("11", fc, es))),
+            **_release_cell(*([f.result() for f in runs] for runs in both)),
+        }
+        for (rate, fc, es), both in moved.items()
+    ]
+    lock: list[dict[str, object]] = []
+    for (fc, es), both in starts.items():
+        got = [
+            [
+                r
+                for run in runs
+                for r in _blocks(run.result(), "the starts", ())["pullin"]
+            ]
+            for runs in both
+        ]
+        # The sign alternates from draw to draw: one cell for both.
+        for rate in sorted({abs(float(r["rate_hz_s"])) for r in got[0]}):
+            lock.append(
+                {
+                    "fc_ghz": fc,
+                    "esn0_db": es,
+                    "rate_hz_s": f"{rate:g}",
+                    **_starts_cell(
+                        *(
+                            [
+                                r
+                                for r in rows
+                                if abs(float(r["rate_hz_s"])) == rate
+                            ]
+                            for rows in got
+                        )
+                    ),
+                }
+            )
+    # The lock times' control: this tree with 6 dB less signal than the
+    # release is given, start by start.
+    control: list[dict[str, object]] = []
+    for fc in ("2.2", "2.8"):
+        weak, strong = (
+            [
+                r
+                for run in starts[fc, es][i]
+                for r in _blocks(run.result(), "the starts", ())["pullin"]
+            ]
+            for i, es in ((0, "4"), (1, "10"))
+        )
+        for rate in sorted({abs(float(r["rate_hz_s"])) for r in weak}):
+            control.append(
+                {
+                    "fc_ghz": fc,
+                    "rate_hz_s": f"{rate:g}",
+                    **_starts_cell(
+                        *(
+                            [
+                                r
+                                for r in rows
+                                if abs(float(r["rate_hz_s"])) == rate
+                            ]
+                            for rows in (weak, strong)
+                        )
+                    ),
+                }
+            )
+    later = _later_block(name)
+    # Every result is in: now the files and their stamps.
+    stamp = run_stamp(ROOT)
+    BER_SWEEP.write_text(
+        "".join(
+            "\n".join([f"# {block}", *lines]) + "\n"
+            for block, lines in _join(
+                [pre[("11", *pt)].result() for pt in BER_POINTS]
+                + [spec.result()]
+            ).items()
+        ),
+        encoding="utf-8",
+    )
+    BER_RATES.write_text(
+        join_rates([pre[at].result() for at in points if at[0] != "11"]),
+        encoding="utf-8",
+    )
+    BER_RAW.write_text(
+        join_rates([raw[at].result() for at in points]), encoding="utf-8"
+    )
+    RELEASE.write_text(
+        _csv("bursts", ber)
+        + _csv("starts", lock)
+        + _csv("control", control)
+        + later,
+        encoding="utf-8",
+    )
+    for path in (BER_PROVENANCE, BER_RATES_PROVENANCE):
+        path.write_text(stamp + "\n", encoding="utf-8")
+    RELEASE_PROVENANCE.write_text(
+        f"{stamp}; the release is {name}\n", encoding="utf-8"
+    )
+
+
+def _events() -> None:
+    """Section 2.16's random events, and their control, into data/.
+
+    The harness's `--events` draws run a process a shard, and each fails by
+    itself on a stretch that does not end held, or on `locked` coming up on
+    noise (the harness's header has the rule). Then the first EVENTS_CONTROL
+    draws run again with nothing let go, where some stretch has to fail, or
+    the draws could not have shown a receiver that is stuck.
+
+    Raises
+    ------
+    SystemExit
+        On any failing stretch, on fewer than EVENTS_LEAST of them, or on a
+        control with none. Nothing is written then; every shard's own output
+        is in RUNS.
+    """
+    cores = os.cpu_count() or 1
+
+    def rows(draws: int, *off: str) -> list[dict[str, str]]:
+        n = min(draws, 2 * cores)
+        jobs = [["--events", str(draws), f"{i}/{n}", *off] for i in range(n)]
+        with ThreadPoolExecutor(cores) as pool:
+            outs = list(
+                pool.map(lambda a: _run(a, RELEASE_HARNESS, False), jobs)
+            )
+        got: list[dict[str, str]] = []
+        for job, out in zip(jobs, outs):
+            table = [x for x in out.splitlines() if "," in x]
+            mine = list(csv.DictReader(table))
+            # A shard that died is not a shard with nothing to say.
+            if len(mine) < 7 * len(range(int(job[2].split("/")[0]), draws, n)):
+                raise SystemExit(
+                    f"async_dsss_receiver: {' '.join(job)} stopped early"
+                )
+            got += mine
+        return got
+
+    ran = rows(EVENTS_DRAWS)
+    bad = [r for r in ran if r["verdict"] == "FAIL"]
+    for r in bad:
+        print(",".join(r.values()))
+    control = rows(EVENTS_CONTROL, "off")
+    stuck = sum(r["verdict"] == "FAIL" for r in control)
+    total: dict[str, object] = {
+        "draws": EVENTS_DRAWS,
+        "stretches": len(ran),
+        "failed": len(bad),
+        "control": len(control),
+        "control_failed": stuck,
+        **{
+            k: sum(int(r[k]) for r in ran)
+            for k in ("quiets", "released", "noise_locks", "known_sym")
+        },
+        "noise_s": f"{sum(float(r['noise_s']) for r in ran):.1f}",
+        "kept_ms": max(float(r["kept_ms"]) for r in ran),
+        "release_ms": max(float(r["release_ms"]) for r in ran),
+    }
+    print(", ".join(f"{k} {v}" for k, v in total.items()))
+    if bad or not stuck or len(ran) < EVENTS_LEAST:
+        raise SystemExit("async_dsss_receiver: the random events FAILED")
+    order = list(dict.fromkeys(EVENTS_WHAT))
+    cells: dict[tuple[int, float], list[dict[str, str]]] = {}
+    for r in ran:
+        key = (order.index(r["event"]), float(r["esn0_db"]))
+        cells.setdefault(key, []).append(r)
+    EVENTS.write_text(
+        _csv(
+            "events",
+            [_events_cell(order[i], es, rs)
+             for (i, es), rs in sorted(cells.items())],
+        )
+        + _csv("total", [total]),
+        encoding="utf-8",
+    )  # fmt: skip
+    EVENTS_PROVENANCE.write_text(run_stamp(ROOT) + "\n", encoding="utf-8")
+
+
+def _spread(name: str, got: list[float]) -> dict[str, object]:
+    """The median, the 95% and the largest of @p got, or blanks of none."""
+    got = sorted(got)
+    at = [len(got) // 2, math.ceil(0.95 * len(got)) - 1, len(got) - 1]
+    return {
+        f"{name}_{k}": f"{got[i]:.1f}" if got else "nan"
+        for k, i in zip(("med", "p95", "max"), at)
+    }
+
+
+def _events_cell(
+    event: str, es: float, rs: list[dict[str, str]]
+) -> dict[str, object]:
+    """One line of data/events.txt: an event at an Es/N0, over its draws."""
+    back = [1e3 * float(r["back_s"]) for r in rs]
+    known = [int(r["known_sym"]) for r in rs]
+    return {
+        "event": event,
+        "esn0_db": f"{es:g}",
+        "n": len(rs),
+        "never": sum(map(math.isinf, back)),
+        **_spread("back_ms", [t for t in back if math.isfinite(t)]),
+        "quiets": sum(int(r["quiets"]) for r in rs),
+        **_spread(
+            "quiet_ms",
+            [float(r["quiet_ms"]) for r in rs if int(r["quiets"])],
+        ),
+        "other_ms_max": max(float(r["other_ms"]) for r in rs),
+        "quiet_turns": sum(int(r["quiet_turns"]) for r in rs),
+        "turns": sum(int(r["turns"]) for r in rs),
+        "quiet_last_ms": max(float(r["quiet_last_ms"]) for r in rs),
+        "last_ms": max(float(r["last_ms"]) for r in rs),
+        "few_sym": sum(k < EVENTS_RUN for k in known),
+        "inverted": sum(int(r["inverted_runs"]) > 0 for r in rs),
+        "inverted_ms_max": max(float(r["inverted_ms"]) for r in rs),
+    }
 
 
 def join_rates(outs: list[str]) -> str:
@@ -2581,9 +4309,24 @@ def _run_sweeps() -> None:
 
 
 if __name__ == "__main__":
+    if "--events" in sys.argv:
+        sys.argv.remove("--events")
+        _events()
+    if "--sweep-certify" in sys.argv:
+        i = sys.argv.index("--sweep-certify")
+        _sweep_certify(
+            Path(sys.argv[i + 1]), sys.argv[i + 2], int(sys.argv[i + 3])
+        )
+        del sys.argv[i : i + 4]
+    if "--sweep-rate" in sys.argv:
+        sys.argv.remove("--sweep-rate")
+        _sweep_rate()
     if "--sweep-hold" in sys.argv:
         sys.argv.remove("--sweep-hold")
         _sweep_hold()
+    if "--sweep-leaves" in sys.argv:
+        sys.argv.remove("--sweep-leaves")
+        _sweep_leaves()
     if "--sweep-noise" in sys.argv:
         sys.argv.remove("--sweep-noise")
         _sweep_noise()

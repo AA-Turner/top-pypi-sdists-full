@@ -157,6 +157,15 @@ def _costas_order3() -> Any:
     return c
 
 
+def _carrier_nda_order3():
+    """A third-order CarrierNda with a rate and an average set."""
+    o = CarrierNda(0.01, 0.707, 0.0, 4, 2, 2)
+    o.set_order(3, 0.01)
+    o.set_rate_average(50.0)
+    o.norm_rate = 1e-7
+    return o
+
+
 def _burst_despreader_feed(o: Any, seg: NDArray[np.complex64]) -> NDArray[Any]:
     """Despread a block; return the serialized state (no output stream)."""
     o.steps(seg)
@@ -691,6 +700,12 @@ CASES: dict[str, tuple[Callable[[], Any], _Feed]] = {
         lambda: CarrierNda(0.01, 0.707, 0.0, 4, 2, 2),
         lambda o, seg: np.array(o.steps(seg)),
     ),
+    # The third order: its filter travels, and the setters it adds are only
+    # taken there.
+    "CarrierNda (order 3)": (
+        lambda: _carrier_nda_order3(),
+        lambda o, seg: np.array(o.steps(seg)),
+    ),
     "LoopFilter": (
         lambda: LoopFilter(0.01, 0.707, 1.0),
         lambda o, seg: np.array(o.steps(seg.real.astype(np.float64))),
@@ -936,8 +951,8 @@ def test_dll_refused_blob_changes_nothing() -> None:
     """A refused blob changes nothing on the instance that refused it
     (doppler#2092).
 
-    A 4-segment Dll with the symbol aid on and a 49-segment one without it
-    have blobs of the same size (48*45 = 32*64 + 8*14 bytes), so the
+    A 4-segment Dll with the symbol aid on and a 42-segment one without it
+    have blobs of the same size (56*38 = 32*64 + 8*10 bytes), so the
     binding's length check passes and the C restore is what refuses. It used
     to read the whole struct in first and check after, leaving the refusing
     instance with the blob's NULLs for its code and buffers. Asserted on the
@@ -958,8 +973,8 @@ def test_dll_refused_blob_changes_nothing() -> None:
         )
 
     aided = make(4)
-    aided.set_symbol_period(13.5)
-    b, twin = make(49), make(49)
+    aided.set_symbol_period(9.5)
+    b, twin = make(42), make(42)
     x = _stream(4 * 127 * 2, seed=3)
     for o in (aided, b, twin):
         o.steps(x)

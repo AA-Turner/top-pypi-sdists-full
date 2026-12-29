@@ -55,6 +55,8 @@ class RunCount:
     best_effort_aside: int = 0
     #: A finished run's log copies in line or held (`ops.is_after_finish`): counted nowhere else, waited for by nothing.
     after_finish: int = 0
+    #: Big captured outputs in line or held (`ops.is_sent_after_close`): the same, though a write still to deliver.
+    after_close: int = 0
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,7 @@ class _OpFacts:
     #: counted (multipart writes never hold the result), only listed for a caller that waits for every file.
     is_resent_when_run_lands: bool = False
     is_after_finish: bool = False
+    is_sent_after_close: bool = False
 
 
 @dataclass(frozen=True)
@@ -138,6 +141,12 @@ class QueueTally:
                         if field_name in ("pending", "held"):
                             counts.setdefault(facts.run_ref, RunCount()).after_finish += 1
                             queued += field_name == "pending"  # still work for the worker
+                        continue
+                    if facts.is_sent_after_close and field_name in ("pending", "held"):
+                        counts.setdefault(facts.run_ref, RunCount()).after_close += 1
+                        queued += field_name == "pending"
+                        if writes is not None:
+                            writes.append(UnsentWrite(field_name, facts, str(base)))
                         continue
                     if field_name in ("failed", "discarded") and facts.is_final:
                         if facts.blocking and (not facts.is_stale_epoch or _has_floor(facts, min_epochs)):
@@ -240,6 +249,7 @@ class QueueTally:
             _write_epoch_of(op), is_final_letter(op, error), is_stale_epoch_letter(error), bool(op.get(KEY_EXPIRED_KEY)),
             name, anchor, bool(upload) and _is_checkpoint_upload(upload), _get_petname_service(op, ref, anchor),
             _is_resent_when_run_lands(op), is_after_finish(op),
+            is_sent_after_close(op),
         )
 
     def _count_waiting(self, queue: Any, counts: dict, writes: list[UnsentWrite] | None = None) -> int:
@@ -339,7 +349,7 @@ def _size_of(op: dict) -> int:
 
 
 from probe.sdk.delivery.ops.ops import _write_epoch_of  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.ops import KEY_EXPIRED_KEY, _lane_of, is_after_finish  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import KEY_EXPIRED_KEY, _lane_of, is_after_finish, is_sent_after_close  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.discards import is_final_letter, is_stale_epoch_letter  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.foundation.durable.durable import read_plain_file  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.row_log.row_log import read_unlanded_rows  # noqa: E402 -- pieces need each other; the front door loads this one first

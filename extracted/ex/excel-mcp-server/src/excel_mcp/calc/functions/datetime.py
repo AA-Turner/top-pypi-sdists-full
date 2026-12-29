@@ -5,7 +5,14 @@ import datetime as dt
 import math
 
 from excel_mcp.calc.costs import per_count, per_day
-from excel_mcp.calc.dateparts import LAST_SERIAL, month_day_year, serial_day
+from excel_mcp.calc.dateparts import (
+    calendar_shift,
+    day_of_week,
+    is_serial,
+    month_day_year,
+    serial_clock,
+    serial_day,
+)
 from excel_mcp.calc.functions.helpers import flat
 from excel_mcp.calc.registry import function
 from excel_mcp.calc.values import (
@@ -18,7 +25,7 @@ from excel_mcp.calc.values import (
     Value,
     date_to_serial,
     is_number,
-    parse_number,
+    parse_moment,
     serial_to_date,
     to_int,
     to_number,
@@ -60,7 +67,7 @@ def date_(year: Scalar, month: Scalar, day: Scalar) -> float:
     if not 1900 <= y <= 9999:  # no day is counted from a month before January 1900
         raise FormulaError(NUM)
     serial = _month_start(dt.date(y, m0 + 1, 1)) + d - 1
-    if not 0 <= serial <= LAST_SERIAL:
+    if not is_serial(serial):
         raise FormulaError(NUM)
     return float(serial)
 
@@ -69,13 +76,13 @@ def _month_start(first: dt.date) -> int:
     """Serial of a month's first day. Excel's calendar has a 29 February 1900, so a day is
     added by counting serials, and a month before March 1900 starts one serial lower."""
     if first < dt.date(1900, 3, 1):
-        return (first - dt.date(1899, 12, 31)).days
+        return (first - dt.date(1899, 12, 31)).days - calendar_shift()
     return date_to_serial(first)
 
 
 def _ymd(serial: Scalar) -> tuple[int, int, int]:
     days = serial_day(to_number(serial))
-    if days < 0 or days > LAST_SERIAL:
+    if not is_serial(days):
         raise FormulaError(NUM)
     return month_day_year(days)
 
@@ -95,26 +102,26 @@ def day(serial: Scalar) -> float:
     return float(_ymd(serial)[2])
 
 
-def _seconds(serial: Scalar) -> int:
+def _clock(serial: Scalar) -> tuple[int, int, int]:
     number = to_number(serial)
-    if number < 0 or number >= LAST_SERIAL + 1:
+    if number < 0 or not is_serial(serial_day(number)):
         raise FormulaError(NUM)
-    return round((number % 1) * 86400) % 86400
+    return serial_clock(number)
 
 
 @function("HOUR", kind="scalar")
 def hour(serial: Scalar) -> float:
-    return float(_seconds(serial) // 3600)
+    return float(_clock(serial)[0])
 
 
 @function("MINUTE", kind="scalar")
 def minute(serial: Scalar) -> float:
-    return float(_seconds(serial) // 60 % 60)
+    return float(_clock(serial)[1])
 
 
 @function("SECOND", kind="scalar")
 def second(serial: Scalar) -> float:
-    return float(_seconds(serial) % 60)
+    return float(_clock(serial)[2])
 
 
 @function("TIME", kind="scalar")
@@ -153,33 +160,34 @@ def eomonth(start: Scalar, months: Scalar) -> float:
 
 @function("DATEVALUE", kind="scalar")
 def datevalue(text: Scalar) -> float:
-    number = parse_number(to_text(text))
-    if number is None:
-        raise FormulaError(VALUE)
-    return float(int(number))
+    return float(int(_moment(text)))
 
 
 @function("TIMEVALUE", kind="scalar")
 def timevalue(text: Scalar) -> float:
-    number = parse_number(to_text(text))
-    if number is None:
+    return _moment(text) % 1
+
+
+def _moment(text: Scalar) -> float:
+    """The serial of a date or time in text. Excel refuses a number, so also a real date."""
+    moment = parse_moment(text) if isinstance(text, str) else None
+    if moment is None:
         raise FormulaError(VALUE)
-    return number % 1
+    return moment
 
 
 @function("DAYS", kind="scalar")
 def days(end: Scalar, start: Scalar) -> float:
     first, last = int(to_number(start)), int(to_number(end))
-    if not 0 <= first <= LAST_SERIAL or not 0 <= last <= LAST_SERIAL:
+    if not is_serial(first) or not is_serial(last):
         raise FormulaError(NUM)
     return float(last - first)
 
 
 def days360(start: dt.date, end: dt.date, european: bool) -> int:
+    """30/360 as DAYS360 counts it: the end of February becomes the 30th in the start date only."""
     first, last = start.day, end.day
     if not european:
-        if _last_of_february(end) and _last_of_february(start):
-            last = 30
         if _last_of_february(start):
             first = 30
         if last == 31 and first >= 30:
@@ -188,6 +196,21 @@ def days360(start: dt.date, end: dt.date, european: bool) -> int:
         last = 30
     if first == 31:
         first = 30
+    return (end.year - start.year) * 360 + (end.month - start.month) * 30 + last - first
+
+
+def bond_days360(start: dt.date, end: dt.date) -> int:
+    """30/360 as YEARFRAC and the coupon functions count it: a month-end 31st is tested before
+    February, which becomes the 30th in the end date too if both dates are its last day."""
+    first, last = start.day, end.day
+    if last == 31 and first >= 30:
+        last = 30
+    if first == 31:
+        first = 30
+    if _last_of_february(start):
+        first = 30
+        if _last_of_february(end):
+            last = 30
     return (end.year - start.year) * 360 + (end.month - start.month) * 30 + last - first
 
 
@@ -216,7 +239,7 @@ def year_fraction(start: dt.date, end: dt.date, basis: int) -> float:
     span = (end - start).days
     match basis:
         case 0:
-            return days360(start, end, european=False) / 360
+            return bond_days360(start, end) / 360
         case 1:
             return span / actual_year_length(start, end)
         case 2:
@@ -291,9 +314,9 @@ _WEEK_START = {1: 6, 2: 0, **{n: n - 11 for n in range(11, 18)}}
 @function("WEEKDAY", kind="scalar")
 def weekday(serial: Scalar, kind: Scalar = 1) -> float:
     days = serial_day(to_number(serial))
-    if days < 0 or days > LAST_SERIAL:
+    if not is_serial(days):
         raise FormulaError(NUM)
-    day_index = (days - 2) % 7  # Excel's weekdays are those of its own calendar
+    day_index = (day_of_week(days) - 1) % 7  # Excel's weekdays are those of its own calendar
     match to_int(kind):
         case 1:
             return float((day_index + 1) % 7 + 1)
@@ -306,7 +329,7 @@ def weekday(serial: Scalar, kind: Scalar = 1) -> float:
     raise FormulaError(NUM)
 
 
-@function("WEEKNUM", kind="scalar")
+@function("WEEKNUM", kind="scalar", omitted={1: 1})
 def weeknum(serial: Scalar, kind: Scalar = 1) -> float:
     date = _date(serial)
     if date.year == 1900:
@@ -394,7 +417,7 @@ def networkdays(start: Scalar, end: Scalar, holidays: Value = None) -> float:
     return _networkdays(start, end, _WEEKENDS[1], holidays)
 
 
-@function("NETWORKDAYS.INTL", cost=per_day(0, 1, 0.5))
+@function("NETWORKDAYS.INTL", cost=per_day(0, 1, 0.5), omitted={2: 1})
 def networkdays_intl(
     start: Scalar, end: Scalar, weekend: Scalar = 1, holidays: Value = None
 ) -> float:
@@ -406,7 +429,7 @@ def workday(start: Scalar, count: Scalar, holidays: Value = None) -> float:
     return _workday(start, count, _WEEKENDS[1], holidays)
 
 
-@function("WORKDAY.INTL", cost=per_count(1, 0.5))
+@function("WORKDAY.INTL", cost=per_count(1, 0.5), omitted={2: 1})
 def workday_intl(
     start: Scalar, count: Scalar, weekend: Scalar = 1, holidays: Value = None
 ) -> float:

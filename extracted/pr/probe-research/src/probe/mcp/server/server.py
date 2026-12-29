@@ -135,7 +135,7 @@ from probe.mcp.server.tool_text import (
     _SK_WORKSPACE_DOC,
     _SM_AT_DOC, _SM_BY_DOC, _SM_FILTER_DOC, _SM_GREP_DOC, _SM_INCLUDE_DOC, _SM_LIMIT_DOC, _SM_MEASURE_DOC,
     _SM_METRIC_DOC, _SM_PASS_DOC, _SM_RUN_DOC, _SM_SAMPLE_DOC, _SM_RANGE_DOC, _SM_STEP_DOC, _SM_SPLIT_DOC,
-    _SM_TURNS_DOC, _SM_TASK_FILTER_DOC, _SM_SEARCH_DOC, _SM_SNAPSHOT_DOC, _SM_SORT_DOC, _SM_DIRECTION_DOC,
+    _SM_TURNS_DOC, _SM_TASK_FILTER_DOC, _SM_SEARCH_DOC, _SM_SNAPSHOT_DOC, _SM_SORT_DOC, _SM_DIRECTION_DOC, _SM_DATASET_DOC,
     _SM_TASK_DOC, _SM_VIEW_DOC, _SM_WHERE_DOC,
     _TOKEN_BUDGET_DOC,
     _VERBOSE_DOC,
@@ -933,6 +933,7 @@ def _register_samples(mcp, svc):
         mode: Annotated[_SampleText, Field(description=_SM_METRIC_DOC)] = "",
         filter: Annotated[_SampleText, Field(max_length=64, description=_SM_TASK_FILTER_DOC)] = "",
         search: Annotated[_SampleText, Field(description=_SM_SEARCH_DOC)] = "",
+        dataset: Annotated[_SampleText, Field(description=_SM_DATASET_DOC)] = "",
         snapshot: Annotated[_SnapshotText, Field(description=_SM_SNAPSHOT_DOC)] = "",
         sort: Annotated[SamplesSort | None, Field(description=_SM_SORT_DOC)] = None,
         direction: Annotated[SortDirection | None, Field(description=_SM_DIRECTION_DOC)] = None,
@@ -944,8 +945,8 @@ def _register_samples(mcp, svc):
             run=run, sample=sample, task=task, step=step, result=result, reward=reward, split=split, start=start,
             end=end, turns=turns, where=list(where or ()), include=list(include or ()), grep=grep, by=list(by or ()),
             at=list(at or ()), measure=list(measure or ()), pass_rule=pass_rule, metric=metric, mode=mode,
-            filter=filter, search=search, snapshot=snapshot, sort=sort or "", direction=direction or "",
-            cursor=cursor, limit=limit,
+            filter=filter, search=search, dataset=dataset, snapshot=snapshot, sort=sort or "",
+            direction=direction or "", cursor=cursor, limit=limit,
         )  # fmt: skip
         with svc() as service:
             return service.read_samples(view, query)

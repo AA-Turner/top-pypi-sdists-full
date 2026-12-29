@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: cad
-Version: 0.11.30
+Version: 0.11.31
 Summary: CAD models as Python: the library a model imports, built into documents (.xbf) and the STEP, GLB, STL, 3MF and DXF they declare, with the CAD kernel as its build123d extra; and the cad command, its server and the viewer.
 Author: earthtojake
 License-Expression: MIT
@@ -40,7 +40,7 @@ Requires-Dist: netgen-mesher<6.3,>=6.2.2608; (sys_platform == "darwin" or (sys_p
 Provides-Extra: calculix
 Requires-Dist: cad-ccx==2.23.0; extra == "calculix"
 Provides-Extra: trimesh
-Requires-Dist: trimesh<6,>=5.2.2; extra == "trimesh"
+Requires-Dist: trimesh<6,>=5.2.5; extra == "trimesh"
 Requires-Dist: rtree<2,>=1.2; extra == "trimesh"
 Requires-Dist: scipy<2,>=1.17.1; extra == "trimesh"
 Requires-Dist: shapely>=2; extra == "trimesh"

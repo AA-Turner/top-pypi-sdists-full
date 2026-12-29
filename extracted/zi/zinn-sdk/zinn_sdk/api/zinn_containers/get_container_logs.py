@@ -9,12 +9,15 @@ from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.container_logs import ContainerLogs
 from ...models.error import Error
+from ...models.get_container_logs_part import GetContainerLogsPart
 from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     app_id: UUID,
     *,
+    release: int | Unset = UNSET,
+    part: GetContainerLogsPart | Unset = UNSET,
     lines: int | Unset = 200,
     process: str | Unset = UNSET,
     previous: bool | Unset = False,
@@ -22,6 +25,14 @@ def _get_kwargs(
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
+
+    params["release"] = release
+
+    json_part: str | Unset = UNSET
+    if not isinstance(part, Unset):
+        json_part = part.value
+
+    params["part"] = json_part
 
     params["lines"] = lines
 
@@ -86,6 +97,8 @@ def sync_detailed(
     app_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    release: int | Unset = UNSET,
+    part: GetContainerLogsPart | Unset = UNSET,
     lines: int | Unset = 200,
     process: str | Unset = UNSET,
     previous: bool | Unset = False,
@@ -101,9 +114,16 @@ def sync_detailed(
     written in that many seconds; `zinnector apps logs --follow` polls a short window and prints only
     lines newer than the last timestamp it saw. `process=<name>` reads one of the app's cron jobs or
     workers (ZDQ-04 S3) instead of its web pods; a name the app does not have answers no pods.
+    `release=<number>` answers what that release printed, kept for 30 days and for the 20 newest
+    releases, also after it was replaced (`source` is then `kept`): `part=failed` is the output of a
+    release that failed, `last` what it printed before it was stopped, `start` its first output; without
+    `part` the first of these that exists. Nothing kept answers no pods. The app's own secret values are
+    hidden in kept output.
 
     Args:
         app_id (UUID):
+        release (int | Unset):
+        part (GetContainerLogsPart | Unset):
         lines (int | Unset):  Default: 200.
         process (str | Unset):
         previous (bool | Unset):  Default: False.
@@ -119,6 +139,8 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         app_id=app_id,
+        release=release,
+        part=part,
         lines=lines,
         process=process,
         previous=previous,
@@ -136,6 +158,8 @@ def sync(
     app_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    release: int | Unset = UNSET,
+    part: GetContainerLogsPart | Unset = UNSET,
     lines: int | Unset = 200,
     process: str | Unset = UNSET,
     previous: bool | Unset = False,
@@ -151,9 +175,16 @@ def sync(
     written in that many seconds; `zinnector apps logs --follow` polls a short window and prints only
     lines newer than the last timestamp it saw. `process=<name>` reads one of the app's cron jobs or
     workers (ZDQ-04 S3) instead of its web pods; a name the app does not have answers no pods.
+    `release=<number>` answers what that release printed, kept for 30 days and for the 20 newest
+    releases, also after it was replaced (`source` is then `kept`): `part=failed` is the output of a
+    release that failed, `last` what it printed before it was stopped, `start` its first output; without
+    `part` the first of these that exists. Nothing kept answers no pods. The app's own secret values are
+    hidden in kept output.
 
     Args:
         app_id (UUID):
+        release (int | Unset):
+        part (GetContainerLogsPart | Unset):
         lines (int | Unset):  Default: 200.
         process (str | Unset):
         previous (bool | Unset):  Default: False.
@@ -170,6 +201,8 @@ def sync(
     return sync_detailed(
         app_id=app_id,
         client=client,
+        release=release,
+        part=part,
         lines=lines,
         process=process,
         previous=previous,
@@ -181,6 +214,8 @@ async def asyncio_detailed(
     app_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    release: int | Unset = UNSET,
+    part: GetContainerLogsPart | Unset = UNSET,
     lines: int | Unset = 200,
     process: str | Unset = UNSET,
     previous: bool | Unset = False,
@@ -196,9 +231,16 @@ async def asyncio_detailed(
     written in that many seconds; `zinnector apps logs --follow` polls a short window and prints only
     lines newer than the last timestamp it saw. `process=<name>` reads one of the app's cron jobs or
     workers (ZDQ-04 S3) instead of its web pods; a name the app does not have answers no pods.
+    `release=<number>` answers what that release printed, kept for 30 days and for the 20 newest
+    releases, also after it was replaced (`source` is then `kept`): `part=failed` is the output of a
+    release that failed, `last` what it printed before it was stopped, `start` its first output; without
+    `part` the first of these that exists. Nothing kept answers no pods. The app's own secret values are
+    hidden in kept output.
 
     Args:
         app_id (UUID):
+        release (int | Unset):
+        part (GetContainerLogsPart | Unset):
         lines (int | Unset):  Default: 200.
         process (str | Unset):
         previous (bool | Unset):  Default: False.
@@ -214,6 +256,8 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         app_id=app_id,
+        release=release,
+        part=part,
         lines=lines,
         process=process,
         previous=previous,
@@ -229,6 +273,8 @@ async def asyncio(
     app_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    release: int | Unset = UNSET,
+    part: GetContainerLogsPart | Unset = UNSET,
     lines: int | Unset = 200,
     process: str | Unset = UNSET,
     previous: bool | Unset = False,
@@ -244,9 +290,16 @@ async def asyncio(
     written in that many seconds; `zinnector apps logs --follow` polls a short window and prints only
     lines newer than the last timestamp it saw. `process=<name>` reads one of the app's cron jobs or
     workers (ZDQ-04 S3) instead of its web pods; a name the app does not have answers no pods.
+    `release=<number>` answers what that release printed, kept for 30 days and for the 20 newest
+    releases, also after it was replaced (`source` is then `kept`): `part=failed` is the output of a
+    release that failed, `last` what it printed before it was stopped, `start` its first output; without
+    `part` the first of these that exists. Nothing kept answers no pods. The app's own secret values are
+    hidden in kept output.
 
     Args:
         app_id (UUID):
+        release (int | Unset):
+        part (GetContainerLogsPart | Unset):
         lines (int | Unset):  Default: 200.
         process (str | Unset):
         previous (bool | Unset):  Default: False.
@@ -264,6 +317,8 @@ async def asyncio(
         await asyncio_detailed(
             app_id=app_id,
             client=client,
+            release=release,
+            part=part,
             lines=lines,
             process=process,
             previous=previous,

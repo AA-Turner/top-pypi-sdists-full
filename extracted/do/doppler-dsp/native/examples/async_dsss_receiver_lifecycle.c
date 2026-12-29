@@ -1,8 +1,8 @@
 /**
  * async_dsss_receiver_lifecycle.c -- the async DSSS receiver at the CCSDS
  * 415.1-B-1 point through a signal's life, in C: searching, acquisition and
- * tracking, a short fade, a departure that releases the emitter, a reset, and
- * a returning emitter acquired afresh.
+ * tracking, a short fade, a departure that releases the emitter, and a
+ * returning emitter acquired afresh.
  *
  * This is the C twin of
  * `src/doppler/examples/async_dsss_receiver_lifecycle.py`, which runs the same
@@ -10,7 +10,7 @@
  * the binding does for you and therefore hides:
  *
  *   - dp_async_dsss_receiver_create_ccsds415() takes the code, the carrier,
- *     the release interval and the capture's rate; the point's other numbers
+ *     the hold time and the capture's rate; the point's other numbers
  *     are its own. The object copies what it needs: the code array is the
  *     caller's to keep only until the call returns. Refused, it returns NULL
  *     and says why.
@@ -21,9 +21,8 @@
  *     on a dp_tlm context the CALLER owns, and a memory capture keeps every
  *     record. The receiver keeps no history; the capture is the history,
  *     and the rows below are read from it.
- *   - the receiver decides that an emitter has gone (LOST); the caller
- *     decides what to do about it, here reset(), which returns it to
- *     searching.
+ *   - the caller does nothing when the emitter goes: past the hold time the
+ *     receiver lets go and searches again.
  *   - destroy() frees the receiver's internals; the buffers are freed here.
  *
  * The waveform is not built here. The payload is doppler's PN, the emitter
@@ -44,14 +43,14 @@
  *       once it is tracking.
  *   §3  A 10 ms fade: in this run, tracking and the symbol lock hold through
  *       it. Lock-up time varies by draw.
- *   §4  A 0.3 s departure: the receiver goes LOST, no earlier than its confirm
- *       interval; the caller resets it, and the reset receiver is searching.
+ *   §4  A 0.3 s departure: the receiver lets go, no earlier than its hold
+ *       time, and is searching again.
  *   §5  A returning emitter: it is acquired afresh, emits no symbols until it
  *       tracks, and emits them once it does. Both hand-overs are inside the
  *       carrier loop's own pull-in bound, which has no Python face: the
  *       twin prints the same two hand-overs, and the pair test compares.
  *
- * The bounds are physical where a bound exists (the confirm interval, and no
+ * The bounds are physical where a bound exists (the hold time, and no
  * symbols before tracking). The rest are generous windows around one run.
  *
  * Both twins run one draw: the same seeds (SEED_PAYLOAD, SEED_NOISE), the
@@ -64,7 +63,6 @@
  */
 #include "dp_test.h" /* from native/tests: copy it with dp_tmpdir_test.h */
 #include <doppler/doppler.h>
-#include <doppler/wfm/wfm_core.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -83,7 +81,7 @@
 #define CARRIER_HZ DP_CCSDS_415_FC_LO
 #define START_HZ 1000.0
 #define ESN0_DB 10.0
-#define LOST_CONFIRM_S 0.1
+#define FADE_HOLD_S 0.1
 #define PUSH 4096u  /* samples a push into the receiver: any size will do */
 #define TX_SPC 2    /* the emitter's samples per chip */
 #define CHUNK 8192u /* emitter samples a pass through the rate converter */
@@ -104,7 +102,7 @@ static const struct segment TIMELINE[] = {
   { 1, 3000 }, /* 1.1 s: acquire, track, and let the lock come up */
   { 0, 27 },   /* 10 ms fade: shorter than the lock detectors' memory */
   { 1, 270 },  /* 100 ms back on the air */
-  { 0, 800 },  /* 0.3 s: the emitter leaves, longer than the confirm time */
+  { 0, 800 },  /* 0.3 s: the emitter leaves, longer than the hold time */
   { 1, 2700 }, /* a returning emitter, on the air for 1 s */
 };
 #define N_SEG (sizeof TIMELINE / sizeof TIMELINE[0])
@@ -122,49 +120,66 @@ struct row
 
 /** @brief The rows, from the capture's records.
  *
- *  Each probe reports at its own rate: the state once a push, the symbol
- *  lock once a symbol, the code lock once a discriminator update. Records
- *  arrive in emission order, each stamped with its push's first sample, so a
- *  push's row is the values the records left as the next push began, carried
- *  over pushes a probe wrote nothing in. Returns the pushes that reported a
- *  state. */
+ *  Each record carries the input sample on which what it reports happened,
+ *  so it belongs to the push that holds that sample. Each probe reports at its
+ *  own rate: the state once a code period, the symbol lock once a symbol, the
+ *  code lock once a discriminator update. One probe's records are in order,
+ *  two probes' need not be, so a push first gets the last value of each in it,
+ *  and then a push that a probe wrote nothing in takes the one before. Returns
+ *  the last push that reported a state. */
 static size_t
 rows_from (const dp_tlm_t *tlm, const dp_tlm_rec_t *rec, size_t n_rec,
            struct row *rows, size_t n_pushes)
 {
-  const int  id_state  = dp_tlm_probe_id (tlm, "rx.state");
-  const int  id_locked = dp_tlm_probe_id (tlm, "rx.sym.locked");
-  const int  id_code   = dp_tlm_probe_id (tlm, "rx.code.locked");
-  const int  id_metric = dp_tlm_probe_id (tlm, "rx.sym.lock");
-  const int  id_ho     = dp_tlm_probe_id (tlm, "rx.handover_hz");
-  struct row cur       = { 0, 0, 0, 0.0, 0, 0.0 };
-  size_t     k = 0, states = 0;
+  const int id_state  = dp_tlm_probe_id (tlm, "rx.state");
+  const int id_locked = dp_tlm_probe_id (tlm, "rx.sym.locked");
+  const int id_code   = dp_tlm_probe_id (tlm, "rx.code.locked");
+  const int id_metric = dp_tlm_probe_id (tlm, "rx.sym.lock");
+  const int id_ho     = dp_tlm_probe_id (tlm, "rx.handover_hz");
+  size_t    last      = 0;
+  /* -1 and NaN: nothing in this push. */
+  for (size_t k = 0; k < n_pushes; k++)
+    rows[k] = (struct row){ -1, -1, -1, NAN, 0, NAN };
   for (size_t i = 0; i < n_rec; i++)
     {
-      for (; k < rec[i].n / PUSH && k < n_pushes; k++, cur.symbols = 0)
-        rows[k] = cur;
+      const size_t k = (size_t)(rec[i].n / PUSH);
+      if (k >= n_pushes)
+        continue;
       const int   id = rec[i].probe;
       const float v  = rec[i].value;
       if (id == id_state)
         {
-          cur.state = (int)v;
-          states++;
+          rows[k].state = (int)v;
+          last          = k;
         }
       else if (id == id_locked)
-        cur.locked = v > 0.5f;
+        rows[k].locked = v > 0.5f;
       else if (id == id_code)
-        cur.code_locked = v > 0.5f;
+        rows[k].code_locked = v > 0.5f;
       else if (id == id_metric)
         {
-          cur.metric = v;
-          cur.symbols++; /* the metric reports once an emitted symbol */
+          rows[k].metric = v;
+          rows[k].symbols++; /* the metric reports once an emitted symbol */
         }
       else if (id == id_ho)
-        cur.handover_hz = v;
+        rows[k].handover_hz = v;
     }
-  for (; k < n_pushes; k++, cur.symbols = 0)
-    rows[k] = cur;
-  return states;
+  struct row was = { 0, 0, 0, 0.0, 0, 0.0 };
+  for (size_t k = 0; k < n_pushes; k++)
+    {
+      if (rows[k].state < 0)
+        rows[k].state = was.state;
+      if (rows[k].locked < 0)
+        rows[k].locked = was.locked;
+      if (rows[k].code_locked < 0)
+        rows[k].code_locked = was.code_locked;
+      if (isnan (rows[k].metric))
+        rows[k].metric = was.metric;
+      if (isnan (rows[k].handover_hz))
+        rows[k].handover_hz = was.handover_hz;
+      was = rows[k];
+    }
+  return last;
 }
 
 /** @brief The first index in [lo, hi) whose lock flag equals @p want, or
@@ -320,19 +335,18 @@ main (void)
                       (float)(ESN0_DB - 10.0 * log10 (FS / SYM_RATE)), 1.0f));
   DP_REQUIRE_FMT (em && awg, "the emitter and the noise open");
 
-  /* The receiver. The release rule is armed by the confirm interval; the
+  /* The receiver. The release rule is armed by the hold time; the
      refine stage is on, as it is by default in Python. */
   const char                     *why = NULL;
   dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create_ccsds415 (
-      code, SF, CARRIER_HZ, LOST_CONFIRM_S, true, FS, &why);
+      code, SF, CARRIER_HZ, FADE_HOLD_S, true, FS, true, &why);
   DP_REQUIRE_FMT (rx != NULL, "the receiver opens: %s",
                   why ? why : "no reason given");
 
   /* The telemetry. set_telemetry() registers every probe the receiver and
      its loops publish, under "rx."; the memory capture opens after it, since
-     the probes set its bound, and keeps every record. dp_tlm_set_now() at
-     each push stamps the records with the push's first sample, and drains
-     the push before. */
+     the probes set its bound, and keeps every record. dp_tlm_set_now() gives
+     each push's first sample its number, and drains the push before. */
   dp_tlm_t *tlm = dp_tlm_create (1u << 12);
   DP_REQUIRE_FMT (tlm != NULL, "the telemetry context opens");
   DP_REQUIRE_FMT (dp_async_dsss_receiver_set_telemetry (rx, tlm, "rx", 1)
@@ -366,10 +380,6 @@ main (void)
 
         dp_tlm_set_now (tlm, (uint64_t)k * PUSH);
         emitted += dp_async_dsss_receiver_steps (rx, x, PUSH, syms, syms_cap);
-        /* The receiver has decided the emitter is gone. The caller acts on
-           it: reset() returns the receiver to searching. */
-        if (dp_async_dsss_receiver_get_lost (rx))
-          dp_async_dsss_receiver_reset (rx);
       }
   /* The synth sends the payload once, then silence: had it run dry, the
      return would be no signal at all. */
@@ -378,10 +388,11 @@ main (void)
   /* The last push's boundary. DP_OK means no record was dropped. */
   DP_REQUIRE_FMT (dp_tlm_capture_close (cap) == DP_OK,
                   "the capture lost records");
-  const size_t states = rows_from (tlm, dp_tlm_capture_records (cap),
-                                   dp_tlm_capture_count (cap), rows, n_pushes);
-  DP_REQUIRE_FMT (states == n_pushes, "%zu of %zu pushes reported a state",
-                  states, n_pushes);
+  const size_t last = rows_from (tlm, dp_tlm_capture_records (cap),
+                                 dp_tlm_capture_count (cap), rows, n_pushes);
+  DP_REQUIRE_FMT (last == n_pushes - 1,
+                  "the last state is push %zu's, of %zu pushes", last,
+                  n_pushes);
   /* The lock metric reports once an emitted symbol: its records count them. */
   size_t counted = 0;
   for (size_t i = 0; i < n_pushes; i++)
@@ -425,44 +436,43 @@ main (void)
                     "symbols emitted before tracking (push %zu)", i);
 
   /* §3: the lock is up before the fade, and from the first tracking push to
-     the departure the receiver tracks, the lock stays up, and nothing enters
-     LOST. The fade is inside that stretch, so one check covers it. */
+     the departure the receiver tracks and the lock stays up. The fade is
+     inside that stretch, so one check covers it. */
   DP_REQUIRE_FMT (rows[fade - 1].locked == 1,
                   "the lock was not up before the fade");
   DP_REQUIRE_FMT (all_tracking (rows, first, depart),
                   "left tracking before the departure");
   DP_REQUIRE_FMT (first_locked (rows, fade, depart, 0) == depart,
                   "the symbol lock fell before the departure");
-  DP_REQUIRE_FMT (first_state (rows, first, depart, DP_ASYNC_DSSS_RX_LOST)
-                      == depart,
-                  "entered LOST before the departure");
   printf ("§3  a %.0f ms fade: tracking and the symbol lock held\n",
           (double)(seg_at[3] - fade) * ms);
 
-  /* §4: the departure releases the emitter. LOST comes only after the confirm
-     interval, since both flags must be down for longer than that first. */
-  size_t released = first_state (rows, depart, back, DP_ASYNC_DSSS_RX_LOST);
+  /* §4: the departure releases the emitter, only after the hold time, since
+     the symbol lock must be down for longer than that first. */
+  size_t released
+      = first_state (rows, depart, back, DP_ASYNC_DSSS_RX_SEARCHING);
   DP_REQUIRE_FMT (released < back, "the departure never released the emitter");
   double release_ms = (double)(released - depart) * ms;
-  DP_REQUIRE_FMT (
-      (double)(released - depart) * PUSH / FS >= LOST_CONFIRM_S,
-      "released %.0f ms after departure, before the confirm interval",
-      release_ms);
-  /* The receiver reads both flags as a push ends, and releases on the push
-     that takes them past the confirm interval: that many pushes, the last of
-     them the release, each ended with both down. */
-  const size_t confirm = (size_t)(LOST_CONFIRM_S / (PUSH / FS)) + 1;
+  DP_REQUIRE_FMT ((double)(released - depart) * PUSH / FS >= FADE_HOLD_S,
+                  "released %.0f ms after departure, before the hold time",
+                  release_ms);
+  /* The receiver reads the symbol lock after every code period and lets go
+     once it has been down for longer than the hold time. That can begin and
+     end inside a push, so the whole pushes in the hold time, the last of
+     them the release, each ended with it down. The code lock may still be
+     up: a receiver that searches again by itself does not ask it. */
+  const size_t confirm = (size_t)(FADE_HOLD_S / (PUSH / FS));
   for (size_t i = released + 1 - confirm; i <= released; i++)
-    DP_REQUIRE_FMT (
-        !rows[i].locked && !rows[i].code_locked,
-        "a lock flag was up during the confirm interval (push %zu)", i);
-  for (size_t i = released + 1; i < back; i++)
-    DP_REQUIRE_FMT (rows[i].state == DP_ASYNC_DSSS_RX_SEARCHING,
-                    "left searching during the gap after the reset (push %zu)",
+    DP_REQUIRE_FMT (!rows[i].locked,
+                    "the symbol lock was up during the hold time (push %zu)",
                     i);
-  printf ("§4  departure: released %.0f ms later, after the %.0f ms confirm "
-          "interval\n",
-          release_ms, 1e3 * LOST_CONFIRM_S);
+  for (size_t i = released; i < back; i++)
+    DP_REQUIRE_FMT (
+        rows[i].state == DP_ASYNC_DSSS_RX_SEARCHING,
+        "left searching during the gap after the release (push %zu)", i);
+  printf ("§4  departure: released %.0f ms later, after the %.0f ms hold "
+          "time\n",
+          release_ms, 1e3 * FADE_HOLD_S);
 
   /* §5: the returning emitter is acquired afresh. It emits no symbols until
      it tracks, and it tracks again within the bound. */

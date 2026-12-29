@@ -171,6 +171,14 @@ class SessionExpiredError(SessionNotFoundError):
     """Also a SessionNotFoundError, which older SDK versions raised here."""
 
 
+class UploadSessionExpiredError(SessionExpiredError):
+    """The sandbox lifetime elapsed during an upload."""
+
+
+class UploadStalledError(SandboxError, TimeoutError):
+    """An upload made no progress before the idle timeout."""
+
+
 class SnapshotFailedError(SandboxError, RuntimeError):
     """A waited-on snapshot reached FAILED; also a RuntimeError for older callers."""
 
@@ -201,6 +209,10 @@ class ResumeWaitCancelledError(SandboxError):
 
 class ResumeWaitTimeoutError(SandboxError, TimeoutError):
     """A resume did not reach RUNNING in time; it may still land. Also a TimeoutError."""
+
+
+class VolumeDetachWaitTimeoutError(SandboxError, TimeoutError):
+    """A volume detach did not finish in time; it is still in progress. Also a TimeoutError."""
 
 
 class TemplateNotFoundError(SandboxError):

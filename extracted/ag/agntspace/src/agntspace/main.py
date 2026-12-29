@@ -4367,8 +4367,10 @@ async def lifespan(app: FastAPI):
 
     from agntspace.automation.file_inboxes import OperatorInboxes
     from agntspace.automation.inbox_setup import ManagedInboxes
+    from agntspace.automation.vault_backups import VaultBackups
 
     _file_config = os.environ.get("AGNTSPACE_FILE_INBOX_CONFIG", "").strip()
+    app.state.vault_backups = VaultBackups(settings.app_dir, settings.root_dir, _proc_mode)
     app.state.file_inboxes = (
         OperatorInboxes(Path(_file_config), settings.root_dir, settings_service, activity_logger)
         if _file_config else
@@ -12562,6 +12564,7 @@ This skill was flagged as missing from **{agent_name}** during a health check.
             ("raw_watcher", raw_watcher),
             ("finance_inbox_watcher", finance_inbox_watcher),
             ("file_inboxes", app.state.file_inboxes),
+            ("vault_backups", app.state.vault_backups),
         ]
         _career_w = getattr(app.state, "career_inbox_watcher", None)
         if _career_w is not None:
@@ -13349,6 +13352,7 @@ This skill was flagged as missing from **{agent_name}** during a health check.
             log.exception("fs_bridge stop failed")
     raw_watcher.stop()
     app.state.file_inboxes.stop()
+    app.state.vault_backups.stop()
     _fin_w = getattr(app.state, "finance_inbox_watcher", None)
     if _fin_w is not None:
         try:

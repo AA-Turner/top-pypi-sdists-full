@@ -68,11 +68,12 @@ def sync_detailed(
 ) -> Response[Any]:
     """The vendor's browser redirect after "Add to Slack" / "Add to Discord".
 
-     Unauthenticated: it trusts only the signed `state`. Exchanges `code` for the channel's incoming
-    webhook, stores the webhook URL in Vault (never on the row), creates the organisation's connection
-    or re-credentials the one already connected to that channel, sends a test message and 302s to the
-    dashboard's channels screen with
-    `chat_app=connected|connectedUnverified|cancelled|badState|providerRefused|notConfigured|failed`.
+     Unauthenticated: it trusts only the signed `state` and connects nothing by itself. It 302s to the
+    dashboard's channels screen with `chat_app=finish` and a one-time ticket, or with
+    `chat_app=cancelled|badState|providerRefused`. The member who started it completes it with
+    `finishConnect`: that stores the channel's incoming webhook in Vault (never on the row), creates the
+    organisation's connection or re-credentials the one already connected to that channel, and sends a
+    test message.
 
     Args:
         provider (ChatAppInstallCallbackProvider):
@@ -112,11 +113,12 @@ async def asyncio_detailed(
 ) -> Response[Any]:
     """The vendor's browser redirect after "Add to Slack" / "Add to Discord".
 
-     Unauthenticated: it trusts only the signed `state`. Exchanges `code` for the channel's incoming
-    webhook, stores the webhook URL in Vault (never on the row), creates the organisation's connection
-    or re-credentials the one already connected to that channel, sends a test message and 302s to the
-    dashboard's channels screen with
-    `chat_app=connected|connectedUnverified|cancelled|badState|providerRefused|notConfigured|failed`.
+     Unauthenticated: it trusts only the signed `state` and connects nothing by itself. It 302s to the
+    dashboard's channels screen with `chat_app=finish` and a one-time ticket, or with
+    `chat_app=cancelled|badState|providerRefused`. The member who started it completes it with
+    `finishConnect`: that stores the channel's incoming webhook in Vault (never on the row), creates the
+    organisation's connection or re-credentials the one already connected to that channel, and sends a
+    test message.
 
     Args:
         provider (ChatAppInstallCallbackProvider):

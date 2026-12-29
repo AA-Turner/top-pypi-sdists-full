@@ -31,7 +31,6 @@ from temporalio.converter import (
     DefaultFailureConverter,
     DefaultFailureConverterWithEncodedAttributes,
     FailureConverter,
-    PayloadCodec,
     PayloadConverter,
 )
 from temporalio.service import RPCError, RPCStatusCode
@@ -392,7 +391,7 @@ def _get_parallel_execution_workflows(workflows: Sequence[Type]) -> list[Type]:
 
 @dataclass(frozen=True, kw_only=True)
 class _WorkerPayloadEncoding:
-    payload_codec: PayloadCodec
+    payload_codec: MistralWorkflowsPayloadCodec
     failure_converter: Type[FailureConverter]
     event_payload_encoder: PayloadEncoder | None
     custom_event_payload_encoder: PayloadEncoder | None
@@ -1174,6 +1173,7 @@ async def _run_worker_with_config(
         set_worker_registrations(build_worker_registrations(workflow_definitions, response.workflow_registration_refs))
         event_route_publisher = EventRoutePublisher(worker_client, events_client=events_client)
         async with (
+            payload_encoding.payload_codec,
             worker_client,
             heartbeat_client,
             events_client if events_client is not None else nullcontext(),

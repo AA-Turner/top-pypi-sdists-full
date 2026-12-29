@@ -7,6 +7,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.open_wallet_pay_pal_top_up_subscription_body_schedule import OpenWalletPayPalTopUpSubscriptionBodySchedule
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="OpenWalletPayPalTopUpSubscriptionBody")
 
@@ -18,16 +19,27 @@ class OpenWalletPayPalTopUpSubscriptionBody:
         amount_minor (int): Credit added on each payment, in minor units of `currency`. Below the automatic top-up
             minimum is a 422.
         schedule (OpenWalletPayPalTopUpSubscriptionBodySchedule):
+        accept_refund_terms (bool | Unset): The customer's EXPRESS agreement that **refunds are issued as Zinn® credit**
+            on their account, not to the original payment method. Asked once per organisation and wording version, before a
+            payment outside the cart. `true`: the customer agreed; it is recorded. `false`: this client can ask; with no
+            agreement on file the request is refused `422 REFUND_TERMS_REQUIRED` before anything is charged, so ask the
+            customer and send the same request with `true`. Omitted: this client cannot ask; the payment goes on and the
+            question comes at a later payment. A bill the organisation already owes (a renewal, metered use) is never
+            refused for it, nor is adding credit or saving a card while one is open. ⛔ No schema `default` (a defaulted
+            property becomes REQUIRED in the generated TypeScript).
     """
 
     amount_minor: int
     schedule: OpenWalletPayPalTopUpSubscriptionBodySchedule
+    accept_refund_terms: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         amount_minor = self.amount_minor
 
         schedule = self.schedule.value
+
+        accept_refund_terms = self.accept_refund_terms
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -37,6 +49,8 @@ class OpenWalletPayPalTopUpSubscriptionBody:
                 "schedule": schedule,
             }
         )
+        if accept_refund_terms is not UNSET:
+            field_dict["accept_refund_terms"] = accept_refund_terms
 
         return field_dict
 
@@ -47,9 +61,12 @@ class OpenWalletPayPalTopUpSubscriptionBody:
 
         schedule = OpenWalletPayPalTopUpSubscriptionBodySchedule(d.pop("schedule"))
 
+        accept_refund_terms = d.pop("accept_refund_terms", UNSET)
+
         open_wallet_pay_pal_top_up_subscription_body = cls(
             amount_minor=amount_minor,
             schedule=schedule,
+            accept_refund_terms=accept_refund_terms,
         )
 
         open_wallet_pay_pal_top_up_subscription_body.additional_properties = d

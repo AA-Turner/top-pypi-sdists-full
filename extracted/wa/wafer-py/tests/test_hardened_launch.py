@@ -535,9 +535,10 @@ class TestSolverUsesTheSharedConfig:
         finally:
             solver.close()
 
-    def test_an_inherited_utc_clock_becomes_london(self, monkeypatch, caplog):
+    def test_an_inherited_utc_clock_becomes_toronto(self, monkeypatch, caplog):
         # Kasada refused every signed call from a UTC browser in a container
-        # and accepted every named zone tried (costco.com, 2026-11-03).
+        # and accepted every named zone tried (costco.com, 2026-11-03);
+        # homedepot.com refused London behind a Canadian address (2026-12-28).
         monkeypatch.delenv("TZ", raising=False)
         with patch("wafer.browser._solver._clock_is_utc", return_value=True):
             with caplog.at_level("INFO", logger="wafer"):
@@ -545,10 +546,10 @@ class TestSolverUsesTheSharedConfig:
                     headless=False, browsers=[_browser_reporting(_SCRUBBED_UA)]
                 )
         try:
-            assert launches[0].kwargs["env"]["TZ"] == "Europe/London"
+            assert launches[0].kwargs["env"]["TZ"] == "America/Toronto"
             assert not [r for r in caplog.records if r.levelname == "WARNING"
                         and "UTC" in r.message]
-            assert any("runs on Europe/London" in r.message for r in caplog.records)
+            assert any("runs on America/Toronto" in r.message for r in caplog.records)
         finally:
             solver.close()
 

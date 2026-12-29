@@ -2248,6 +2248,7 @@ ReissueInvoiceProcessorType = Union[
         "stripe",
         "revenuecat",
         "quartz",
+        "aws",
     ],
     UnrecognizedStr,
 ]

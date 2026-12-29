@@ -10,16 +10,18 @@ from pathlib import Path
 
 import pytest
 
-from shipmill import item_marks, marker_text
-from shipmill.agent_marker import carries, marked
-from shipmill.agents import AgentsConfig, gh_identity_of
-from shipmill.config import Table
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.items import item_marks
 from shipmill.domain.items.origin import GATE_ENV, Origin
-from shipmill.errors import ReleaseError
-from shipmill.model import FILED_KIND, Marker
-from shipmill.operations import Code, Refused
+from shipmill.domain.marks import codec
+from shipmill.domain.marks.agent_marker import carries, marked
+from shipmill.domain.marks.codec import FILED_KIND, Marker
+from shipmill.host.checkout import gh_identity
+from shipmill.ops.refusal import Code, Refused
 from shipmill.ops.text_write import filed as filed_body
+from shipmill.policy.agents import AgentsConfig
 from shipmill.policy.refused_key import KeyCode
+from shipmill.policy.table import Table
 
 from .gh_main import main
 from .test_app import APP_ID, FakeSigner, key_file
@@ -47,7 +49,7 @@ def read_file(flag: str, path: str) -> str:
 
 def filed_of(body: str) -> list[Marker]:
     """The `filed` markers among the pairs that open body"""
-    return [m for m in marker_text.opening(body, "o/r") if isinstance(m, Marker) and m.kind == FILED_KIND]
+    return [m for m in codec.opening(body, "o/r") if isinstance(m, Marker) and m.kind == FILED_KIND]
 
 
 def sent_body(args: list[str]) -> str:
@@ -87,13 +89,13 @@ def test_s165_1_without_app_id_the_key_is_refused_naming_it_and_why_and_the_rest
     ['"2026-12-12"', "2026-12-12T09:00:00Z", "2026-12-12T09:00:00", "20261212", "true"],
 )
 def test_s165_1_a_value_that_is_no_date_is_refused_naming_the_key(value: str) -> None:
-    with pytest.raises(ReleaseError, match=r"\[agents\]: self_found_held_since must be a date"):
+    with pytest.raises(ShipmillError, match=r"\[agents\]: self_found_held_since must be a date"):
         agents(f"app_id = {APP_ID}\nself_found_held_since = {value}\n")
 
 
 def test_s165_1_shipmill_gh_still_reads_its_identity_from_a_config_whose_key_is_refused(tmp_path: Path) -> None:
     root = checkout(tmp_path, '[agents]\nprompt = "/t"\nidentity = "host"\nself_found_held_since = 2026-12-12\n')
-    assert gh_identity_of(root).identity.value == "host"
+    assert gh_identity(root).identity.value == "host"
 
 
 # -- S-165-2: the pair, where it goes ----------------------------------------------------------

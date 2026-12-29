@@ -28,10 +28,11 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/Averyy/wafer"
-Repository = "https://github.com/Averyy/wafer"
-Issues = "https://github.com/Averyy/wafer/issues"
-Changelog = "https://github.com/Averyy/wafer/releases"
+Homepage = "https://www.wafer-py.com"
+Documentation = "https://www.wafer-py.com/docs"
+Repository = "https://github.com/Averyy/wafer-py"
+Issues = "https://github.com/Averyy/wafer-py/issues"
+Changelog = "https://github.com/Averyy/wafer-py/releases"
 
 [project.optional-dependencies]
 # patchright is capped at the newest release verified with live solves: wafer

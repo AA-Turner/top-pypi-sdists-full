@@ -24,6 +24,7 @@ class ContainerStarterLaunch:
         plan (ContainerStarterLaunchPlan):
         kind (ContainerStarterLaunchKind):
         name (str):
+        location (str | Unset): A `code` of `listContainers`' `locations`; Nuremberg (`nbg1`) without it.
         lang (str | Unset):
         tagline (str | Unset):
         about (str | Unset):
@@ -36,6 +37,7 @@ class ContainerStarterLaunch:
     plan: ContainerStarterLaunchPlan
     kind: ContainerStarterLaunchKind
     name: str
+    location: str | Unset = UNSET
     lang: str | Unset = UNSET
     tagline: str | Unset = UNSET
     about: str | Unset = UNSET
@@ -51,6 +53,8 @@ class ContainerStarterLaunch:
         kind = self.kind.value
 
         name = self.name
+
+        location = self.location
 
         lang = self.lang
 
@@ -82,6 +86,8 @@ class ContainerStarterLaunch:
                 "name": name,
             }
         )
+        if location is not UNSET:
+            field_dict["location"] = location
         if lang is not UNSET:
             field_dict["lang"] = lang
         if tagline is not UNSET:
@@ -110,6 +116,8 @@ class ContainerStarterLaunch:
 
         name = d.pop("name")
 
+        location = d.pop("location", UNSET)
+
         lang = d.pop("lang", UNSET)
 
         tagline = d.pop("tagline", UNSET)
@@ -135,6 +143,7 @@ class ContainerStarterLaunch:
             plan=plan,
             kind=kind,
             name=name,
+            location=location,
             lang=lang,
             tagline=tagline,
             about=about,

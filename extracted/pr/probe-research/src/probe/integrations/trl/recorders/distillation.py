@@ -12,10 +12,19 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from probe.generated.samples import MESSAGE_FIELDS, CaptureField
+from probe.sdk.run.samples import to_sampling_settings
 
 from ..live import LiveBatch
 from ..recorder import Recorder
-from ..rows import NO_SERVING_GPU, TOOL_FIELDS, build_completion, has_response_schema, render_prompt, to_ints
+from ..rows import (
+    NO_SERVING_GPU,
+    TOOL_FIELDS,
+    build_completion,
+    get_context_limit,
+    has_response_schema,
+    render_prompt,
+    to_ints,
+)
 
 #: What DistillationTrainer cannot give a sample (`plan(unsupported=)`), and why.
 NO_TOOLS = ("DistillationTrainer was given no tools, so it never parses a completion (`_generate`, :1442): each stays "
@@ -142,6 +151,7 @@ class DistillationRecorder(Recorder):
                 "finish_reason": "stop" if ids and ids[-1] in stops else "length",
                 "host": self.tracker.host,
                 "data_epoch": data_epoch,
+                "sampling": to_sampling_settings({"max_context_tokens": get_context_limit(self.trainer.args)}),
             }
             if self._completions is not None and row < len(self._completions):
                 built = build_completion(self._completions[row])

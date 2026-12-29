@@ -9,6 +9,10 @@ The country filter Nominatim offers is not a defence: a wrong result inside a
 *nearest-reference-city*, not distance-from-centroid — a centroid check rejects
 the Canary Islands against ES, Hawaii against US, and every archipelago.
 
+When it is given the address that was asked, the point is checked against what that
+address names (`points.check`), and the rule above is left for an address that
+names nothing.
+
 When the reference set is too thin to bound anything the validator ABSTAINS.
 dr5hn genuinely holds 0 cities for several small territories; a missing
 reference is not evidence of a bad result.
@@ -19,7 +23,10 @@ from __future__ import annotations
 import logging
 import math
 from enum import Enum
-from typing import Optional, Sequence
+from typing import TYPE_CHECKING, Optional, Sequence
+
+if TYPE_CHECKING:
+    from .schemas import GeocodingResult, PointCheck
 
 logger = logging.getLogger(__name__)
 
@@ -159,9 +166,13 @@ class GeocodeValidator:
         state_name: Optional[str] = None,
         *,
         requested_country_code: Optional[str] = None,
+        address: Optional[str] = None,
     ) -> GeocodeValidation:
         """
         Check a point. Never raises — bad input becomes an INVALID verdict.
+
+        `address` is what was asked, not what the provider answered. Where it
+        names a place that we know, that place decides.
 
         Prefers state-level reference rows (the level at which Indonesia and
         Spain actually fail) and falls back to country level.
@@ -183,6 +194,9 @@ class GeocodeValidator:
                 ValidationStatus.SUSPECT,
                 f"provider returned country {country_code.upper()} for requested {requested_country_code.upper()}",
             )
+
+        if address and (verdict := self._against_address(latitude, longitude, address, requested_country_code)):
+            return verdict
 
         # A missing provider code leaves the requested country as the reference scope.
         country_code = country_code or requested_country_code
@@ -222,6 +236,23 @@ class GeocodeValidator:
             scope,
         )
 
+    def _against_address(self, latitude: float, longitude: float, address: str, country_code: Optional[str]) -> Optional[GeocodeValidation]:
+        """None when the address names nothing to measure against, or nothing but a country that the point is near."""
+        from .points import check
+
+        try:
+            found = check(latitude, longitude, address, country_code)
+        except Exception as e:  # as below: a lookup must never break geocoding
+            logger.warning(f"Geocode validation could not read the address: {e}")
+            return None
+        if found.verdict not in ("fits", "near_wider", "far"):
+            return None
+        # The country that was requested is the matter of `validate`; one that only the address names is said here.
+        if found.place.kind == "country" and (country_code or found.km <= self.max_distance_km):
+            return None
+        status = ValidationStatus.SUSPECT if found.verdict == "far" else ValidationStatus.VALID
+        return GeocodeValidation(status, _in_words(found), found.km, found.place.name)
+
     def _load_references(
         self,
         country_code: str,
@@ -237,17 +268,29 @@ class GeocodeValidator:
         return rows, country_code.upper()
 
 
+def _in_words(found: PointCheck) -> str:
+    name = found.place.name
+    nearest = {"province": "place", "country": "town"}.get(found.place.kind)
+    measured_from = f"the nearest known {nearest} of {name}" if nearest else name
+    if found.place.radius_km is not None and found.km > 0:
+        measured_from = f"the rim of {name}"
+    text = f"{found.km:.0f} km from {measured_from}, which the address names"
+    return f"{text}, but near {found.near.name}, which it names too" if found.near else text
+
+
 def _default_reference_loader(
     country_code: str,
     state_name: Optional[str],
 ) -> Sequence[tuple[float, float]]:
     """Load city coordinates from `cfg_geo_city` for a country, optionally narrowed to a state."""
     from ..models import City
+    from .own_rows import city_points
 
+    stands_at = city_points()
     qs = City.objects.filter(is_active=True, country__iso2=country_code.upper())
     if state_name:
         qs = qs.filter(state__name__iexact=state_name)
-    return list(qs.values_list("latitude", "longitude"))
+    return [stands_at(*row) for row in qs.values_list("id", "latitude", "longitude")]
 
 
 _validator: Optional[GeocodeValidator] = None
@@ -261,11 +304,34 @@ def get_geocode_validator() -> GeocodeValidator:
     return _validator
 
 
+def with_verdict(result: GeocodingResult, country_code: Optional[str] = None, address: Optional[str] = None) -> GeocodingResult:
+    """The result with a verdict on its point for the `address` that was asked. Never raises; on error the result passes through."""
+    try:
+        verdict = get_geocode_validator().validate(
+            result.latitude,
+            result.longitude,
+            country_code=result.address.country_code,
+            state_name=result.address.state,
+            requested_country_code=country_code,
+            address=address,
+        )
+    except Exception as e:  # validation must never break geocoding
+        logger.warning(f"Geocode validation error: {e}")
+        return result
+
+    return result.model_copy(update={
+        "validation_status": verdict.status.value,
+        "validation_reason": verdict.reason or None,
+        "validation_distance_km": verdict.distance_km,
+    })
+
+
 __all__ = [
     "ValidationStatus",
     "GeocodeValidation",
     "GeocodeValidator",
     "get_geocode_validator",
+    "with_verdict",
     "coordinates_in_domain",
     "is_null_island",
     "is_finite_number",

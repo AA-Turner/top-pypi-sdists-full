@@ -74,10 +74,9 @@ def sync_detailed(
     """Which channels get this app's alerts.
 
      ZDQ-06c. Gated on `hosting.deploy.manage`. The org's verified notification destinations (Slack,
-    Discord, Telegram, signed webhook) this app's `compute.container_app_down`,
-    `compute.container_app_up`, `compute.container_deploy_failed` and `compute.container_deployed`
-    alerts go to. Empty `connection_ids` = every routed channel. `email` = members are also e-mailed,
-    except for `compute.container_deployed`, which only channels get.
+    Discord, Telegram, signed webhook) this app's `compute.container_deploy_failed` and
+    `compute.container_deployed` alerts go to. Empty `connection_ids` = every routed channel. `email` =
+    members are also e-mailed, except for `compute.container_deployed`, which only channels get.
 
     Args:
         app_id (UUID):
@@ -109,10 +108,9 @@ def sync(
     """Which channels get this app's alerts.
 
      ZDQ-06c. Gated on `hosting.deploy.manage`. The org's verified notification destinations (Slack,
-    Discord, Telegram, signed webhook) this app's `compute.container_app_down`,
-    `compute.container_app_up`, `compute.container_deploy_failed` and `compute.container_deployed`
-    alerts go to. Empty `connection_ids` = every routed channel. `email` = members are also e-mailed,
-    except for `compute.container_deployed`, which only channels get.
+    Discord, Telegram, signed webhook) this app's `compute.container_deploy_failed` and
+    `compute.container_deployed` alerts go to. Empty `connection_ids` = every routed channel. `email` =
+    members are also e-mailed, except for `compute.container_deployed`, which only channels get.
 
     Args:
         app_id (UUID):
@@ -139,10 +137,9 @@ async def asyncio_detailed(
     """Which channels get this app's alerts.
 
      ZDQ-06c. Gated on `hosting.deploy.manage`. The org's verified notification destinations (Slack,
-    Discord, Telegram, signed webhook) this app's `compute.container_app_down`,
-    `compute.container_app_up`, `compute.container_deploy_failed` and `compute.container_deployed`
-    alerts go to. Empty `connection_ids` = every routed channel. `email` = members are also e-mailed,
-    except for `compute.container_deployed`, which only channels get.
+    Discord, Telegram, signed webhook) this app's `compute.container_deploy_failed` and
+    `compute.container_deployed` alerts go to. Empty `connection_ids` = every routed channel. `email` =
+    members are also e-mailed, except for `compute.container_deployed`, which only channels get.
 
     Args:
         app_id (UUID):
@@ -172,10 +169,9 @@ async def asyncio(
     """Which channels get this app's alerts.
 
      ZDQ-06c. Gated on `hosting.deploy.manage`. The org's verified notification destinations (Slack,
-    Discord, Telegram, signed webhook) this app's `compute.container_app_down`,
-    `compute.container_app_up`, `compute.container_deploy_failed` and `compute.container_deployed`
-    alerts go to. Empty `connection_ids` = every routed channel. `email` = members are also e-mailed,
-    except for `compute.container_deployed`, which only channels get.
+    Discord, Telegram, signed webhook) this app's `compute.container_deploy_failed` and
+    `compute.container_deployed` alerts go to. Empty `connection_ids` = every routed channel. `email` =
+    members are also e-mailed, except for `compute.container_deployed`, which only channels get.
 
     Args:
         app_id (UUID):

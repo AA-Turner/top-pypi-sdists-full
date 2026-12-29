@@ -333,7 +333,7 @@ async def _wait_queue_runner_online(
         if is_shutdown_requested():
             return
         if not queue_runner.is_alive:
-            raise Exception(
+            raise RuntimeError(
                 "queue runner exited before coming online; "
                 f"exit code is {queue_runner.exitcode}"
             )
@@ -342,7 +342,7 @@ async def _wait_queue_runner_online(
         ):
             return
         await asyncio.sleep(QUEUE_RUNNER_HEALTH_CHECK_DELAY_SECS)
-    raise Exception(
+    raise RuntimeError(
         "queue runner failed to come online after "
         f"{queue_runner_startup_timeout_secs} seconds"
     )
@@ -400,7 +400,7 @@ async def _run() -> None:
                 queue_runner=queue_runner,
                 is_shutdown_requested=_is_shutdown_requested,
             )
-        except Exception as e:
+        except RuntimeError as e:
             logger.log_exception(e)
             await handle_shutdown(logger, processes=processes)
             return False

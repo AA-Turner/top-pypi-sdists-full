@@ -105,9 +105,10 @@ def sync_detailed(
 ) -> Response[EmailMarketingColdSequence | Error]:
     """Replace the whole step list (1-10 steps, 1-5 variants each).
 
-     Gated on `email_marketing.manage`. Only while `draft` or `paused` (`409` otherwise). The first step
-    needs a subject; later steps with no subject reply in the same thread. Merge fields:
-    `{{first_name}}`, `{{last_name}}`, `{{company}}`, `{{title}}`, `{{domain}}`, `{{sender_name}}` and
+     Gated on `email_marketing.manage`. Only while `draft` or `paused` (`409` otherwise). A step with
+    `channel: sms` is a text message (`403` while the account cannot send texts). The first step needs a
+    subject; later steps with no subject reply in the same thread. Merge fields: `{{first_name}}`,
+    `{{last_name}}`, `{{company}}`, `{{title}}`, `{{domain}}`, `{{sender_name}}` and
     `{{sender_first_name}}` (the sending mailbox's display name, so one copy signs as whichever box
     sends it) and any imported column.
 
@@ -147,9 +148,10 @@ def sync(
 ) -> EmailMarketingColdSequence | Error | None:
     """Replace the whole step list (1-10 steps, 1-5 variants each).
 
-     Gated on `email_marketing.manage`. Only while `draft` or `paused` (`409` otherwise). The first step
-    needs a subject; later steps with no subject reply in the same thread. Merge fields:
-    `{{first_name}}`, `{{last_name}}`, `{{company}}`, `{{title}}`, `{{domain}}`, `{{sender_name}}` and
+     Gated on `email_marketing.manage`. Only while `draft` or `paused` (`409` otherwise). A step with
+    `channel: sms` is a text message (`403` while the account cannot send texts). The first step needs a
+    subject; later steps with no subject reply in the same thread. Merge fields: `{{first_name}}`,
+    `{{last_name}}`, `{{company}}`, `{{title}}`, `{{domain}}`, `{{sender_name}}` and
     `{{sender_first_name}}` (the sending mailbox's display name, so one copy signs as whichever box
     sends it) and any imported column.
 
@@ -184,9 +186,10 @@ async def asyncio_detailed(
 ) -> Response[EmailMarketingColdSequence | Error]:
     """Replace the whole step list (1-10 steps, 1-5 variants each).
 
-     Gated on `email_marketing.manage`. Only while `draft` or `paused` (`409` otherwise). The first step
-    needs a subject; later steps with no subject reply in the same thread. Merge fields:
-    `{{first_name}}`, `{{last_name}}`, `{{company}}`, `{{title}}`, `{{domain}}`, `{{sender_name}}` and
+     Gated on `email_marketing.manage`. Only while `draft` or `paused` (`409` otherwise). A step with
+    `channel: sms` is a text message (`403` while the account cannot send texts). The first step needs a
+    subject; later steps with no subject reply in the same thread. Merge fields: `{{first_name}}`,
+    `{{last_name}}`, `{{company}}`, `{{title}}`, `{{domain}}`, `{{sender_name}}` and
     `{{sender_first_name}}` (the sending mailbox's display name, so one copy signs as whichever box
     sends it) and any imported column.
 
@@ -224,9 +227,10 @@ async def asyncio(
 ) -> EmailMarketingColdSequence | Error | None:
     """Replace the whole step list (1-10 steps, 1-5 variants each).
 
-     Gated on `email_marketing.manage`. Only while `draft` or `paused` (`409` otherwise). The first step
-    needs a subject; later steps with no subject reply in the same thread. Merge fields:
-    `{{first_name}}`, `{{last_name}}`, `{{company}}`, `{{title}}`, `{{domain}}`, `{{sender_name}}` and
+     Gated on `email_marketing.manage`. Only while `draft` or `paused` (`409` otherwise). A step with
+    `channel: sms` is a text message (`403` while the account cannot send texts). The first step needs a
+    subject; later steps with no subject reply in the same thread. Merge fields: `{{first_name}}`,
+    `{{last_name}}`, `{{company}}`, `{{title}}`, `{{domain}}`, `{{sender_name}}` and
     `{{sender_first_name}}` (the sending mailbox's display name, so one copy signs as whichever box
     sends it) and any imported column.
 

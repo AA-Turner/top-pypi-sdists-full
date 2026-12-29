@@ -523,20 +523,42 @@ class Orchestrator:
             for ext in self._registry._mcp_client.get_external_tool_definitions():
                 tools.add(ext["name"])
 
-        # Contract ceiling: remove any tool whose contract action is blocked
+        # Contract ceiling: remove any tool whose contract action is blocked —
+        # MCP tools included, under `call_mcp_tool` for their server (SEC-01).
         if check:
-            from agntspace.agent.tools import TOOL_CONTRACT_MAP
             blocked = set()
             for tool_name in tools:
-                action = TOOL_CONTRACT_MAP.get(tool_name)
+                action, integration = self._tool_contract_target(tool_name, map_only=True)
                 if action:
-                    _reg_tool = self._registry._tools.get(tool_name) if self._registry else None
-                    result = check(action, integration=getattr(_reg_tool, "integration", None))
+                    result = check(action, integration=integration)
                     if not result.allowed:
                         blocked.add(tool_name)
             tools -= blocked
 
         return tools
+
+    def _tool_contract_target(
+        self, tool_name: str, *, map_only: bool = False,
+    ) -> tuple[str | None, str | None]:
+        """``(contract_action, integration)`` a subagent's tool call is
+        checked under. An MCP tool resolves to ``call_mcp_tool`` for its
+        server, the same target the main agent's paths use
+        (``mcp/contract_action.py``). A built-in tool keeps this loop's
+        long-standing lookup: ``TOOL_CONTRACT_MAP``, then (unless
+        ``map_only``, the tool-list ceiling's narrower lookup) the
+        registered tool's declared action."""
+        from agntspace.mcp.contract_action import is_mcp_tool, mcp_contract_target  # noqa: PLC0415
+
+        if is_mcp_tool(tool_name):
+            client = getattr(self._registry, "_mcp_client", None) if self._registry else None
+            return mcp_contract_target(tool_name, client)
+        from agntspace.agent.tools import TOOL_CONTRACT_MAP  # noqa: PLC0415
+
+        tool_reg = self._registry._tools.get(tool_name) if self._registry else None
+        action = TOOL_CONTRACT_MAP.get(tool_name)
+        if not action and not map_only and tool_reg is not None:
+            action = getattr(tool_reg, "contract_action", None)
+        return action, getattr(tool_reg, "integration", None)
 
     def _get_semaphore(self, agent_key: str) -> asyncio.Semaphore:
         """Get or create a per-agent semaphore (max 1 concurrent dispatch)."""
@@ -1279,18 +1301,13 @@ class Orchestrator:
                         contract_action = ""
                         _contract_check = None
 
-                        # Per-tool contract enforcement
+                        # Per-tool contract enforcement. An MCP tool resolves
+                        # to `call_mcp_tool` for its server — before SEC-01
+                        # (2026-12-27) it resolved to no action, so every gate
+                        # below skipped it.
                         if self._contract:
-                            from agntspace.agent.tools import TOOL_CONTRACT_MAP
-                            contract_action = TOOL_CONTRACT_MAP.get(tc.name)
-                            if not contract_action and self._registry:
-                                tool_reg = self._registry._tools.get(tc.name)
-                                if tool_reg:
-                                    contract_action = getattr(tool_reg, "contract_action", None)
+                            contract_action, _integration = self._tool_contract_target(tc.name)
                             if contract_action:
-                                _integration = None
-                                if self._registry:
-                                    _integration = getattr(self._registry._tools.get(tc.name), "integration", None)
                                 check = self._contract.check(contract_action, integration=_integration)
                                 if not check.allowed:
                                     log.warning("Contract blocked subagent '%s' tool '%s': %s",
@@ -1425,7 +1442,12 @@ class Orchestrator:
                                             action_type="tool",
                                             action_target=tc.name,
                                             contract_action=contract_action,
-                                            contract_result="needs_confirmation",
+                                            # A precheck refusal (an MCP tool
+                                            # the client refuses) asks nothing.
+                                            contract_result=(
+                                                "needs_confirmation"
+                                                if _gated.get("needs_confirmation") else "blocked"
+                                            ),
                                             triggered_by="subagent",
                                             context_skills=list(agent_def.skills or []),
                                             rationale=str(_gated.get("error", ""))[:300],

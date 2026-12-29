@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: agent_runtimes
-Version: 1.14.16
+Version: 1.14.22
 Summary: Agent Runtimes
 Project-URL: Homepage, https://github.com/datalayer/agent-runtimes
 Project-URL: Documentation, https://agent-runtimes.datalayer.tech
@@ -60,7 +60,7 @@ Requires-Dist: urllib3>=2.6.3
 Requires-Dist: websockets>=13
 Provides-Extra: a2a
 Requires-Dist: a2a-sdk[all]<0.4.0,>=0.3.0; extra == 'a2a'
-Requires-Dist: fasta2a<2.2,>=2.1.1; extra == 'a2a'
+Requires-Dist: fasta2a<2.2,>=2.1.4; extra == 'a2a'
 Provides-Extra: a2ui
 Requires-Dist: a2ui-agent-sdk<0.13,>=0.12.0; extra == 'a2ui'
 Requires-Dist: a2ui-core<0.8,>=0.7.0; extra == 'a2ui'

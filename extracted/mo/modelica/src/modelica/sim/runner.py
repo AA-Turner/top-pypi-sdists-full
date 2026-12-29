@@ -210,6 +210,26 @@ def assemble(  # noqa: PLR0913 - what one run wrote
     )
 
 
+def _spilled(
+    spill: Any,  # noqa: ANN401 - a ctypes function pointer
+    held: tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]],
+    rows: int,
+    widths: tuple[int, int],
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    """The three row buffers grown to ``rows``, the rest copied from the engine."""
+    cap = len(held[0])
+    sizes = (1, *widths)
+    grown = tuple(np.empty(rows * size) for size in sizes)
+    for new, old in zip(grown, held, strict=True):
+        new[: len(old)] = old
+    spill.restype = None
+    spill.argtypes = [*(ctypes.c_void_p for _ in grown), ctypes.c_size_t]
+    spill(
+        *(new[cap * size :].ctypes.data for new, size in zip(grown, sizes, strict=True)), rows - cap
+    )
+    return grown[0], grown[1], grown[2]
+
+
 def drive(  # noqa: PLR0913 - the knobs of `simulate`, plus the entry point
     system: System,
     entry: Any,  # noqa: ANN401 - a ctypes function pointer
@@ -225,11 +245,15 @@ def drive(  # noqa: PLR0913 - the knobs of `simulate`, plus the entry point
     absolute: float | None = None,
     every: bool = False,
     t0: float = 0.0,
+    spill: Any = None,  # noqa: ANN401 - a ctypes function pointer
 ) -> Run:
     """Call an ``md_run``-shaped entry point and read its buffers back into a `Run`.
 
     ``entry`` is ``md_run`` from a compiled model, or ``md_vm_run`` from the engine with the
     program handle as ``leading``. Both take the same arrays and return the same status.
+
+    ``spill`` is ``md_vm_spill``: it hands over the rows that did not fit, so the run is not
+    repeated for them. Without it a second run with a larger buffer fills them.
 
     With ``every`` the rows are what `modelica.sim.simulate` returns: the grid points, the
     start and stop instants, and both sides of each event; with no ``times`` or ``points``,
@@ -240,13 +264,12 @@ def drive(  # noqa: PLR0913 - the knobs of `simulate`, plus the entry point
     y0 = np.ascontiguousarray(np.asarray(y0, dtype=np.float64))
     w0 = np.asarray(w0, dtype=np.float64)
     dirs, lat, term = triggers(events)
-    # The rows: exactly the grid without `every`. With it, a guess; the runtime counts the rows
-    # it could not write, and one more run with that many fills them all. The two event buffers
-    # are far more than a well-behaved run needs; the chattering guard stops a runaway first.
+    # The rows: exactly the grid without `every`. With it, a guess; the event capacity is a
+    # guess too, large here because it is two arrays for one run. The runtime counts what did
+    # not fit: rows come from `spill`, and events need one more run.
     grid, cap, ev_cap = rows_for(stop, times, points, t0, every=every)
+    ev_cap = max(ev_cap, 1 << 20)
     n, nobs = len(y0), len(observed)
-    ev_out = np.zeros(ev_cap, dtype=np.float64)
-    ev_idx = np.zeros(ev_cap, dtype=np.float64)
     counters = np.zeros(9, dtype=np.float64)
     entry.restype = ctypes.c_int32
     entry.argtypes = [*(ctypes.c_void_p for _ in leading), *_RUN_ARGUMENTS]
@@ -255,6 +278,8 @@ def drive(  # noqa: PLR0913 - the knobs of `simulate`, plus the entry point
         t_out = np.zeros(cap, dtype=np.float64)
         out = np.zeros(cap * n, dtype=np.float64)
         obs = np.zeros(cap * nobs, dtype=np.float64)
+        ev_out = np.zeros(ev_cap, dtype=np.float64)
+        ev_idx = np.zeros(ev_cap, dtype=np.float64)
         # Every array goes across as its address: the entry point casts each to a slice of the
         # length passed beside it, and the arrays stay alive in this frame for the whole call.
         status = entry(
@@ -271,10 +296,14 @@ def drive(  # noqa: PLR0913 - the knobs of `simulate`, plus the entry point
             ev_out.ctypes.data, ev_idx.ctypes.data, ev_cap,
             counters.ctypes.data,
         )  # fmt: skip
-        rows = int(counters[8])
-        if rows <= cap:
-            break
-        cap = rows
+        rows, found = int(counters[8]), int(counters[6])
+        if found <= ev_cap:
+            if rows <= cap:
+                break
+            if spill is not None:
+                t_out, out, obs = _spilled(spill, (t_out, out, obs), rows, (n, nobs))
+                break
+        cap, ev_cap = max(cap, rows), max(ev_cap, found)
     return assemble(
         system,
         status=status,

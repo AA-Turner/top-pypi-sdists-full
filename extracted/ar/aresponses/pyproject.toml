@@ -36,9 +36,11 @@ aresponses = "aresponses.main"
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.179.0",
     "pytest",
     "pytest-aiohttp",
     "pytest-randomly",
+    "pytest-socket>=0.8.1",
     "ruff",
     "ty",
 ]
@@ -55,12 +57,16 @@ aresponses = ["py.typed"]
 
 [tool.setuptools_scm]
 
-[tool.pytest]
-addopts = ["--tb=short", "--durations=5"]
-norecursedirs = ["build", "dist"]
+[tool.pytest.ini_options]
+addopts = ["-m", "not stress", "--tb=short", "--durations=5"]
+markers = ["stress: heavy concurrency/soak tests (run with pytest -m stress)"]
+norecursedirs = ["build", "dist", ".hypothesis"]
 asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    "ignore:Unknown config option. asyncio_default_fixture_loop_scope:pytest.PytestConfigWarning",
+]
 
 [tool.ruff.format]
 exclude = ["*.md"]  # leave hand-written README examples alone

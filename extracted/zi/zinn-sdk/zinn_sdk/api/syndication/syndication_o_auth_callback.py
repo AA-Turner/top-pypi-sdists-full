@@ -64,10 +64,10 @@ def sync_detailed(
 ) -> Response[Any]:
     """The provider's browser redirect after consent.
 
-     Unauthenticated: it trusts only the signed `state`. Exchanges `code`, stores each account's token in
-    Vault, creates or re-credentials the connections (and, for our own platform organisation, links them
-    to the brand rows), then 302s to the screen that started it with
-    `social=connected|noAccounts|cancelled|badState|providerRefused|failed`.
+     Unauthenticated: it trusts only the signed `state` and connects nothing by itself. It 302s to the
+    screen that started it with `social=finish` and a one-time ticket, which the member who started it
+    completes with `finishConnect`, or with `social=cancelled|badState|providerRefused`. (A connect our
+    own staff start for our platform organisation is completed here.)
 
     Args:
         provider (SyndicationOAuthCallbackProvider):
@@ -104,10 +104,10 @@ async def asyncio_detailed(
 ) -> Response[Any]:
     """The provider's browser redirect after consent.
 
-     Unauthenticated: it trusts only the signed `state`. Exchanges `code`, stores each account's token in
-    Vault, creates or re-credentials the connections (and, for our own platform organisation, links them
-    to the brand rows), then 302s to the screen that started it with
-    `social=connected|noAccounts|cancelled|badState|providerRefused|failed`.
+     Unauthenticated: it trusts only the signed `state` and connects nothing by itself. It 302s to the
+    screen that started it with `social=finish` and a one-time ticket, which the member who started it
+    completes with `finishConnect`, or with `social=cancelled|badState|providerRefused`. (A connect our
+    own staff start for our platform organisation is completed here.)
 
     Args:
         provider (SyndicationOAuthCallbackProvider):

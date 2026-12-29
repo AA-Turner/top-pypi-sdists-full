@@ -59,6 +59,9 @@ class SiteBlueprint:
         updated_at (datetime.datetime):
         message (str | Unset): Why a capture failed, in human English. Empty otherwise. Rendered to the customer
             verbatim.
+        can_start_site (bool | Unset): Whether a **new** site can start from this blueprint. False while it is not
+            `deployable`, and for an app that can only go back onto the site it came from. Creating a site from such a
+            blueprint answers 422 `app_copy_unavailable`.
     """
 
     id: UUID
@@ -76,6 +79,7 @@ class SiteBlueprint:
     created_at: datetime.datetime
     updated_at: datetime.datetime
     message: str | Unset = UNSET
+    can_start_site: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -113,6 +117,8 @@ class SiteBlueprint:
 
         message = self.message
 
+        can_start_site = self.can_start_site
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -135,6 +141,8 @@ class SiteBlueprint:
         )
         if message is not UNSET:
             field_dict["message"] = message
+        if can_start_site is not UNSET:
+            field_dict["can_start_site"] = can_start_site
 
         return field_dict
 
@@ -184,6 +192,8 @@ class SiteBlueprint:
 
         message = d.pop("message", UNSET)
 
+        can_start_site = d.pop("can_start_site", UNSET)
+
         site_blueprint = cls(
             id=id,
             name=name,
@@ -200,6 +210,7 @@ class SiteBlueprint:
             created_at=created_at,
             updated_at=updated_at,
             message=message,
+            can_start_site=can_start_site,
         )
 
         site_blueprint.additional_properties = d

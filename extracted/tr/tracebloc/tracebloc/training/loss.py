@@ -32,10 +32,12 @@ class's method names, so a renamed method must rename its key too.
 from __future__ import annotations
 
 import inspect
+import logging
 import os
 import shutil
 from typing import Any, cast
 
+from tracebloc.console.logger import say
 from tracebloc.training.submitter import _FacadeCoordinator  # pyright: ignore[reportPrivateUsage]
 # utils/ is untyped.
 from tracebloc.utils.errors import format_exception
@@ -69,7 +71,10 @@ from tracebloc.training.loss_source import (
     _extract_top_level_imports,
     _imported_bindings,
 )
-from tracebloc.training.loss_policy import _resolve_loss_policy  # pyright: ignore[reportPrivateUsage]
+from tracebloc.training.loss_policy import (
+    PROBABILITIES_ERROR,
+    _resolve_loss_policy,  # pyright: ignore[reportPrivateUsage]
+)
 
 
 class LossFunctionConfig(_FacadeCoordinator):
@@ -390,7 +395,19 @@ class LossFunctionConfig(_FacadeCoordinator):
             self._f.print_error("_smoke_validate_custom_loss", error_msg)
             return
 
-    def loss_function(self, loss_function: object) -> None:
+    def _keep_custom_loss(self) -> bool:
+        """Whether the plan has a custom loss, which then stays."""
+        if self._f.loss_function.get(TYPE) != CUSTOM:
+            return False
+        say(
+            "The training keeps your loss.py. To use another loss, take "
+            "keep_custom=True out of loss_function().",
+            level=logging.INFO,
+        )
+        self._clear_errors()
+        return True
+
+    def loss_function(self, loss_function: object, keep_custom: bool = False) -> None:
         # Guard the type before any key access. A bare string (e.g.
         # ``loss_function('crossentropy')``) is a common mistake; without this
         # it fell through to the generic except below and surfaced the raw
@@ -403,6 +420,8 @@ class LossFunctionConfig(_FacadeCoordinator):
             )
             return
         loss_function = cast("dict[str, Any]", loss_function)
+        if keep_custom and self._keep_custom_loss():
+            return
         try:
             # Allowlist comes from the single source of truth (#129) — the same
             # table the __init__ default is read from, so the two can't diverge.
@@ -432,7 +451,12 @@ class LossFunctionConfig(_FacadeCoordinator):
                     )
             else:
                 if is_standard:
-                    if str(loss_function[VALUE]).lower() in allowed:
+                    value = str(loss_function[VALUE]).lower()
+                    if value == "crossentropy" and getattr(
+                        self._facade, "_probability_outputs", False
+                    ):
+                        self._f.print_error("loss_function", PROBABILITIES_ERROR)
+                    elif value in allowed:
                         self._set_loss_function(loss_function)
                         self._clear_errors()
                     else:

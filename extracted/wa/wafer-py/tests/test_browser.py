@@ -7636,6 +7636,23 @@ class TestPostSolvePassthroughLanding:
             )
         assert result.response.body == self._HTML.encode()
 
+    def test_mouse_recordings_are_loaded_before_the_page_is_opened(self):
+        """Read during a new browser's first solve, they kept Akamai's shared
+        worker waiting for up to 1.5 s (Linux container, 2026-12-27)."""
+        url = "https://www.homedepot.com/c/Return_Policy"
+        order = []
+
+        def documents():
+            order.append("page")
+            yield url, 200
+
+        with patch.object(
+            BrowserSolver, "_ensure_recordings",
+            lambda self: order.append("recordings"),
+        ):
+            self._solve(url, url, documents(), challenge_type="akamai")
+        assert order[:2] == ["recordings", "page"]
+
     def test_a_solve_reports_nothing_on_success(self):
         url = "https://fcc.report/FCC-ID/2AC7Z-ESPWROOM32"
         report = {}
@@ -16032,7 +16049,7 @@ class TestRenderMeetsDataDomeOnSwiftShader:
     def _render(
         self, *, platform, gpu, dom=_DOM, status=403, starts_over=0, timeout=30,
         cancelled=False, late_answer=None, then_lost=False, refused_first=False,
-        late=False, **render
+        late=False, keeps_webgl=False, **render
     ):
         solver, context, page = TestRenderOnWorker._setup(dom=dom, nav_status=status)
         # DataDome's 403 sets its own cookie, which is what names it.
@@ -16045,7 +16062,9 @@ class TestRenderMeetsDataDomeOnSwiftShader:
 
         def handler(*_args, **_kwargs):
             page._wafer_restart = len(asked) < starts_over and page._wafer_may_restart
-            page._wafer_restart_without_webgl = page._wafer_restart
+            page._wafer_restart_without_webgl = (
+                page._wafer_restart and not keeps_webgl
+            )
             asked.append(page._wafer_restart)
             solver._browser_interrupted = cancelled
             if late_answer is not None:
@@ -16116,6 +16135,59 @@ class TestRenderMeetsDataDomeOnSwiftShader:
         # another browser it is worked on in this one.
         assert solves == (1 if kasada else len(launches) - 1)
         assert result.response.status == status
+
+    def test_a_check_page_refused_while_the_page_settles_starts_over(self):
+        """homedepot.com's /c/ pages from Linux (2026-12-27): a render first
+        looked at the refusal and took it for one the check page had no part in."""
+        from wafer.browser import _akamai
+
+        page_html = "<html><body>" + "return policy " * 2000 + "</body></html>"
+        refusal = "<html><head><title>Error Page</title><script src='/x?v=1'></script>"
+        shown = [self._BEHAVIORAL]
+        solver, context, page = TestRenderOnWorker._setup(
+            dom=page_html, url="https://www.homedepot.com/c/Return_Policy"
+        )
+        page.content.side_effect = lambda: shown[0]
+        opened = []
+
+        def settle(*_args, **_kwargs):
+            opened.append(shown[0])
+            if len(opened) > 1:
+                shown[0] = page_html
+                return
+            shown[0] = refusal
+            answer = _fake_document_response(page.url, 403)
+            answer.headers_array.return_value = [
+                {"name": "set-cookie", "value": "bm_so=refused; Path=/"}
+            ]
+            for event, listener in [on.args for on in page.on.call_args_list]:
+                if event == "response":
+                    listener(answer)
+
+        with (
+            patch.object(
+                _akamai, "_document_head",
+                side_effect=lambda _: (len(shown[0]), shown[0]),
+            ),
+            patch.object(solver, "_wait_for_hydration", side_effect=settle),
+            patch.object(
+                solver, "_dispatch_challenge",
+                side_effect=lambda page, _kind, ms, documents=None, **_k: (
+                    _akamai.wait_for_akamai(MagicMock(), page, ms, documents)
+                ),
+            ),
+        ):
+            result = TestRenderOnWorker._run(solver, context, timeout=30)
+        assert len(opened) == 2
+        assert page.reload.call_count == 0
+        assert result.response.body == page_html.encode()
+
+    def test_starts_over_with_webgl_when_the_refusal_was_not_about_it(self):
+        modes, _, _ = self._render(
+            platform="darwin", gpu=None, dom=self._BEHAVIORAL, status=429,
+            starts_over=1, keeps_webgl=True,
+        )
+        assert modes == [True, True]
 
     def test_a_cancelled_render_does_not_start_over(self):
         modes, _, result = self._render(

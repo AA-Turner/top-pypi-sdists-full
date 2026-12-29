@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 from ....generated.samples.part import FIELD_OWNERS
 from ....generated.samples.samples import MAX_EXTRAS_BYTES
 from ..losses import LossKind, RunLosses
+from .dataset_row import fit_dataset_name, warn_missing_task_id
 from .bundles import SAMPLE_FILE_MAX_BYTES, TEXT_ARTIFACT_KIND, BundleKind, Bundles, SampleFileTooLarge
 from .tokens import PerTokenPolicy, pick_token_arrays, summarize_tokens
 from .wire import (
@@ -139,6 +140,8 @@ class PartPreparer:
             if default is not None:
                 part["seal_step"] = default
         prepared.task = self._take_task(part, prepared)
+        fit_dataset_name(part)
+        warn_missing_task_id(part)
         log_text = split_log(part)
         if log_text is not None:
             log_text, is_cut = cut_tail(log_text, MAX_LOG_BYTES)

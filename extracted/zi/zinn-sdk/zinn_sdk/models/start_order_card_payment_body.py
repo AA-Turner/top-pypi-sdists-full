@@ -15,19 +15,32 @@ T = TypeVar("T", bound="StartOrderCardPaymentBody")
 class StartOrderCardPaymentBody:
     """
     Attributes:
+        accept_refund_terms (bool | Unset): The customer's EXPRESS agreement that **refunds are issued as Zinn® credit**
+            on their account, not to the original payment method. Asked once per organisation and wording version, before a
+            payment outside the cart. `true`: the customer agreed; it is recorded. `false`: this client can ask; with no
+            agreement on file the request is refused `422 REFUND_TERMS_REQUIRED` before anything is charged, so ask the
+            customer and send the same request with `true`. Omitted: this client cannot ask; the payment goes on and the
+            question comes at a later payment. A bill the organisation already owes (a renewal, metered use) is never
+            refused for it, nor is adding credit or saving a card while one is open. ⛔ No schema `default` (a defaulted
+            property becomes REQUIRED in the generated TypeScript).
         save_card (bool | Unset): The customer left "Renew automatically" ticked (it starts ticked). Ignored where the
             market does not let a card renew unattended. Default: False.
     """
 
+    accept_refund_terms: bool | Unset = UNSET
     save_card: bool | Unset = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        accept_refund_terms = self.accept_refund_terms
+
         save_card = self.save_card
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
+        if accept_refund_terms is not UNSET:
+            field_dict["accept_refund_terms"] = accept_refund_terms
         if save_card is not UNSET:
             field_dict["save_card"] = save_card
 
@@ -36,9 +49,12 @@ class StartOrderCardPaymentBody:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
+        accept_refund_terms = d.pop("accept_refund_terms", UNSET)
+
         save_card = d.pop("save_card", UNSET)
 
         start_order_card_payment_body = cls(
+            accept_refund_terms=accept_refund_terms,
             save_card=save_card,
         )
 

@@ -2684,6 +2684,18 @@ def test_section_replacement_can_borrow_its_document() -> None:
         """)
 
 
+def test_section_can_borrow_its_inline_parent_before_promotion() -> None:
+    doc = tomlrt.loads("a = {x=0x1}\n")
+    doc.install("a.b", Table.section({"saved": doc.table("a")}))
+    assert tomlrt.dumps(doc) == td("""
+        [a]
+        x = 0x1
+
+        [a.b]
+        saved = {x=0x1}
+        """)
+
+
 def test_nested_section_can_borrow_its_new_parent() -> None:
     doc = tomlrt.loads(
         td("""
@@ -2714,7 +2726,7 @@ def test_aot_replacement_reuses_the_displaced_table_as_an_entry() -> None:
     assert tomlrt.dumps(doc) == "[[rows]]\nv = 2\n"
 
 
-def test_aot_replacement_snapshots_repeated_sources_before_inserting_headers() -> None:
+def test_aot_replacement_reuses_the_displaced_table_once() -> None:
     doc = tomlrt.loads("[old]\nx=1")
     old = doc.table("old")
     doc["old"] = AoT([{"a": old}, {"b": old}])
@@ -2733,7 +2745,7 @@ def test_aot_replacement_snapshots_repeated_sources_before_inserting_headers() -
 
         [old.b]
         x=1
-        """).removesuffix("\n")
+        """)
     assert _reparses(out) == doc.to_dict()
 
 
@@ -2838,98 +2850,29 @@ def test_update_from_a_popped_subtree_leaves_it_intact() -> None:
     assert orphan.to_dict() == {"x": 1, "sub": {"y": 2}}
 
 
-def test_failed_update_restores_normal_adoption_after_partial_progress() -> None:
+def test_failed_update_keeps_what_it_had_stored() -> None:
     source = tomlrt.loads("[private]\nx = 1\n")
     private = source.table("private")
     del source["private"]
     target = tomlrt.loads("keep = 0\n")
     with pytest.raises(TypeError, match="cannot convert NoneType"):
-        target.update({"copied": private, "bad": None})
-    assert target.table("copied") is not private
-    target["moved"] = private
+        target.update({"moved": private, "bad": None})
     assert target.table("moved") is private
+    target["copied"] = private
+    assert target.table("copied") is not private
     private["x"] = 2
     expected = td("""
         keep = 0
 
-        [copied]
-        x = 1
-
         [moved]
         x = 2
+
+        [copied]
+        x = 1
         """)
     assert tomlrt.dumps(target) == expected
     assert _reparses(expected) == target.to_dict()
     assert tomlrt.dumps(source) == ""
-
-
-def test_nested_update_protection_is_scoped_to_its_destination() -> None:
-    outer_doc = tomlrt.loads(
-        td("""
-        [root.source]
-        value = 1
-        [root.sibling]
-        x = 2
-        """)
-    )
-    outer = outer_doc.table("root")
-    del outer_doc["root"]
-    incoming = outer.table("source")
-    sibling = outer.table("sibling")
-    inner_doc = tomlrt.loads("[source]\ny = 3\n")
-    inner = inner_doc.table("source")
-    del inner_doc["source"]
-    target = Document()
-
-    class InnerInt(int):
-        def __deepcopy__(self, _memo: dict[int, object]) -> int:
-            target["outer_sibling"] = sibling
-            return int(self)
-
-    class OuterInt(int):
-        def __deepcopy__(self, _memo: dict[int, object]) -> int:
-            with pytest.raises(TypeError, match="cannot convert NoneType"):
-                target.update({"inner": inner, "bad": None})
-            target["outer_after"] = sibling
-            target["inner_released"] = inner
-            return int(self)
-
-    inner["y"] = InnerInt(3)
-    incoming["value"] = OuterInt(1)
-    target.update({"copied": incoming})
-    assert target.table("outer_sibling") is not sibling
-    assert target.table("outer_after") is not sibling
-    assert target.table("inner") is not inner
-    assert target.table("inner_released") is inner
-    sibling["x"] = 20
-    incoming["value"] = 5
-    inner["y"] = 4
-    expected = td("""
-        [outer_sibling]
-        x = 2
-
-        [inner]
-        y = 3
-
-        [outer_after]
-        x = 2
-
-        [inner_released]
-        y = 4
-
-        [copied]
-        value = 1
-        """)
-    assert tomlrt.dumps(target) == expected
-    assert _reparses(expected) == target.to_dict()
-    outer_doc["remaining"] = outer
-    assert tomlrt.dumps(outer_doc) == td("""
-        [remaining.source]
-        value = 5
-        [remaining.sibling]
-        x = 20
-        """)
-    assert tomlrt.dumps(inner_doc) == ""
 
 
 def test_update_copies_child_of_parent_orphaned_by_the_current_write() -> None:
@@ -2940,7 +2883,7 @@ def test_update_copies_child_of_parent_orphaned_by_the_current_write() -> None:
     child = doc.table("outer.child")
     doc.update({"private": private, "outer": child})
     assert doc.table("outer") is not child
-    assert doc.table("private") is not private
+    assert doc.table("private") is private
     expected = td("""
         [outer]
         x = 1
@@ -2949,7 +2892,6 @@ def test_update_copies_child_of_parent_orphaned_by_the_current_write() -> None:
         """)
     assert tomlrt.dumps(doc) == expected
     assert _reparses(expected) == doc.to_dict()
-    assert tomlrt.dumps(private) == "value = 9\n"
     assert tomlrt.dumps(source) == ""
 
 
@@ -2971,49 +2913,47 @@ def test_factory_update_keeps_references_for_later_attachment() -> None:
     assert tomlrt.dumps(source) == ""
 
 
-def test_update_keeps_fresh_aot_entries_live_but_copies_existing_layout() -> None:
+def test_update_keeps_every_entry_of_a_factory_live() -> None:
     source = tomlrt.loads("[template]\nx = 1 # keep\n")
     factory = AoT([source.table("template"), {"x": 2}])
     layout_entry, fresh_entry = factory
     target = Document()
     target.update({"rows": factory})
     assert target.aot("rows") is factory
-    assert factory[0] is not layout_entry
+    assert factory[0] is layout_entry
     assert factory[1] is fresh_entry
     layout_entry["x"] = 8
     fresh_entry["x"] = 3
     expected = td("""
         [[rows]]
-        x = 1 # keep
+        x = 8 # keep
 
         [[rows]]
         x = 3
         """)
     assert tomlrt.dumps(target) == expected
     assert _reparses(expected) == target.to_dict()
-    assert tomlrt.dumps(layout_entry) == "x = 8 # keep\n"
     assert tomlrt.dumps(source) == "[template]\nx = 1 # keep\n"
 
 
-def test_update_copies_a_private_aot_without_preventing_later_adoption() -> None:
+def test_update_attaches_a_detached_aot_live() -> None:
     source = tomlrt.loads("[[items]]\nx = 1\n")
     held = source.aot("items")
     del source["items"]
     target = Document()
-    target.update({"copied": held})
-    assert target.aot("copied") is not held
-    target["moved"] = held
+    target.update({"moved": held, "copied": held})
     assert target.aot("moved") is held
+    assert target.aot("copied") is not held
     held.add({"x": 2})
     expected = td("""
-        [[copied]]
-        x = 1
-
         [[moved]]
         x = 1
 
         [[moved]]
         x = 2
+
+        [[copied]]
+        x = 1
         """)
     assert tomlrt.dumps(target) == expected
     assert _reparses(expected) == target.to_dict()

@@ -21,6 +21,14 @@ class ExtraPurchaseCreate:
     """Optional body for purchasing an extra — the price + fulfilment path are server-decided.
 
     Attributes:
+        accept_refund_terms (bool | Unset): The customer's EXPRESS agreement that **refunds are issued as Zinn® credit**
+            on their account, not to the original payment method. Asked once per organisation and wording version, before a
+            payment outside the cart. `true`: the customer agreed; it is recorded. `false`: this client can ask; with no
+            agreement on file the request is refused `422 REFUND_TERMS_REQUIRED` before anything is charged, so ask the
+            customer and send the same request with `true`. Omitted: this client cannot ask; the payment goes on and the
+            question comes at a later payment. A bill the organisation already owes (a renewal, metered use) is never
+            refused for it, nor is adding credit or saving a card while one is open. ⛔ No schema `default` (a defaulted
+            property becomes REQUIRED in the generated TypeScript).
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         term (ExtraPurchaseCreateTerm | Unset): `annual` pays an **SEO tool** twelve months at a time at V1's yearly
@@ -89,6 +97,7 @@ class ExtraPurchaseCreate:
             this field keeps the behaviour it has always had. Default: ExtraPurchaseCreatePayWith.CARD.
     """
 
+    accept_refund_terms: bool | Unset = UNSET
     org_id: UUID | Unset = UNSET
     term: ExtraPurchaseCreateTerm | Unset = UNSET
     site_id: None | Unset | UUID = UNSET
@@ -106,6 +115,8 @@ class ExtraPurchaseCreate:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        accept_refund_terms = self.accept_refund_terms
+
         org_id: str | Unset = UNSET
         if not isinstance(self.org_id, Unset):
             org_id = str(self.org_id)
@@ -183,6 +194,8 @@ class ExtraPurchaseCreate:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
+        if accept_refund_terms is not UNSET:
+            field_dict["accept_refund_terms"] = accept_refund_terms
         if org_id is not UNSET:
             field_dict["org_id"] = org_id
         if term is not UNSET:
@@ -217,6 +230,8 @@ class ExtraPurchaseCreate:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
+        accept_refund_terms = d.pop("accept_refund_terms", UNSET)
+
         _org_id = d.pop("org_id", UNSET)
         org_id: UUID | Unset
         if isinstance(_org_id, Unset):
@@ -352,6 +367,7 @@ class ExtraPurchaseCreate:
             pay_with = ExtraPurchaseCreatePayWith(_pay_with)
 
         extra_purchase_create = cls(
+            accept_refund_terms=accept_refund_terms,
             org_id=org_id,
             term=term,
             site_id=site_id,

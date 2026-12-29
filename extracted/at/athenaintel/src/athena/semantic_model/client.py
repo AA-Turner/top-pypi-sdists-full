@@ -4,10 +4,14 @@ import typing
 
 from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from ..core.request_options import RequestOptions
+from ..types.semantic_model_export_column_in import SemanticModelExportColumnIn
+from ..types.semantic_model_export_row_in import SemanticModelExportRowIn
 from ..types.semantic_model_meta_response_out import SemanticModelMetaResponseOut
 from ..types.semantic_model_query_response_out import SemanticModelQueryResponseOut
 from ..types.semantic_model_token_response_out import SemanticModelTokenResponseOut
 from .raw_client import AsyncRawSemanticModelClient, RawSemanticModelClient
+from .types.semantic_model_export_request_in_format import SemanticModelExportRequestInFormat
+from .types.semantic_model_export_request_in_order_item import SemanticModelExportRequestInOrderItem
 from .types.semantic_model_query_request_in_order_item import SemanticModelQueryRequestInOrderItem
 
 # this is used as the default value for optional parameters
@@ -28,6 +32,107 @@ class SemanticModelClient:
         RawSemanticModelClient
         """
         return self._raw_client
+
+    def export(
+        self,
+        asset_id: str,
+        *,
+        format: SemanticModelExportRequestInFormat,
+        measures: typing.Sequence[str],
+        as_table: typing.Optional[bool] = OMIT,
+        columns: typing.Optional[typing.Sequence[SemanticModelExportColumnIn]] = OMIT,
+        dimensions: typing.Optional[typing.Sequence[str]] = OMIT,
+        filters: typing.Optional[typing.Sequence[typing.Dict[str, typing.Optional[typing.Any]]]] = OMIT,
+        limit: typing.Optional[int] = OMIT,
+        order: typing.Optional[typing.Sequence[SemanticModelExportRequestInOrderItem]] = OMIT,
+        rows_above: typing.Optional[typing.Sequence[SemanticModelExportRowIn]] = OMIT,
+        rows_below: typing.Optional[typing.Sequence[SemanticModelExportRowIn]] = OMIT,
+        sheet_name: typing.Optional[str] = OMIT,
+        time_dimensions: typing.Optional[typing.Sequence[typing.Dict[str, typing.Optional[typing.Any]]]] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> typing.Iterator[bytes]:
+        """
+        Run a metric query and answer its rows as a CSV or XLSX file, up to 150000 rows. The same access checks as the query endpoint apply. Rows are in the order asked for, ties by the grouping columns.
+
+        Parameters
+        ----------
+        asset_id : str
+
+        format : SemanticModelExportRequestInFormat
+            The file to write
+
+        measures : typing.Sequence[str]
+            List of measure identifiers, e.g. ["orders.total_revenue"]
+
+        as_table : typing.Optional[bool]
+            The headings and rows of an XLSX as an Excel table
+
+        columns : typing.Optional[typing.Sequence[SemanticModelExportColumnIn]]
+            The file's columns, in order. Omitted: every dimension, time dimension and measure, headed by the model's own titles.
+
+        dimensions : typing.Optional[typing.Sequence[str]]
+            Optional dimension identifiers for grouping
+
+        filters : typing.Optional[typing.Sequence[typing.Dict[str, typing.Optional[typing.Any]]]]
+            Optional filters
+
+        limit : typing.Optional[int]
+            Maximum rows to write (1-150000). When the result was cut at this limit the response header "X-Athena-Truncated" is "true".
+
+        order : typing.Optional[typing.Sequence[SemanticModelExportRequestInOrderItem]]
+            Optional ordering as [member, direction] pairs applied before "limit", e.g. [["orders.count", "desc"]] for a server-side top-N. Direction must be "asc" or "desc". Entries may also be given as {"member": "orders.count", "direction": "desc"} objects.
+
+        rows_above : typing.Optional[typing.Sequence[SemanticModelExportRowIn]]
+            Rows before the headings
+
+        rows_below : typing.Optional[typing.Sequence[SemanticModelExportRowIn]]
+            Rows after the data
+
+        sheet_name : typing.Optional[str]
+            The XLSX sheet's name
+
+        time_dimensions : typing.Optional[typing.Sequence[typing.Dict[str, typing.Optional[typing.Any]]]]
+            Optional Cube time dimension configs, e.g. [{"dimension": "orders.created_at", "granularity": "month", "dateRange": ["2026-01-01", "2026-06-30"]}]. The camelCase spelling "timeDimensions" (Cube's own, and the one the rest of Athena uses) is accepted as well.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration. You can pass in configuration such as `chunk_size`, and more to customize the request and response.
+
+        Returns
+        -------
+        typing.Iterator[bytes]
+            The file
+
+        Examples
+        --------
+        from athena import Athena
+
+        client = Athena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+        client.semantic_model.export(
+            asset_id="asset_id",
+            format="csv",
+            measures=["measures", "measures"],
+        )
+        """
+        with self._raw_client.export(
+            asset_id,
+            format=format,
+            measures=measures,
+            as_table=as_table,
+            columns=columns,
+            dimensions=dimensions,
+            filters=filters,
+            limit=limit,
+            order=order,
+            rows_above=rows_above,
+            rows_below=rows_below,
+            sheet_name=sheet_name,
+            time_dimensions=time_dimensions,
+            request_options=request_options,
+        ) as r:
+            yield from r.data
 
     def generate_token(
         self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None
@@ -180,6 +285,116 @@ class AsyncSemanticModelClient:
         AsyncRawSemanticModelClient
         """
         return self._raw_client
+
+    async def export(
+        self,
+        asset_id: str,
+        *,
+        format: SemanticModelExportRequestInFormat,
+        measures: typing.Sequence[str],
+        as_table: typing.Optional[bool] = OMIT,
+        columns: typing.Optional[typing.Sequence[SemanticModelExportColumnIn]] = OMIT,
+        dimensions: typing.Optional[typing.Sequence[str]] = OMIT,
+        filters: typing.Optional[typing.Sequence[typing.Dict[str, typing.Optional[typing.Any]]]] = OMIT,
+        limit: typing.Optional[int] = OMIT,
+        order: typing.Optional[typing.Sequence[SemanticModelExportRequestInOrderItem]] = OMIT,
+        rows_above: typing.Optional[typing.Sequence[SemanticModelExportRowIn]] = OMIT,
+        rows_below: typing.Optional[typing.Sequence[SemanticModelExportRowIn]] = OMIT,
+        sheet_name: typing.Optional[str] = OMIT,
+        time_dimensions: typing.Optional[typing.Sequence[typing.Dict[str, typing.Optional[typing.Any]]]] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> typing.AsyncIterator[bytes]:
+        """
+        Run a metric query and answer its rows as a CSV or XLSX file, up to 150000 rows. The same access checks as the query endpoint apply. Rows are in the order asked for, ties by the grouping columns.
+
+        Parameters
+        ----------
+        asset_id : str
+
+        format : SemanticModelExportRequestInFormat
+            The file to write
+
+        measures : typing.Sequence[str]
+            List of measure identifiers, e.g. ["orders.total_revenue"]
+
+        as_table : typing.Optional[bool]
+            The headings and rows of an XLSX as an Excel table
+
+        columns : typing.Optional[typing.Sequence[SemanticModelExportColumnIn]]
+            The file's columns, in order. Omitted: every dimension, time dimension and measure, headed by the model's own titles.
+
+        dimensions : typing.Optional[typing.Sequence[str]]
+            Optional dimension identifiers for grouping
+
+        filters : typing.Optional[typing.Sequence[typing.Dict[str, typing.Optional[typing.Any]]]]
+            Optional filters
+
+        limit : typing.Optional[int]
+            Maximum rows to write (1-150000). When the result was cut at this limit the response header "X-Athena-Truncated" is "true".
+
+        order : typing.Optional[typing.Sequence[SemanticModelExportRequestInOrderItem]]
+            Optional ordering as [member, direction] pairs applied before "limit", e.g. [["orders.count", "desc"]] for a server-side top-N. Direction must be "asc" or "desc". Entries may also be given as {"member": "orders.count", "direction": "desc"} objects.
+
+        rows_above : typing.Optional[typing.Sequence[SemanticModelExportRowIn]]
+            Rows before the headings
+
+        rows_below : typing.Optional[typing.Sequence[SemanticModelExportRowIn]]
+            Rows after the data
+
+        sheet_name : typing.Optional[str]
+            The XLSX sheet's name
+
+        time_dimensions : typing.Optional[typing.Sequence[typing.Dict[str, typing.Optional[typing.Any]]]]
+            Optional Cube time dimension configs, e.g. [{"dimension": "orders.created_at", "granularity": "month", "dateRange": ["2026-01-01", "2026-06-30"]}]. The camelCase spelling "timeDimensions" (Cube's own, and the one the rest of Athena uses) is accepted as well.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration. You can pass in configuration such as `chunk_size`, and more to customize the request and response.
+
+        Returns
+        -------
+        typing.AsyncIterator[bytes]
+            The file
+
+        Examples
+        --------
+        import asyncio
+
+        from athena import AsyncAthena
+
+        client = AsyncAthena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+
+
+        async def main() -> None:
+            await client.semantic_model.export(
+                asset_id="asset_id",
+                format="csv",
+                measures=["measures", "measures"],
+            )
+
+
+        asyncio.run(main())
+        """
+        async with self._raw_client.export(
+            asset_id,
+            format=format,
+            measures=measures,
+            as_table=as_table,
+            columns=columns,
+            dimensions=dimensions,
+            filters=filters,
+            limit=limit,
+            order=order,
+            rows_above=rows_above,
+            rows_below=rows_below,
+            sheet_name=sheet_name,
+            time_dimensions=time_dimensions,
+            request_options=request_options,
+        ) as r:
+            async for _chunk in r.data:
+                yield _chunk
 
     async def generate_token(
         self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None

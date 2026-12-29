@@ -15,12 +15,12 @@ from typing import Any
 
 import pytest
 
-from shipmill.cli import main
-from shipmill.doctor import CALLER, OPERATE_CALLER, doctor
-from shipmill.domain.release.caller import land_environment
-from shipmill.errors import ReleaseError
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.release.caller import CALLER, OPERATE_CALLER, land_environment
 
 from .conftest import Repo
+from .connecting import main
+from .doctoring import doctor
 from .test_runs_on import _jobs, _unscheduled
 from .workflow_yaml import Yaml
 
@@ -215,7 +215,7 @@ def test_s054_18_caller_land_as_app_sets_the_environment_on_the_land_job(
 def test_s054_18_land_as_app_without_app_id_exits_2_naming_it_and_writes_nothing(repo: Repo) -> None:
     assert main(["--repo", str(repo.root), "init", "--force"]) == 0
     before = (repo.root / CALLER).read_bytes()
-    with pytest.raises(ReleaseError, match=r"sets no \[agents\] app_id"):
+    with pytest.raises(ShipmillError, match=r"sets no \[agents\] app_id"):
         main(["--repo", str(repo.root), "init", "--caller", "--force", "--land-as-app"])
     assert (repo.root / CALLER).read_bytes() == before
     # the full init writes a policy with no app_id: it refuses before any write, exit 2
@@ -224,7 +224,7 @@ def test_s054_18_land_as_app_without_app_id_exits_2_naming_it_and_writes_nothing
     argv = [sys.executable, "-m", "shipmill", "--repo", str(repo.root), "init", "--land-as-app"]
     out = subprocess.run(argv, capture_output=True, text=True, check=False)
     assert out.returncode == 2
-    assert "[agents] app_id" in out.stderr and "init --caller --land-as-app" in out.stderr
+    assert "[agents] app_id" in out.stdout and "init --caller --land-as-app" in out.stdout
     assert not (repo.root / CALLER).exists() and not (repo.root / ".github" / "shipmill.toml").exists()
 
 
@@ -242,6 +242,6 @@ def test_s054_18_doctor_rewrites_an_opted_in_caller_keeping_the_opt_in(repo: Rep
 @pytest.mark.parametrize("flag", ["--operate", "--downstream"])
 def test_s054_18_land_as_app_is_refused_where_no_release_workflow_is_written(repo: Repo, flag: str) -> None:
     _with_app(repo)
-    with pytest.raises(ReleaseError, match="--land-as-app"):
+    with pytest.raises(ShipmillError, match="--land-as-app"):
         main(["--repo", str(repo.root), "init", flag, "--force", "--land-as-app"])
     assert not (repo.root / OPERATE_CALLER).exists()

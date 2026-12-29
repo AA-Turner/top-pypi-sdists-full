@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: csv23
-Version: 0.4
+Version: 0.4.1
 Summary: Python 2/3 unicode CSV compatibility layer
 Author-email: Sebastian Bank <sebastian.bank@uni-leipzig.de>
 License-Expression: MIT
@@ -65,7 +65,7 @@ Installation
 
 This package runs under Python 3.11+, use pip_ to install:
 
-.. code:: bash
+.. code:: shell
 
     $ pip install csv23
 

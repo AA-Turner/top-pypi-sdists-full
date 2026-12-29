@@ -55,6 +55,8 @@ pub(crate) mod goals {
         /// How many rests a meet was read below one of its complements, on this
         /// thread.
         static COMPLEMENTS_READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        /// The rules a meet's reading asked inside a [`rules`] call, in order.
+        static RULES: RefCell<Option<Vec<&'static str>>> = const { RefCell::new(None) };
         /// How many constructors stand on the path to the frame running.
         static CROSSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         /// The goals the path holds open, each with [`CROSSED`] as it was opened.
@@ -157,6 +159,23 @@ pub(crate) mod goals {
     /// before and after a question, what moved is how many it asked.
     pub(crate) fn complements_read() -> u64 {
         COMPLEMENTS_READ.with(std::cell::Cell::get)
+    }
+
+    /// Note that a meet's reading asked `rule` of its members, where a count is running.
+    pub(crate) fn asked_a_rule(rule: &'static str) {
+        RULES.with_borrow_mut(|rules| rules.iter_mut().for_each(|rules| rules.push(rule)));
+    }
+
+    /// Run `query`, and give back the rules a meet's reading asked in it, in order.
+    pub(crate) fn rules<T>(query: impl FnOnce() -> T) -> (T, Vec<&'static str>) {
+        RULES.set(Some(Vec::new()));
+        let answer = query();
+        (
+            answer,
+            RULES
+                .take()
+                .expect("the list installed above is still there"),
+        )
     }
 
     /// What one counted query asked.
@@ -1900,8 +1919,8 @@ fn a_product_joined_beside_another_member_is_asked_inside_the_closure() {
 // THEORY: regularity-bounds-the-goals
 /// The products a union and its definition hold are joined, so a goal may hold the complement
 /// of a joined product, and a part of the subject is asked beside the complement of the union
-/// at the joined part: `list[float]` and `tuple[bool, Literal[0]]` below `tuple[int, float]`
-/// and `R`, for `R` the union of a constant and `tuple[int, R]`.
+/// at the joined part: `tuple[float, ...]` and `tuple[bool, Literal[0]]` below
+/// `tuple[int, float]` and `R`, for `R` the union of a constant and `tuple[int, R]`.
 #[test]
 fn what_is_left_of_a_joined_product_is_asked_inside_the_closure() {
     let literal = |at| Schema::Literal(crate::ir::ConstIx::new(at));
@@ -1912,7 +1931,7 @@ fn what_is_left_of_a_joined_product_is_asked_inside_the_closure() {
     let at_the_part = Schema::union([Schema::Float, this]);
     let rows = [
         (
-            list_of(Schema::Float),
+            Schema::tuple(SeqShape::homogeneous(Schema::Float)),
             pair(Schema::Int, at_the_part.clone()),
         ),
         (pair(Schema::Bool, literal(0)), at_the_part),

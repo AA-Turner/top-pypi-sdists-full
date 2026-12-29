@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import datetime
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.container_logs_part_type_1 import ContainerLogsPartType1
+from ..models.container_logs_part_type_2_type_1 import ContainerLogsPartType2Type1
+from ..models.container_logs_part_type_3_type_1 import ContainerLogsPartType3Type1
+from ..models.container_logs_source import ContainerLogsSource
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -27,6 +32,11 @@ class ContainerLogs:
             offers a support ticket, never a guess.
         previous (bool): True when this is each pod's last crashed run.
         pods (list[ContainerLogsPodsItem]):
+        source (ContainerLogsSource | Unset): Read from the running pods now, or kept from release `release`.
+        release (int | Unset): Only with `source` `kept`.
+        part (ContainerLogsPartType1 | ContainerLogsPartType2Type1 | ContainerLogsPartType3Type1 | None | Unset): Only
+            with `source` `kept`; null when nothing was kept.
+        kept_at (datetime.datetime | None | Unset): When the output was kept.
         since_seconds (int | None | Unset): The window read after clamping (1..3600), or null when the whole tail was
             read.
     """
@@ -35,6 +45,10 @@ class ContainerLogs:
     cause: ContainerLogsCause
     previous: bool
     pods: list[ContainerLogsPodsItem]
+    source: ContainerLogsSource | Unset = UNSET
+    release: int | Unset = UNSET
+    part: ContainerLogsPartType1 | ContainerLogsPartType2Type1 | ContainerLogsPartType3Type1 | None | Unset = UNSET
+    kept_at: datetime.datetime | None | Unset = UNSET
     since_seconds: int | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -49,6 +63,32 @@ class ContainerLogs:
         for pods_item_data in self.pods:
             pods_item = pods_item_data.to_dict()
             pods.append(pods_item)
+
+        source: str | Unset = UNSET
+        if not isinstance(self.source, Unset):
+            source = self.source.value
+
+        release = self.release
+
+        part: None | str | Unset
+        if isinstance(self.part, Unset):
+            part = UNSET
+        elif isinstance(self.part, ContainerLogsPartType1):
+            part = self.part.value
+        elif isinstance(self.part, ContainerLogsPartType2Type1):
+            part = self.part.value
+        elif isinstance(self.part, ContainerLogsPartType3Type1):
+            part = self.part.value
+        else:
+            part = self.part
+
+        kept_at: None | str | Unset
+        if isinstance(self.kept_at, Unset):
+            kept_at = UNSET
+        elif isinstance(self.kept_at, datetime.datetime):
+            kept_at = self.kept_at.isoformat()
+        else:
+            kept_at = self.kept_at
 
         since_seconds: int | None | Unset
         if isinstance(self.since_seconds, Unset):
@@ -66,6 +106,14 @@ class ContainerLogs:
                 "pods": pods,
             }
         )
+        if source is not UNSET:
+            field_dict["source"] = source
+        if release is not UNSET:
+            field_dict["release"] = release
+        if part is not UNSET:
+            field_dict["part"] = part
+        if kept_at is not UNSET:
+            field_dict["kept_at"] = kept_at
         if since_seconds is not UNSET:
             field_dict["since_seconds"] = since_seconds
 
@@ -90,6 +138,69 @@ class ContainerLogs:
 
             pods.append(pods_item)
 
+        _source = d.pop("source", UNSET)
+        source: ContainerLogsSource | Unset
+        if isinstance(_source, Unset):
+            source = UNSET
+        else:
+            source = ContainerLogsSource(_source)
+
+        release = d.pop("release", UNSET)
+
+        def _parse_part(
+            data: object,
+        ) -> ContainerLogsPartType1 | ContainerLogsPartType2Type1 | ContainerLogsPartType3Type1 | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                part_type_1 = ContainerLogsPartType1(data)
+
+                return part_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                part_type_2_type_1 = ContainerLogsPartType2Type1(data)
+
+                return part_type_2_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                part_type_3_type_1 = ContainerLogsPartType3Type1(data)
+
+                return part_type_3_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(
+                ContainerLogsPartType1 | ContainerLogsPartType2Type1 | ContainerLogsPartType3Type1 | None | Unset, data
+            )
+
+        part = _parse_part(d.pop("part", UNSET))
+
+        def _parse_kept_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                kept_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return kept_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        kept_at = _parse_kept_at(d.pop("kept_at", UNSET))
+
         def _parse_since_seconds(data: object) -> int | None | Unset:
             if data is None:
                 return data
@@ -104,6 +215,10 @@ class ContainerLogs:
             cause=cause,
             previous=previous,
             pods=pods,
+            source=source,
+            release=release,
+            part=part,
+            kept_at=kept_at,
             since_seconds=since_seconds,
         )
 

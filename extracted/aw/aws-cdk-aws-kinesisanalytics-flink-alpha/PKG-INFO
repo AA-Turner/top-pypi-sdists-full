@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: aws-cdk.aws-kinesisanalytics-flink-alpha
-Version: 2.279.0a0
+Version: 2.280.0a0
 Summary: A CDK Construct Library for Kinesis Analytics Flink applications
 Home-page: https://github.com/aws/aws-cdk
 Author: Amazon Web Services
@@ -24,9 +24,9 @@ Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
 License-File: NOTICE
-Requires-Dist: aws-cdk-lib<3.0.0,>=2.279.0
+Requires-Dist: aws-cdk-lib<3.0.0,>=2.280.0
 Requires-Dist: constructs<11.0.0,>=10.5.0
-Requires-Dist: jsii<2.0.0,>=1.143.0
+Requires-Dist: jsii<2.0.0,>=1.145.0
 Requires-Dist: publication>=0.0.3
 
 # Kinesis Analytics Flink
@@ -55,45 +55,21 @@ guide](https://docs.aws.amazon.com/kinesisanalytics/latest/java/).
 To create a new Flink application, use the `Application` construct:
 
 ```python
-import path as path
-import aws_cdk.integ_tests_alpha as integ
-import aws_cdk as core
-import aws_cdk.aws_cloudwatch as cloudwatch
-import aws_cdk.aws_kinesisanalytics_flink_alpha as flink
-
-app = core.App()
-stack = core.Stack(app, "FlinkAppTest")
-
-flink_runtimes = [flink.Runtime.FLINK_1_15, flink.Runtime.FLINK_1_18, flink.Runtime.FLINK_1_19, flink.Runtime.FLINK_1_20, flink.Runtime.FLINK_2_2
-]
-
-flink_runtimes.for_each((runtime) => {
-      const flinkApp = new flink.Application(stack, `App-${runtime.value}`, {
-        code: flink.ApplicationCode.fromAsset(path.join(__dirname, 'code-asset')),
-        runtime: runtime,
-      });
-
-      new cloudwatch.Alarm(stack, `Alarm-${runtime.value}`, {
-        metric: flinkApp.metricFullRestarts(),
-        evaluationPeriods: 1,
-        threshold: 3,
-      });
-    })
-
-integ.IntegTest(app, "ApplicationTest",
-    test_cases=[stack]
+flink_app = flink.Application(self, "Application",
+    code=flink.ApplicationCode.from_asset(path.join(__dirname, "code-asset")),
+    runtime=flink.Runtime.FLINK_2_2
 )
-
-app.synth()
 ```
 
 The `code` property can use `fromAsset` as shown above to reference a local jar
 file in s3 or `fromBucket` to reference a file in s3.
 
 ```python
-flink.Application(stack, "App",
-    code=flink.ApplicationCode.from_bucket(bucket, file_key),
-    runtime=flink.Runtime.FLINK_1_19
+# bucket: s3.Bucket
+
+flink.Application(self, "App",
+    code=flink.ApplicationCode.from_bucket(bucket, "my-app.jar"),
+    runtime=flink.Runtime.FLINK_2_2
 )
 ```
 

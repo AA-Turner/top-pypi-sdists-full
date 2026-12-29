@@ -1,6 +1,6 @@
 [project]
 name = "tuspyserver"
-version = "4.4.4"
+version = "4.4.7"
 description = "A Python tus server implementation as a FastAPI router"
 readme = "README.md"
 license = "MIT"
@@ -16,8 +16,14 @@ email = "edi.hasaj@applifyer.com"
 s3 = ["boto3>=1.26"]
 
 [build-system]
-requires = ["uv_build>=0.6,<0.13"]
+requires = ["uv_build>=0.6,<0.15"]
 build-backend = "uv_build"
 
 [tool.uv.workspace]
 members = ["example"]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+]

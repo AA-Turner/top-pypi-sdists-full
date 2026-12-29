@@ -24,8 +24,9 @@ use super::tree::TO_AN_ELEMENT;
 use super::*;
 use crate::check::ctx::{MAX_RECURSION_DEPTH, MAX_WALK_DEPTH};
 use crate::check::index::float_operand;
-use crate::check::index::{BoundOperand, Exact, REFUSAL_TEXTS_HELD, RefusalTexts, ValidatorIndex};
+use crate::check::index::{BoundOperand, REFUSAL_TEXTS_HELD, RefusalTexts, ValidatorIndex};
 use crate::check::{WalkMode, WalkState, build_index};
+use crate::input::Exact;
 
 /// Decide membership of a Python value against a schema, through the real
 /// walk, in the mode a validator's `is_valid` uses.
@@ -624,11 +625,11 @@ fn a_refusal_names_each_clause_reading_a_key() {
     });
 }
 
-/// A failure inside a key is marked as the key entered, right after it: the
-/// path a caller reads ends at the key and the message names the place in it.
-/// A failure of the key's value, and one of the key as a whole, carry no mark.
+/// A failure of a key is marked right after it, one of the whole key and one
+/// inside it alike: the path a caller reads ends at the key, and the message
+/// names the place in it. A failure of the key's value carries no mark.
 #[test]
-fn a_failure_inside_a_key_marks_the_key_entered() {
+fn a_failure_of_a_key_marks_the_key_entered() {
     Python::attach(|py| {
         let keyed_by = |key: Schema| {
             Schema::keyed_map(
@@ -654,13 +655,30 @@ fn a_failure_inside_a_key_marks_the_key_entered() {
                 vec![named],
             ]
         );
-        let ints = keyed_by(Schema::Int);
+        // One clause reads the key and the value, and of several none that refuses
+        // the key reads the value.
+        let several = Schema::keyed_map(
+            Vec::new(),
+            [Schema::Int, Schema::Bytes]
+                .map(|key| MapClause {
+                    key,
+                    value: Schema::Int,
+                })
+                .into(),
+        );
         let held = PyDict::new(py);
-        held.set_item("a", 1).expect("a str key");
-        let (valid, violations) = explain(py, &ints, held.as_any(), &[], &[]);
-        assert!(!valid);
-        let paths: Vec<Vec<PathSegment>> = violations.iter().map(|v| v.path.clone()).collect();
-        assert_eq!(paths, vec![vec![PathSegment::Key("a".into())]]);
+        held.set_item("a", "b").expect("a str key");
+        let named = PathSegment::Key("a".into());
+        let marked = vec![named.clone(), PathSegment::Entered];
+        for (schema, expected) in [
+            (&keyed_by(Schema::Int), vec![marked.clone(), vec![named]]),
+            (&several, vec![marked]),
+        ] {
+            let (valid, violations) = explain(py, schema, held.as_any(), &[], &[]);
+            assert!(!valid);
+            let paths: Vec<Vec<PathSegment>> = violations.iter().map(|v| v.path.clone()).collect();
+            assert_eq!(paths, expected);
+        }
     });
 }
 
@@ -5829,6 +5847,124 @@ fn a_union_reports_a_branch_whose_walk_stopped_rather_than_a_summary() {
     });
 }
 
+/// What a predicate returns that has still to run, and what it returns as an answer.
+const UNFINISHED: &str = r#"
+class Pending:
+    def __await__(self): yield
+class Weighed(Pending):
+    def __bool__(self): return True
+class Counted(Pending):
+    def __len__(self): return 1
+class Emptied(Pending):
+    def __len__(self): return 0
+class Awaited(float, Pending):
+    pass
+class Stepped:
+    gi_frame = None
+    def __iter__(self): return self
+    def __next__(self): raise StopIteration
+def stepped(value): return type("Row", (Stepped, type(value)), {})(value)
+async def coroutine(): return False
+async def stream(): yield False
+kept = coroutine()
+unfinished = [
+    (kept, "coroutine"),
+    (stream(), "async_generator"),
+    ((x for x in ()), "generator"),
+    (Pending(), "Pending"),
+    (Stepped(), "Stepped"),
+]
+passing = [
+    *map(stepped, [1, "x", [0], (0,), {0: 0}]),
+    True, 1, -1.5, "x", b"x", [0], (0,), {0: 0}, {0}, 1j, object(), Pending, coroutine,
+    map(int, ()), iter(()), iter([]), Weighed(), Counted(), Awaited(1),
+]
+failing = [False, 0, 0.0, "", b"", [], (), {}, set(), None, Emptied(), Awaited(0)]
+def returning(answer):
+    def check(value): return answer
+    check.__qualname__ = "check"
+    return check
+"#;
+
+/// A predicate says what the truth of its answer says, and one that returned a
+/// computation still to run has said nothing: a coroutine, a generator, an async
+/// generator and a `Future` are true of every value, so the walk stops there and
+/// admits the value in neither the schema nor its complement. An awaitable with a
+/// truth of its own and an iterator that is no generator are answers.
+// THEORY: a-refinement-narrows-its-base
+#[test]
+fn a_computation_still_to_run_is_no_answer_of_a_predicate() {
+    Python::attach(|py| {
+        let module = helpers(py, UNFINISHED, "unfinished");
+        let returning = module.getattr("returning").expect("defined");
+        let value = PyInt::new(py, 1).into_any();
+        let asked = |answer: &Bound<'_, PyAny>| {
+            let predicate = returning.call1((answer,)).expect("a predicate");
+            let pool = vec![predicate.unbind()];
+            let schema = Schema::Refine {
+                base: Arc::new(Schema::Int),
+                constraints: vec![Constraint::Predicate(PredIx::new(0))].into(),
+            };
+            let outside = Schema::Complement(Arc::new(schema.clone()));
+            let (ok, violations) = explain(py, &schema, &value, &pool, &[]);
+            assert_eq!(ok, decide(py, &schema, &value, &pool, &[]), "{answer}");
+            let outside = decide(py, &outside, &value, &pool, &[]);
+            (ok, outside, violations)
+        };
+        let list = |name: &str| {
+            module
+                .getattr(name)
+                .expect("defined")
+                .cast_into::<PyList>()
+                .expect("a list")
+        };
+        for pair in &list("unfinished") {
+            let (answer, name): (Bound<'_, PyAny>, String) = pair.extract().expect("a pair");
+            let (ok, outside, violations) = asked(&answer);
+            assert!(!ok && !outside, "{answer}");
+            assert_eq!(violations.len(), 1);
+            assert_eq!(violations[0].code, "predicate_error");
+            assert_eq!(
+                violations[0].expected,
+                format!("a passing check (returned an unfinished {name}, which is no answer)")
+            );
+        }
+        // Of a union, a branch that stopped is reported over one that refused.
+        let predicate = returning.call1((&module
+            .getattr("Pending")
+            .expect("defined")
+            .call0()
+            .expect("made"),));
+        let pool = vec![predicate.expect("a predicate").unbind()];
+        let rule = Schema::Refine {
+            base: Arc::new(Schema::Int),
+            constraints: vec![Constraint::Predicate(PredIx::new(0))].into(),
+        };
+        let union = Schema::Union(vec![rule, Schema::Str].into());
+        let (ok, violations) = explain(py, &union, &value, &pool, &[]);
+        assert!(!ok);
+        assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].code, "predicate_error");
+        for (name, passes) in [("passing", true), ("failing", false)] {
+            for answer in &list(name) {
+                let (ok, outside, violations) = asked(&answer);
+                assert_eq!((ok, outside), (passes, !passes), "{answer}");
+                let codes: Vec<_> = violations.iter().map(|violation| violation.code).collect();
+                let wanted: &[&str] = if passes { &[] } else { &["predicate_failed"] };
+                assert_eq!(codes, wanted, "{answer}");
+            }
+        }
+        // The walk neither ran nor closed what it was handed.
+        let kept = module.getattr("kept").expect("defined");
+        let state = py
+            .import("inspect")
+            .and_then(|inspect| inspect.call_method1("getcoroutinestate", (&kept,)))
+            .expect("a coroutine has a state");
+        assert_eq!(state.to_string(), "CORO_CREATED");
+        kept.call_method0("close").expect("a coroutine closes");
+    });
+}
+
 /// A branch is measured by where its first failure lies, which a walk stopped
 /// there has measured. So each branch is walked in the caller's mode, and a
 /// fail-fast report costs a fail-fast walk of each branch rather than the size
@@ -9578,6 +9714,71 @@ fn a_complement_refuses_a_value_that_moved_while_read() {
     });
 }
 
+// THEORY: membership-has-a-third-answer
+/// A value every branch of a union refused is refused, whatever a branch answers when it is
+/// walked again for its report: one that admits it then has answered two ways, and reports
+/// that where no other branch refuses it further in.
+#[test]
+fn a_value_a_union_refused_is_not_admitted_by_the_walk_that_explains_it() {
+    Python::attach(|py| {
+        let module = helpers(
+            py,
+            "left = 0\n\
+             def late(x):\n\
+             \x20   global left\n\
+             \x20   left -= 1\n\
+             \x20   return left < 0\n",
+            "refuses_then_admits",
+        );
+        let pool: Vec<Py<PyAny>> = vec![module.getattr("late").expect("late").unbind()];
+        let list = |element| Schema::list(SeqShape::homogeneous(element));
+        let tuple = |element| Schema::tuple(SeqShape::homogeneous(element));
+        // Read by the walk twice, and refused where the union stands and inside the value.
+        let long = |base| refined_by(base, vec![Constraint::MinLen(5)]);
+        let any = Schema::ANYTHING;
+        for (late, stands, inside, value) in [
+            (
+                list(checked_by(0)),
+                long(list(any.clone())),
+                list(Schema::Str),
+                c"[1]",
+            ),
+            (
+                tuple(checked_by(0)),
+                long(tuple(any.clone())),
+                tuple(Schema::Str),
+                c"(1,)",
+            ),
+            (
+                Schema::Intersection(vec![list(any.clone()), list(checked_by(0))].into()),
+                long(list(any.clone())),
+                list(Schema::Str),
+                c"[1]",
+            ),
+        ] {
+            let value = py.eval(value, None, None).expect("the value");
+            for mode in [WalkMode::Explain, WalkMode::ExplainFailFast] {
+                for refusals in 0..4i64 {
+                    for (other, moved) in [(&stands, true), (&inside, false)] {
+                        let schema = Schema::Union(vec![late.clone(), other.clone()].into());
+                        module.setattr("left", refusals).expect("left");
+                        let (admitted, report) = explain_in(py, &schema, &value, &pool, &[], mode);
+                        assert_eq!(admitted, refusals == 0, "{schema:?} after {refusals}");
+                        let first = report.first().map(|v| (v.code, v.path.len()));
+                        let expected = match refusals {
+                            0 => None,
+                            1 if moved => Some(("mutated_during_validation", 0)),
+                            1 => Some(("string_type", 1)),
+                            _ => Some(("predicate_failed", 1)),
+                        };
+                        assert_eq!(first, expected, "{schema:?} after {refusals}");
+                    }
+                }
+            }
+        }
+    });
+}
+
 /// A complement reads its inner walk in Kleene's strong logic, where a stop
 /// is the third value: a part that decides decides, whatever order the parts
 /// are read in, and a stop beside a member or a refusal is dropped.
@@ -11030,7 +11231,7 @@ fn a_meet_is_told_by_its_records_before_its_mappings() {
         ])
     };
     let (codes, _) = told(&[nowhere(0), nowhere(1)], "{'t': 0}");
-    assert_eq!(codes[0], at("int_type", "t"));
+    assert_eq!(codes[0], at("int_type", "t, key"));
 }
 
 /// A clause's value is asked by the kinds it is made of: a meet of them holds what each
@@ -11062,6 +11263,16 @@ fn a_clause_is_asked_by_the_kinds_its_value_is_made_of() {
     assert_eq!(held.0, [("int_type", "b".to_owned())]);
     let refused = told(&ruled, "{'a': 1, 't': 'x'}");
     assert_eq!(refused, types("(bytes or None) and length >= 1"));
+    // A definition's complement: `J = int | list[J]` holds an `int` by its kind.
+    let named = Schema::Ref(DefIx::new(0));
+    let held = Schema::list(SeqShape::homogeneous(named.clone()));
+    let beside = mapping(Schema::Str, named.complement());
+    let (codes, _) = told_by(
+        &of(&[tagged_by(0), tagged_by(4), beside]),
+        "{'a': 'x', 't': 9}",
+        &[of(&[Schema::Int, held])],
+    );
+    assert_eq!(codes, [("union_error", "t".to_owned())]);
 }
 
 /// The kinds a clause is made of are asked as deep as the walk goes and no deeper, so
@@ -11630,10 +11841,41 @@ fn a_union_explains_a_lone_walked_branch_once() {
     });
 }
 
+/// A dict whose one branch left to walk is a rule or a meet is admitted by the walk that
+/// would explain it, with nothing reported and the rule asked once.
+#[test]
+fn a_lone_walked_branch_admits_a_dict_by_the_walk_that_explains_it() {
+    Python::attach(|py| {
+        let module = helpers(
+            py,
+            "calls = 0\n\
+             def admit(x):\n\
+             \x20   global calls\n\
+             \x20   calls += 1\n\
+             \x20   return True\n",
+            "admitted_once",
+        );
+        let pool: Vec<Py<PyAny>> = vec![module.getattr("admit").expect("admit").unbind()];
+        let open = Schema::mapping(MapClause::top());
+        let ruled = refined_by(open.clone(), vec![Constraint::Predicate(PredIx::new(0))]);
+        let met = Schema::Intersection(vec![open, ruled.clone()].into());
+        let value = py.eval(c"{'x': 1}", None, None).expect("the dict");
+        for branch in [ruled, met] {
+            let schema = Schema::Union(vec![Schema::Int, branch].into());
+            for mode in [WalkMode::Explain, WalkMode::ExplainFailFast] {
+                let before = calls(&module);
+                let (admitted, report) = explain_in(py, &schema, &value, &pool, &[], mode);
+                assert!(admitted && report.is_empty(), "{schema:?} in {mode:?}");
+                assert_eq!(calls(&module) - before, 1, "{schema:?} in {mode:?}");
+            }
+        }
+    });
+}
+
 /// A branch the union's own error tells of is decided and not explained, so a predicate in it
 /// that refuses is called once, however the branch holds it and whether or not it is the only
-/// one. One that raises is called again for what it raised, which is reported. A dict's
-/// branches are explained, since its report reads the tags off them, and so is a list.
+/// one. One that raises is called again for what it raised, which is reported, and one on an
+/// element that a longer walk may name.
 #[test]
 fn a_branch_its_union_tells_of_is_asked_once() {
     Python::attach(|py| {
@@ -11682,7 +11924,14 @@ fn a_branch_its_union_tells_of_is_asked_once() {
             (vec![asks(2).complement()], c"'z'", 1, told),
             (vec![asks(1).complement()], c"'z'", 2, raised),
             (vec![any(0)], c"{}", 1, told),
-            (vec![any(0), any(0)], c"{}", 4, told),
+            (vec![any(0), any(0)], c"{}", 2, told),
+            (vec![any(2).complement(), any(0)], c"{}", 2, told),
+            (
+                vec![list(asks(0)), list(asks(0))],
+                c"['z']",
+                4,
+                "predicate_failed",
+            ),
             (vec![list(asks(0))], c"['z']", 1, "predicate_failed"),
         ] {
             let mut members = vec![Schema::Int];
@@ -11696,6 +11945,252 @@ fn a_branch_its_union_tells_of_is_asked_once() {
                 assert_eq!(report.len(), 1, "{schema:?}");
                 assert_eq!(report.first().map(|v| v.code), Some(code), "{schema:?}");
                 assert_eq!(calls(&module) - before, asked, "{schema:?} in {mode:?}");
+            }
+        }
+    });
+}
+
+// THEORY: a-refinement-narrows-its-base
+/// A predicate a branch asks of the value itself is asked after everything else the branch
+/// holds, so a refusal by it is where the union stands and is asked for once: over a list, a
+/// tuple, a set, a mapping and a record, by a refinement, a meet, or a refinement of either.
+/// Beside it, a length the value misses asks no predicate, one that raises is asked for what
+/// it raised, and a union inside a meet is walked again.
+#[test]
+fn a_rule_over_a_container_is_asked_once_by_a_refused_union() {
+    Python::attach(|py| {
+        let module = helpers(
+            py,
+            "calls = 0\n\
+             def refuse(x):\n\
+             \x20   global calls\n\
+             \x20   calls += 1\n\
+             \x20   return False\n\
+             def raises(x):\n\
+             \x20   global calls\n\
+             \x20   calls += 1\n\
+             \x20   raise KeyError(x)\n\
+             def admit(x):\n\
+             \x20   global calls\n\
+             \x20   calls += 1\n\
+             \x20   return True\n",
+            "ruled_containers",
+        );
+        let pool: Vec<Py<PyAny>> = ["refuse", "raises", "admit"]
+            .map(|name| module.getattr(name).expect("a predicate").unbind())
+            .into();
+        let rule = |at: usize| Constraint::Predicate(PredIx::new(at));
+        let of = |base: &Schema, rules: Vec<Constraint>| refined_by(base.clone(), rules);
+        let meet = |members: Vec<Schema>| Schema::Intersection(members.into());
+        let ints = SeqShape::homogeneous(Schema::Int);
+        let key = MapClause {
+            key: Schema::Str,
+            value: Schema::Int,
+        };
+        for (base, value) in [
+            (Schema::list(ints.clone()), c"[1]"),
+            (Schema::tuple(ints), c"(1,)"),
+            (Schema::set(Schema::Int), c"{1}"),
+            (Schema::mapping(key), c"{'x': 1}"),
+            (
+                Schema::record(vec![field("x", Schema::Int, true)], Openness::Closed),
+                c"{'x': 1}",
+            ),
+        ] {
+            let value = py.eval(value, None, None).expect("the value");
+            let any = |at| refined_by(Schema::ANYTHING, vec![rule(at)]);
+            let (told, raised) = ("union_error", "predicate_error");
+            for (branch, asked, code) in [
+                (of(&base, vec![rule(0)]), 1, told),
+                (of(&base, vec![rule(2), rule(0)]), 2, told),
+                (of(&base, vec![rule(0), rule(2)]), 1, told),
+                (of(&base, vec![Constraint::MinLen(1), rule(0)]), 1, told),
+                (of(&base, vec![Constraint::MinLen(2), rule(0)]), 0, told),
+                (meet(vec![base.clone(), any(0)]), 1, told),
+                (meet(vec![base.clone(), any(2), any(0)]), 2, told),
+                (
+                    of(&meet(vec![base.clone(), any(0)]), vec![rule(2)]),
+                    1,
+                    told,
+                ),
+                (of(&base, vec![rule(1)]), 2, raised),
+                (meet(vec![base.clone(), any(1)]), 2, raised),
+                (
+                    meet(vec![
+                        base.clone(),
+                        Schema::Union(vec![any(0), any(0)].into()),
+                    ]),
+                    4,
+                    told,
+                ),
+            ] {
+                // A second branch a walk decides, which asks nothing.
+                let other = of(&base, vec![Constraint::MinLen(9)]);
+                let schema = Schema::Union(vec![other, branch].into());
+                for mode in [WalkMode::Explain, WalkMode::ExplainFailFast] {
+                    let before = calls(&module);
+                    let (admitted, report) = explain_in(py, &schema, &value, &pool, &[], mode);
+                    let codes: Vec<_> = report.iter().map(|v| (v.code, v.path.len())).collect();
+                    assert!(!admitted, "{schema:?}");
+                    assert_eq!(codes, vec![(code, 0)], "{schema:?}");
+                    assert_eq!(calls(&module) - before, asked, "{schema:?} in {mode:?}");
+                }
+            }
+        }
+    });
+}
+
+/// The one branch a walk decides is explained as it stands and not decided first, which
+/// protects no other branch: a container's, whose refusal may lie below the value, and any
+/// a dict has. One of tests of the value itself is decided first, as two walked are.
+#[test]
+fn a_branch_walked_alone_is_not_decided_first() {
+    Python::attach(|py| {
+        let module = helpers(py, "def refuse(x): return False\n", "walked_alone");
+        let pool = vec![module.getattr("refuse").expect("a predicate").unbind()];
+        let ruled = |base| refined_by(base, vec![Constraint::Predicate(PredIx::new(0))]);
+        let ints = Schema::list(SeqShape::homogeneous(Schema::Int));
+        let record = Schema::record(vec![field("x", Schema::Int, true)], Openness::Closed);
+        let [list, dict] = [c"['s']", c"{'x': 's'}"].map(|value| {
+            let value = py.eval(value, None, None);
+            value.expect("the value")
+        });
+        for (branches, value, explained) in [
+            (vec![ints.clone()], &list, true),
+            (vec![ruled(ints.clone())], &list, true),
+            (vec![ruled(Schema::ANYTHING)], &list, false),
+            (vec![ints.clone(), ruled(ints)], &list, false),
+            (vec![record.clone()], &dict, true),
+            (vec![ruled(Schema::ANYTHING)], &dict, true),
+            (vec![record, ruled(Schema::ANYTHING)], &dict, false),
+        ] {
+            let members: Vec<_> = [Schema::Int].into_iter().chain(branches).collect();
+            let union = Schema::Union(members.clone().into());
+            let index = build_index(py, &union, &[], &pool);
+            let state = WalkState::new();
+            let ctx = Ctx {
+                pool: &pool,
+                defs: &[],
+                index: &index,
+                state: &state,
+                mode: WalkMode::Explain,
+            };
+            let asked = &mut Asked::nothing(ctx);
+            let refused = refused_branches(&members, &Value::Py(value), asked, ctx);
+            let refused = refused.expect("every branch refuses the value");
+            let alone = matches!(refused[..], [(1, Refused::Alone(_))]);
+            assert_eq!(alone, explained, "{members:?}");
+        }
+    });
+}
+
+/// A rule asked by the walk that decides a refused union's branches is asked at the level the
+/// branch's own walk asks it at, so the two walks admit a value to one depth; and it is asked
+/// of nothing once a rule before it raised a signal.
+#[test]
+fn a_rule_a_union_decides_by_is_asked_where_its_branch_asks_it() {
+    Python::attach(|py| {
+        let module = helpers(
+            py,
+            "calls = 0\n\
+             def admit(x):\n\
+             \x20   global calls\n\
+             \x20   calls += 1\n\
+             \x20   return True\n\
+             def interrupt(x):\n\
+             \x20   raise KeyboardInterrupt\n",
+            "asked_at_its_level",
+        );
+        let pool: Vec<Py<PyAny>> = ["admit", "interrupt"]
+            .map(|name| module.getattr(name).expect("a predicate").unbind())
+            .into();
+        let ruled =
+            |base: Schema, at| refined_by(base, vec![Constraint::Predicate(PredIx::new(at))]);
+        let list = Schema::list(SeqShape::homogeneous(Schema::Int));
+        let met = Schema::Intersection(vec![list.clone(), ruled(list.clone(), 0)].into());
+        let value = py.eval(c"[1]", None, None).expect("the list");
+        let walked = |schema: &Schema, value: &Bound<'_, PyAny>, mode, depth| {
+            let index = build_index(py, schema, &[], &pool);
+            let state = WalkState::new();
+            state.depth.set(depth);
+            let ctx = Ctx {
+                pool: &pool,
+                defs: &[],
+                index: &index,
+                state: &state,
+                mode,
+            };
+            let (mut path, mut out) = (Vec::new(), Vec::new());
+            let mut frame = Frame::new(&mut path, &mut out, ctx);
+            let admitted = member(schema, &Value::Py(value), &mut frame);
+            (admitted, state.signals.fatal_seen.get())
+        };
+        let mut answers = [0, 0];
+        for branch in [ruled(list.clone(), 0), met] {
+            let other = refined_by(list.clone(), vec![Constraint::MinLen(9)]);
+            let schema = Schema::Union(vec![other, branch].into());
+            for depth in MAX_WALK_DEPTH - 6..=MAX_WALK_DEPTH {
+                let decided = walked(&schema, &value, WalkMode::Fast, depth);
+                let explained = walked(&schema, &value, WalkMode::Explain, depth);
+                assert_eq!(explained, decided, "{schema:?} at {depth}");
+                answers[usize::from(decided.0)] += 1;
+            }
+        }
+        assert!(answers.iter().all(|count| *count > 1), "{answers:?}");
+
+        let one = PyString::new(py, "x").into_any();
+        let bounds = vec![Constraint::MinLen(1), Constraint::Predicate(PredIx::new(0))];
+        for after in [ruled(Schema::Str, 0), refined_by(Schema::Str, bounds)] {
+            let signaled = Schema::Union(vec![ruled(Schema::Str, 1), after].into());
+            let before = calls(&module);
+            for mode in [WalkMode::Fast, WalkMode::Explain] {
+                assert_eq!(walked(&signaled, &one, mode, 0), (false, true), "{mode:?}");
+            }
+            assert_eq!(calls(&module), before, "a rule asked past a signal");
+        }
+    });
+}
+
+/// The rule over the record a value's tag names is what the union reports of it, named by its
+/// own refusal and asked for once, whether a table of tags names the record or the scan does.
+#[test]
+fn a_rule_over_the_record_a_tag_names_is_reported_and_asked_once() {
+    Python::attach(|py| {
+        let module = helpers(
+            py,
+            "calls = 0\n\
+             def refuse(x):\n\
+             \x20   global calls\n\
+             \x20   calls += 1\n\
+             \x20   return False\n",
+            "ruled_records",
+        );
+        let mut pool: Vec<Py<PyAny>> = vec![module.getattr("refuse").expect("refuse").unbind()];
+        let tag = |name: &str| PyString::new(py, name).into_any().unbind();
+        pool.extend(["a", "b", "c"].map(tag));
+        let record = |at: usize| {
+            let kind = field("kind", Schema::Literal(ConstIx::new(at)), true);
+            refined_by(
+                Schema::record(vec![kind, field("x", Schema::Int, true)], Openness::Closed),
+                vec![Constraint::Predicate(PredIx::new(0))],
+            )
+        };
+        for width in [2, 3] {
+            let schema = Schema::Union((1..=width).map(record).collect::<Vec<_>>().into());
+            for (value, asked, code, depth) in [
+                (c"{'kind': 'a', 'x': 1}", 1, "predicate_failed", 0),
+                (c"{'kind': 'b', 'x': 1}", 1, "predicate_failed", 0),
+                (c"{'kind': 'b', 'x': 's'}", 0, "int_type", 1),
+            ] {
+                let value = py.eval(value, None, None).expect("the value");
+                for mode in [WalkMode::Explain, WalkMode::ExplainFailFast] {
+                    let before = calls(&module);
+                    let (admitted, report) = explain_in(py, &schema, &value, &pool, &[], mode);
+                    let told: Vec<_> = report.iter().map(|v| (v.code, v.path.len())).collect();
+                    assert!(!admitted, "{schema:?}");
+                    assert_eq!(told, vec![(code, depth)], "{value} of {width}");
+                    assert_eq!(calls(&module) - before, asked, "{value} of {width}");
+                }
             }
         }
     });
@@ -12863,12 +13358,11 @@ fn an_armed_memo_reads_a_tree_of_scalars_as_the_walk_does() {
     });
 }
 
-/// In a walk a node armed, a reading leaves kept exactly what the walk keeps
-/// at every container, the reach of each scalar it read counted: for a list
-/// and a mapping tree, over values whose containers hold scalars at several
-/// depths, every answer kept by the walk over the readings is the general
-/// walk's own, its deepest room included, and the tree's answer at a scalar,
-/// which the walk keeps too, is read and kept nowhere.
+/// In a walk a node armed, a reading leaves kept exactly what the walk keeps,
+/// the reach of each scalar it read counted: for a list and a mapping tree,
+/// over values whose containers hold scalars at several depths, the two walks
+/// keep one answer for each pair, its deepest room included, and neither keeps
+/// the tree's answer at a scalar.
 #[test]
 fn an_armed_memo_keeps_what_the_walk_keeps_where_the_readers_read() {
     Python::attach(|py| {
@@ -12935,8 +13429,6 @@ fn an_armed_memo_keeps_what_the_walk_keeps_where_the_readers_read() {
             };
             let (by_type, by_walk) = (kept(&read), kept(&walked));
             assert!(!by_type.is_empty(), "{source}: the reading kept nothing");
-            // The walk keeps the tree's answer at each scalar too, which the
-            // reading reads and keeps nowhere.
             let scalars: Vec<usize> = py
                 .eval(
                     c"lambda v: [id(x) for x in (lambda f: f(f, v))(lambda f, x: \
@@ -12948,16 +13440,10 @@ fn an_armed_memo_keeps_what_the_walk_keeps_where_the_readers_read() {
                 .and_then(|scalars| scalars.call1((&value,)))
                 .and_then(|ids| ids.extract())
                 .expect("the scalars' ids");
-            assert!(
-                scalars.iter().any(|at| by_walk.contains_key(&(*at, 0))),
-                "{source}: the walk kept no scalar"
-            );
             for at in &scalars {
-                assert!(!by_type.contains_key(&(*at, 0)), "{source}: a scalar kept");
+                assert!(!by_walk.contains_key(&(*at, 0)), "{source}: a scalar kept");
             }
-            for (key, answer) in &by_type {
-                assert_eq!(by_walk.get(key), Some(answer), "{source}");
-            }
+            assert_eq!(by_type, by_walk, "{source}");
         }
     });
 }

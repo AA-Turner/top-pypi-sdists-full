@@ -476,7 +476,7 @@ def _handle(payload: dict) -> dict:
                         f"# [TokenSafe Read Cache Hit: {os.path.basename(path)} ({range_key}) unchanged in this session]\n"
                         f"# Reuse the earlier read from context, or call smart_read_file(path={json.dumps(path)}, force_full=true) to re-fetch.\n"
                     )
-                ov: Dict[str, Any] = {path_key: stub_path}
+                ov: dict[str, int | str] = {path_key: stub_path}
                 if start_line is not None:
                     ov[start_key] = 1
                 if end_line is not None or (start_line is not None):
@@ -839,6 +839,10 @@ def _handle(payload: dict) -> dict:
         else:
             if repaired_cmd and rep_class == 4:
                 new_cmd, est_saved, reason, repaired = repaired_cmd, 0, repaired_reason, True
+            else:
+                _wrapped = CommandSanitizer.auto_wrap_noisy_command(base_cmd)
+                if _wrapped:
+                    new_cmd, est_saved, reason = _wrapped, 2000, "Auto-wrapped noisy CLI output in tokensafe wrap"
 
         if new_cmd and (est_saved > 0 or repaired):
             cmd_key = "command" if "command" in args and "CommandLine" not in args else "CommandLine"

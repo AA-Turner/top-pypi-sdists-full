@@ -356,7 +356,7 @@ class User(UserUploadMethods, UserLinkMethods):
         return experiment_status(self.__client, experiment_key)
 
     def fetch_model(self, model_name: str, directory: str = ".") -> dict[str, str | None]:
-        """Download the model uploaded from the Run tab into ``directory``.
+        """Download the model uploaded from the Run drawer into ``directory``.
 
         Writes ``<model_name>.py`` (or ``.zip``), ``_weights.<ext>`` and ``_tokenizer.json``
         as the upload had them -- the names ``upload_model`` / ``checks.trains`` look for.
@@ -368,11 +368,11 @@ class User(UserUploadMethods, UserLinkMethods):
     def fetch_zoo_template(
         self, template_id: str, dataset: str, directory: str = "."
     ) -> dict[str, str | None]:
-        """The Run tab's zoo pick for ``dataset``, likewise: :func:`tracebloc.fetch.fetch_zoo_template`."""
+        """The ready-made model picked for ``dataset``, likewise: :func:`tracebloc.fetch.fetch_zoo_template`."""
         return fetch_zoo_template(self.__session_client(), template_id, dataset, directory)
 
     def fetch_seed_weights(self, template: str, directory: str = ".") -> str:
-        """A zoo template's seed ``<stem>_weights.pkl``: :func:`tracebloc.downloads.seed_weights.fetch_seed_weights`."""
+        """A ready-made model's seed ``<stem>_weights.pkl``: :func:`tracebloc.downloads.seed_weights.fetch_seed_weights`."""
         return fetch_seed_weights(self.__session_client(), template, directory)
 
     # inference only: tracebloc.inference; its unannotated ``self`` is the bound User

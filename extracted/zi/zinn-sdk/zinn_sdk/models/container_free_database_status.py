@@ -3,6 +3,7 @@ from enum import StrEnum
 
 class ContainerFreeDatabaseStatus(StrEnum):
     DELETING = "deleting"
+    MOVING = "moving"
     NONE = "none"
     PREPARING = "preparing"
     READY = "ready"

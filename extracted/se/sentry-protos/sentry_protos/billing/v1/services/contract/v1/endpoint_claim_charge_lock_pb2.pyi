@@ -35,13 +35,21 @@ class ClaimChargeLockRequest(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     INVOICE_ID_FIELD_NUMBER: builtins.int
+    EXTERNAL_PAYMENT_INTENT_ID_FIELD_NUMBER: builtins.int
     invoice_id: builtins.int
+    external_payment_intent_id: builtins.str
+    """The payment that this claim protects. The claim and this ID are stored
+    together. If absent, the claim clears any ID from an earlier claim.
+    """
     def __init__(
         self,
         *,
         invoice_id: builtins.int = ...,
+        external_payment_intent_id: builtins.str | None = ...,
     ) -> None: ...
-    def ClearField(self, field_name: typing.Literal["invoice_id", b"invoice_id"]) -> None: ...
+    def HasField(self, field_name: typing.Literal["_external_payment_intent_id", b"_external_payment_intent_id", "external_payment_intent_id", b"external_payment_intent_id"]) -> builtins.bool: ...
+    def ClearField(self, field_name: typing.Literal["_external_payment_intent_id", b"_external_payment_intent_id", "external_payment_intent_id", b"external_payment_intent_id", "invoice_id", b"invoice_id"]) -> None: ...
+    def WhichOneof(self, oneof_group: typing.Literal["_external_payment_intent_id", b"_external_payment_intent_id"]) -> typing.Literal["external_payment_intent_id"] | None: ...
 
 global___ClaimChargeLockRequest = ClaimChargeLockRequest
 

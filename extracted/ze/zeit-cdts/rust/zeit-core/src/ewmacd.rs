@@ -13,7 +13,9 @@
 //!    deviation `s0` of the training residuals: the training dates beyond `xbar_train s0` and the
 //!    later dates beyond `xbar_monitor s0` (20 by default: only gross anomalies, not the changes)
 //!    are left out of the chart; `sigma`, the standard deviation of the training residuals kept,
-//!    sets its control limits;
+//!    sets its control limits. With `xbar_sustained` (not in the script), a later anomaly that
+//!    lasts is not a cloud: once `persistence` valid observations in a row are beyond
+//!    `xbar_monitor s0` on the same side, all of them enter the chart, and those after them;
 //! 3. the EWMA chart of the residuals kept, `z_1 = r_1`, `z_j = (1 - λ) z_(j-1) + λ r_j`, and its
 //!    control limits `CL_j = sigmas · sigma · sqrt(λ / (2 - λ) · (1 - (1 - λ)^(2j)))`;
 //! 4. the flags: `z_j / CL_j` truncated toward zero (with `rounding`; without, the ratio itself
@@ -42,6 +44,8 @@
 use crate::parallel;
 use std::f64::consts::PI;
 
+pub mod monitor;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Params {
     /// first year of the series looked at (dates before it are left out: NaN flags)
@@ -54,6 +58,8 @@ pub struct Params {
     pub xbar_train: f64,
     /// X-bar limit of the dates after them (gross anomalies only)
     pub xbar_monitor: f64,
+    /// a later anomaly beyond `xbar_monitor` that lasts `persistence` observations enters the chart
+    pub xbar_sustained: bool,
     /// weight of each new residual in the EWMA, in (0, 1]
     pub lambda: f64,
     /// control limits in standard deviations of the EWMA
@@ -76,6 +82,7 @@ impl Params {
             harmonics: 2,
             xbar_train: 1.5,
             xbar_monitor: 20.0,
+            xbar_sustained: false,
             lambda: 0.3,
             sigmas: 3.0,
             rounding: true,
@@ -210,6 +217,121 @@ fn sd(r: &[f64], idx: impl Iterator<Item = usize> + Clone) -> f64 {
     (idx.map(|i| (r[i] - mean).powi(2)).sum::<f64>() / (n - 1) as f64).sqrt()
 }
 
+/// The harmonic model of `beta` at the date of the row `x`.
+#[inline]
+fn predict(x: &[f64], beta: &[f64]) -> f64 {
+    x.iter().zip(beta).map(|(a, b)| a * b).sum::<f64>()
+}
+
+/// Whether there is enough to fit a model on `n_train` dates with `np` coefficients.
+fn trainable(n_train: usize, np: usize, p: &Params) -> bool {
+    n_train > np && p.lambda > 0.0 && p.lambda <= 1.0
+}
+
+/// Step 1: the model of the dates `train` (rows `x`, n x np), refitted without those beyond
+/// `xbar_train` standard deviations; the coefficients and the dates kept, None without a model.
+fn fit_model(x: &[f64], np: usize, values: &[f64], train: &[usize], xbar_train: f64) -> Option<(Vec<f64>, Vec<usize>)> {
+    let b0 = ols(x, np, values, train)?;
+    let mut r0 = vec![f64::NAN; values.len()];
+    for &i in train {
+        r0[i] = values[i] - predict(&x[i * np..(i + 1) * np], &b0);
+    }
+    let s = sd(&r0, train.iter().copied());
+    let keep: Vec<usize> = train
+        .iter()
+        .copied()
+        .filter(|&i| r0[i].abs() <= xbar_train * s)
+        .collect();
+    if keep.len() <= np {
+        return None;
+    }
+    Some((ols(x, np, values, &keep)?, keep))
+}
+
+/// The model's RMSE and R² on the dates `keep` it was fitted on, `r` the residuals.
+fn quality(r: &[f64], values: &[f64], keep: &[usize]) -> (f64, f64) {
+    let ss_res: f64 = keep.iter().map(|&i| r[i] * r[i]).sum();
+    let mean = keep.iter().map(|&i| values[i]).sum::<f64>() / keep.len() as f64;
+    let ss_tot: f64 = keep.iter().map(|&i| (values[i] - mean).powi(2)).sum();
+    let rmse = (ss_res / keep.len() as f64).sqrt();
+    (rmse, if ss_tot > 0.0 { 1.0 - ss_res / ss_tot } else { f64::NAN })
+}
+
+/// Step 2: the screen of the chart, a residual within `lim` standard deviations `s0`.
+#[inline]
+fn charted(r: f64, s0: f64, lim: f64) -> bool {
+    r.abs() < lim * s0
+}
+
+/// Step 2: `s0`, the standard deviation of the training residuals, and `sigma`, that of those the
+/// chart keeps.
+fn training_sigma(r: &[f64], train: &[usize], xbar_train: f64) -> (f64, f64) {
+    let s0 = sd(r, train.iter().copied());
+    let kept = train.iter().copied().filter(|&i| charted(r[i], s0, xbar_train));
+    (s0, sd(r, kept))
+}
+
+/// The side of an anomaly: of its residual.
+#[inline]
+fn side(r: f64) -> i32 {
+    if r < 0.0 {
+        -1
+    } else {
+        1
+    }
+}
+
+/// Step 2 of the chart: the dates it takes of the valid ones (`ok`), in order, by their
+/// residuals `r`.
+fn chart_dates(r: &[f64], ok: &[bool], years: &[i32], s0: f64, p: &Params) -> Vec<usize> {
+    let persistence = p.persistence.max(1);
+    let mut used = Vec::with_capacity(r.len());
+    // the anomalies in a row still too few, and their side
+    let mut held: Vec<usize> = Vec::new();
+    let (mut run, mut run_side) = (0usize, 0);
+    for i in (0..r.len()).filter(|&i| ok[i]) {
+        if years[i] < p.train_end {
+            if charted(r[i], s0, p.xbar_train) {
+                used.push(i);
+            }
+        } else if charted(r[i], s0, p.xbar_monitor) {
+            used.push(i);
+            held.clear();
+            run = 0;
+        } else if p.xbar_sustained {
+            if run > 0 && side(r[i]) != run_side {
+                held.clear();
+                run = 0;
+            }
+            run_side = side(r[i]);
+            run = (run + 1).min(persistence);
+            held.push(i);
+            if run == persistence {
+                used.append(&mut held);
+            }
+        }
+    }
+    used
+}
+
+/// Steps 3 and 4 at one date of the chart: from the EWMA `z` of the `n` residuals before it and
+/// its residual `r`, the EWMA, its control limit and the flag.
+#[inline]
+fn chart_step(p: &Params, sigma: f64, z: f64, n: usize, r: f64) -> (f64, f64, f64) {
+    let lam = p.lambda;
+    let z = if n == 0 { r } else { (1.0 - lam) * z + lam * r };
+    let cl = p.sigmas * sigma * (lam / (2.0 - lam) * (1.0 - (1.0 - lam).powi(2 * (n as i32 + 1)))).sqrt();
+    let ratio = z / cl;
+    let flag = if p.rounding {
+        ratio.abs().floor().copysign(ratio)
+    } else if ratio.abs() >= 1.0 {
+        ratio
+    } else {
+        0.0
+    };
+    (z, cl, flag)
+}
+
 /// Step 5: runs shorter than `persistence` take the last sustained value.
 fn persist(f: &mut [f64], persistence: usize) {
     if persistence <= 1 {
@@ -305,89 +427,45 @@ pub fn ewmacd(years: &[i32], doys: &[f64], times: &[f64], values: &[f64], p: &Pa
         .map(|i| inside(i) && values[i].is_finite() && values[i] > p.low)
         .collect();
     let train: Vec<usize> = (0..n).filter(|&i| ok[i] && years[i] < p.train_end).collect();
-    if train.len() <= np || !(p.lambda > 0.0 && p.lambda <= 1.0) {
+    if !trainable(train.len(), np, p) {
         return out;
     }
     let mut x = vec![0.0; n * np];
     for i in 0..n {
         row(doys[i], k, &mut x[i * np..(i + 1) * np]);
     }
-    let predict = |beta: &[f64], i: usize| {
-        x[i * np..(i + 1) * np]
-            .iter()
-            .zip(beta)
-            .map(|(a, b)| a * b)
-            .sum::<f64>()
-    };
 
     // 1. the model, refitted without the training dates beyond xbar_train
-    let Some(b0) = ols(&x, np, values, &train) else {
-        return out;
-    };
-    let r0: Vec<f64> = (0..n)
-        .map(|i| if ok[i] { values[i] - predict(&b0, i) } else { nan })
-        .collect();
-    let s = sd(&r0, train.iter().copied());
-    let keep: Vec<usize> = train
-        .iter()
-        .copied()
-        .filter(|&i| r0[i].abs() <= p.xbar_train * s)
-        .collect();
-    if keep.len() <= np {
-        return out;
-    }
-    let Some(beta) = ols(&x, np, values, &keep) else {
+    let Some((beta, keep)) = fit_model(&x, np, values, &train, p.xbar_train) else {
         return out;
     };
     for i in (0..n).filter(|&i| inside(i)) {
-        out.fitted[i] = predict(&beta, i);
+        out.fitted[i] = predict(&x[i * np..(i + 1) * np], &beta);
     }
     let r: Vec<f64> = (0..n)
         .map(|i| if ok[i] { values[i] - out.fitted[i] } else { nan })
         .collect();
-    let ss_res: f64 = keep.iter().map(|&i| r[i] * r[i]).sum();
-    let mean = keep.iter().map(|&i| values[i]).sum::<f64>() / keep.len() as f64;
-    let ss_tot: f64 = keep.iter().map(|&i| (values[i] - mean).powi(2)).sum();
-    out.rmse = (ss_res / keep.len() as f64).sqrt();
-    out.r2 = if ss_tot > 0.0 { 1.0 - ss_res / ss_tot } else { nan };
+    (out.rmse, out.r2) = quality(&r, values, &keep);
     out.beta = beta;
 
     // 2. the second screen and the chart's standard deviation
-    let s0 = sd(&r, train.iter().copied());
-    let used: Vec<usize> = (0..n)
-        .filter(|&i| {
-            let lim = if years[i] < p.train_end {
-                p.xbar_train
-            } else {
-                p.xbar_monitor
-            };
-            ok[i] && r[i].abs() < lim * s0
-        })
-        .collect();
-    let sigma = sd(&r, used.iter().copied().filter(|&i| years[i] < p.train_end));
+    let (s0, sigma) = training_sigma(&r, &train, p.xbar_train);
+    let used = chart_dates(&r, &ok, years, s0, p);
     out.sigma = sigma;
     if !(sigma > 0.0) || used.is_empty() {
         return out;
     }
 
     // 3-4. the EWMA chart and its flags
-    let lam = p.lambda;
     let mut f = Vec::with_capacity(used.len());
     let mut z = 0.0;
     for (j, &i) in used.iter().enumerate() {
-        z = if j == 0 { r[i] } else { (1.0 - lam) * z + lam * r[i] };
-        let cl = p.sigmas * sigma * (lam / (2.0 - lam) * (1.0 - (1.0 - lam).powi(2 * (j as i32 + 1)))).sqrt();
+        let (next, cl, flag) = chart_step(p, sigma, z, j, r[i]);
+        z = next;
         out.ewma[i] = z;
         out.limit[i] = cl;
         out.charted[i] = true;
-        let ratio = z / cl;
-        f.push(if p.rounding {
-            ratio.abs().floor().copysign(ratio)
-        } else if ratio.abs() >= 1.0 {
-            ratio
-        } else {
-            0.0
-        });
+        f.push(flag);
     }
     // 5. persistence
     if f.len() > 3 {

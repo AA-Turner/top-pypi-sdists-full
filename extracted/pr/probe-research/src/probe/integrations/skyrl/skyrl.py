@@ -26,8 +26,8 @@ from .outputs import OutputMapper
 from .recorder import SkyrlRecorder
 from .training import build_training_plan
 from .runs import (
-    UNSUPPORTED, get_config, get_external_id, get_resume_folder, get_rewind_step, get_run_name, read_resume_step,
-    record_base_model,
+    UNSUPPORTED, get_config, get_context_limit, get_external_id, get_resume_folder, get_rewind_step, get_run_name,
+    read_resume_step, record_base_model,
 )
 
 #: The producer a SkyRL training process writes samples as (generation and training share it).
@@ -155,6 +155,7 @@ class ProbeExp(BasePPOExp):
             host=socket.gethostname(),
             worker=f"pid:{os.getpid()}",
             environments=self._environments,
+            context_limit=get_context_limit(cfg),
         )
         recorder = SkyrlRecorder(
             samples, mapper, is_zero_variance_filter=bool(cfg.trainer.algorithm.zero_variance_filter),

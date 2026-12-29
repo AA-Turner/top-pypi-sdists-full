@@ -11,7 +11,10 @@ import json
 import pytest
 import threading
 import unittest
+from datetime import datetime
+from decimal import Decimal
 from unittest.mock import patch, MagicMock
+from uuid import UUID
 from growthbook import (
     GrowthBook, 
     Experiment,
@@ -706,6 +709,53 @@ class TestLogEvent(unittest.TestCase):
         self.assertNotIn("user_id", payload["context_json"])
         self.assertNotIn("utmSource", payload["context_json"])
 
+    def test_log_event_handler_snapshots_properties_and_context(self):
+        """Mutating the caller's dicts after logging must not change the payload."""
+        plugin = growthbook_tracking_plugin()
+        events = []
+        plugin._add_event_to_batch = events.append
+
+        properties = {"plan": "free", "cart": {"total": 10}}
+        attrs = {"id": "u1", "profile": {"tier": "basic"}}
+        plugin._handle_log_event("e", properties, MagicMock(attributes=attrs, url=""))
+        payload = events[0]
+
+        properties["plan"] = "pro"
+        properties["cart"]["total"] = 20
+        attrs["profile"]["tier"] = "gold"
+
+        self.assertEqual(payload["properties_json"], {"plan": "free", "cart": {"total": 10}})
+        self.assertEqual(payload["context_json"], {"profile": {"tier": "basic"}})
+
+    def test_queued_events_keep_properties_from_log_time(self):
+        """A reused properties dict must not rewrite events already in the batch."""
+        posted = []
+        sent = threading.Event()
+
+        def fake_post(url, data, headers, timeout):
+            posted.extend(json.loads(data))
+            sent.set()
+            response = MagicMock()
+            response.status_code = 200
+            return response
+
+        with patch("requests.post", side_effect=fake_post):
+            gb = GrowthBook(
+                client_key="sdk-test-key",
+                plugins=[growthbook_tracking_plugin(batch_size=100, batch_timeout=3600)],
+            )
+            properties = {"plan": "free", "cart": {"total": 10}}
+            gb.log_event("before_upgrade", properties)
+            properties["plan"] = "pro"
+            properties["cart"]["total"] = 20
+            gb.log_event("after_upgrade", properties)
+            gb.destroy()
+            self.assertTrue(sent.wait(timeout=2), "tracking did not send events")
+
+        by_name = {e["event_name"]: e["properties_json"] for e in posted}
+        self.assertEqual(by_name["before_upgrade"], {"plan": "free", "cart": {"total": 10}})
+        self.assertEqual(by_name["after_upgrade"], {"plan": "pro", "cart": {"total": 20}})
+
     def test_build_event_payload_device_id_fallback(self):
         """device_id falls back to anonymous_id then id."""
         from growthbook.plugins.growthbook_tracking import _build_event_payload
@@ -759,6 +809,96 @@ class TestExperimentEventContext(unittest.TestCase):
         )
         self.assertEqual(events[0]["device_id"], "u2")
         self.assertEqual(events[0]["url"], "https://legacy.example.com")
+
+
+class TestUnserializableEvents(unittest.TestCase):
+    """An event that cannot be JSON-serialized is dropped and logged, never
+    the batch it was queued with."""
+
+    LOGGER = "growthbook.plugins.growthbook_tracking.GrowthBookTrackingPlugin"
+
+    def _flush(self, plugin):
+        """Send the plugin's queued batch on this thread; return the POSTed bodies."""
+        with patch("requests.post", return_value=MagicMock(status_code=200)) as post:
+            events, plugin._event_batch = plugin._event_batch, []
+            plugin._send_events(events)
+        return [call.kwargs["data"] for call in post.call_args_list]
+
+    def _event_names(self, bodies):
+        self.assertEqual(len(bodies), 1, "Expected exactly one POST")
+        return [event["event_name"] for event in json.loads(bodies[0])]
+
+    def test_sync_client_drops_only_the_unserializable_event(self):
+        bad_values = [
+            datetime(2026, 1, 1),
+            UUID("12345678-1234-5678-1234-567812345678"),
+            Decimal("19.99"),
+            {"a", "b"},
+            float("nan"),
+        ]
+        for value in bad_values:
+            with self.subTest(value=value):
+                plugin = growthbook_tracking_plugin(batch_size=100, batch_timeout=600)
+                gb = GrowthBook(
+                    attributes={"id": "u1"}, client_key="sdk-key", plugins=[plugin]
+                )
+                gb.log_event("before", {"n": 1})
+                gb.log_event("bad", {"value": value})
+                gb.log_event("after", {"n": 2})
+
+                with self.assertLogs(self.LOGGER, level="ERROR") as logs:
+                    bodies = self._flush(plugin)
+
+                self.assertEqual(self._event_names(bodies), ["before", "after"])
+                self.assertEqual(len(logs.output), 1)
+                self.assertIn("'bad'", logs.output[0])
+                gb.destroy()
+
+    def test_async_client_keeps_other_users_events(self):
+        from growthbook.common_types import Options, UserContext
+        from growthbook.growthbook_client import GrowthBookClient
+
+        plugin = growthbook_tracking_plugin(batch_size=100, batch_timeout=600)
+        client = GrowthBookClient(Options(client_key="sdk-key", tracking_plugins=[plugin]))
+        experiment = Experiment(key="exp", variations=[0, 1])
+
+        async def run():
+            await client.set_features({})
+            for attributes in (
+                {"id": "u1"},
+                {"id": "u2", "signed_up_at": datetime(2026, 1, 1)},
+                {"id": "u3"},
+            ):
+                await client.run(experiment, UserContext(attributes=attributes))
+            with self.assertLogs(self.LOGGER, level="ERROR"):
+                bodies = self._flush(plugin)
+            await client.close()
+            return bodies
+
+        bodies = asyncio.run(run())
+        self.assertEqual(self._event_names(bodies), ["$$experiment_viewed"] * 2)
+        self.assertEqual(
+            [event["device_id"] for event in json.loads(bodies[0])], ["u1", "u3"]
+        )
+
+    def test_nothing_is_posted_when_every_event_is_dropped(self):
+        plugin = growthbook_tracking_plugin(batch_size=100, batch_timeout=600)
+        gb = GrowthBook(attributes={"id": "u1"}, client_key="sdk-key", plugins=[plugin])
+        gb.log_event("bad", {"at": datetime(2026, 1, 1)})
+
+        with self.assertLogs(self.LOGGER, level="ERROR"):
+            self.assertEqual(self._flush(plugin), [])
+        gb.destroy()
+
+    def test_serializable_batch_body_is_unchanged(self):
+        plugin = growthbook_tracking_plugin(batch_size=100, batch_timeout=600)
+        gb = GrowthBook(attributes={"id": "u1"}, client_key="sdk-key", plugins=[plugin])
+        gb.log_event("first", {"name": "José", "nested": {"n": [1, None]}})
+        gb.log_event("second")
+        expected = json.dumps(plugin._event_batch)
+
+        self.assertEqual(self._flush(plugin), [expected])
+        gb.destroy()
 
 
 @pytest.mark.asyncio
@@ -860,3 +1000,41 @@ async def test_async_tracking_snapshot_failure_does_not_break_evaluation():
         with plugin._batch_lock:
             plugin._event_batch.clear()
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_async_log_event_keeps_properties_and_context_from_log_time():
+    import threading
+    from growthbook.common_types import Options, UserContext
+    from growthbook.growthbook_client import GrowthBookClient
+
+    plugin = growthbook_tracking_plugin(batch_size=100, batch_timeout=600)
+    client = GrowthBookClient(Options(client_key="sdk-key", tracking_plugins=[plugin]))
+    sent = threading.Event()
+    bodies = []
+
+    def post(url, **kwargs):
+        bodies.extend(json.loads(kwargs["data"]))
+        sent.set()
+        return MagicMock(status_code=200)
+
+    with patch("growthbook.plugins.growthbook_tracking.requests.post", side_effect=post):
+        try:
+            properties = {"plan": "free", "cart": {"total": 10}}
+            user = UserContext(attributes={"id": "async-user", "profile": {"tier": "basic"}})
+            await client.log_event("before_upgrade", properties, user)
+            properties["plan"] = "pro"
+            properties["cart"]["total"] = 20
+            user.attributes["profile"]["tier"] = "gold"
+            await client.log_event("after_upgrade", properties, user)
+            plugin._flush_events()
+            assert await asyncio.to_thread(sent.wait, 2), "tracking did not send events"
+        finally:
+            await client.close()
+
+    by_name = {body["event_name"]: body for body in bodies}
+    before, after = by_name["before_upgrade"], by_name["after_upgrade"]
+    assert before["properties_json"] == {"plan": "free", "cart": {"total": 10}}
+    assert before["context_json"] == {"profile": {"tier": "basic"}}
+    assert after["properties_json"] == {"plan": "pro", "cart": {"total": 20}}
+    assert after["context_json"] == {"profile": {"tier": "gold"}}

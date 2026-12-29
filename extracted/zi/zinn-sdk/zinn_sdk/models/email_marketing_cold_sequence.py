@@ -14,6 +14,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.email_marketing_cold_sequence_enrolments import EmailMarketingColdSequenceEnrolments
     from ..models.email_marketing_cold_step import EmailMarketingColdStep
+    from ..models.email_marketing_cold_texts import EmailMarketingColdTexts
 
 
 T = TypeVar("T", bound="EmailMarketingColdSequence")
@@ -41,6 +42,7 @@ class EmailMarketingColdSequence:
         launched_at (datetime.datetime | None | Unset):
         eta_days (float | None | Unset): Days to finish at the current caps (leads x steps / summed daily caps).
         steps (list[EmailMarketingColdStep] | Unset): Only on the single-sequence answers.
+        texts (EmailMarketingColdTexts | None | Unset): Only on the single-sequence answers; null without text steps.
     """
 
     id: UUID
@@ -61,9 +63,12 @@ class EmailMarketingColdSequence:
     launched_at: datetime.datetime | None | Unset = UNSET
     eta_days: float | None | Unset = UNSET
     steps: list[EmailMarketingColdStep] | Unset = UNSET
+    texts: EmailMarketingColdTexts | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.email_marketing_cold_texts import EmailMarketingColdTexts  # noqa: PLC0415
+
         id = str(self.id)
 
         name = self.name
@@ -118,6 +123,14 @@ class EmailMarketingColdSequence:
                 steps_item = steps_item_data.to_dict()
                 steps.append(steps_item)
 
+        texts: dict[str, Any] | None | Unset
+        if isinstance(self.texts, Unset):
+            texts = UNSET
+        elif isinstance(self.texts, EmailMarketingColdTexts):
+            texts = self.texts.to_dict()
+        else:
+            texts = self.texts
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -150,6 +163,8 @@ class EmailMarketingColdSequence:
             field_dict["eta_days"] = eta_days
         if steps is not UNSET:
             field_dict["steps"] = steps
+        if texts is not UNSET:
+            field_dict["texts"] = texts
 
         return field_dict
 
@@ -157,6 +172,7 @@ class EmailMarketingColdSequence:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.email_marketing_cold_sequence_enrolments import EmailMarketingColdSequenceEnrolments  # noqa: PLC0415
         from ..models.email_marketing_cold_step import EmailMarketingColdStep  # noqa: PLC0415
+        from ..models.email_marketing_cold_texts import EmailMarketingColdTexts  # noqa: PLC0415
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -229,6 +245,23 @@ class EmailMarketingColdSequence:
 
                 steps.append(steps_item)
 
+        def _parse_texts(data: object) -> EmailMarketingColdTexts | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                texts_type_1 = EmailMarketingColdTexts.from_dict(data)
+
+                return texts_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(EmailMarketingColdTexts | None | Unset, data)
+
+        texts = _parse_texts(d.pop("texts", UNSET))
+
         email_marketing_cold_sequence = cls(
             id=id,
             name=name,
@@ -248,6 +281,7 @@ class EmailMarketingColdSequence:
             launched_at=launched_at,
             eta_days=eta_days,
             steps=steps,
+            texts=texts,
         )
 
         email_marketing_cold_sequence.additional_properties = d

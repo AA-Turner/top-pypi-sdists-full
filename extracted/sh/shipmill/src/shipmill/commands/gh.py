@@ -15,7 +15,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol, TextIO
 
-from shipmill import UVX, cli_command, ops, refused
+from shipmill import UVX, cli_command, ops
 from shipmill.commands.frame import status_comment
 from shipmill.commands.script_pr__gate import Asked, PrGate
 from shipmill.commands.script_pr__gate import Place as GatePlace
@@ -59,6 +59,8 @@ from shipmill.forge.gh_run import Runs, body_reader
 from shipmill.forge.gh_status import StatusWrite, status_write
 from shipmill.forge.gh_text import DECIDED_IN, GROUP_FLAGS, BodyRead, TextCall, decided_in, text_call
 from shipmill.forge.item_hub import VIEWER
+from shipmill.forge.pull_gh import PullGh
+from shipmill.forge.repo_gh import RepoGh
 from shipmill.forge.text_hub import TextHub
 from shipmill.forge.writer import (
     AS_HOST,
@@ -73,12 +75,13 @@ from shipmill.forge.writer import (
     Writer,
     identity,
     refuse_as_host,
+    say_refused,
     with_key,
 )
-from shipmill.github import GhCli, find_gh
 from shipmill.host import change_base, checkout
 from shipmill.host.checkout import ORIGIN_HEAD
 from shipmill.host.disk import mounts
+from shipmill.host.gh_path import find_gh
 from shipmill.host.git import Git
 from shipmill.host.origin_head import kept_folder
 from shipmill.ops import merge as merge_op
@@ -87,7 +90,6 @@ from shipmill.policy import judged as judged_settings
 from shipmill.policy.agents import Author, MergeMethod, ProductConfig
 from shipmill.policy.change_base import ChangeBase
 from shipmill.policy.private_file import account_home
-from shipmill.policy.settings import retired
 from shipmill.policy.table import CONFIG_PATH
 from shipmill.store.follow import follow, kept_here
 from shipmill.store.token_files import TokenFiles
@@ -119,11 +121,11 @@ type GateRead = Callable[[Asked, Mapping[str, str]], merge_op.Judgment]
 
 
 def pull_reads(top: Path, binary: Path, env: Mapping[str, str]) -> PullReads:
-    return GhCli(top, gh=str(binary), env=env)
+    return PullGh(RepoGh(top, environ=env, gh=str(binary)).read)
 
 
 def credit_reads(top: Path, binary: Path, env: Mapping[str, str]) -> CreditReads:
-    return GitHubCredit(GhCli(top, gh=str(binary), env=env).text)
+    return GitHubCredit(RepoGh(top, environ=env, gh=str(binary)).read)
 
 
 def gate_read(asked: Asked, env: Mapping[str, str]) -> PrGate:
@@ -336,7 +338,7 @@ def _as_app(
     if repo is None:
         raise ShipmillError(f"{top}'s origin isn't a GitHub repo; name the repo with gh's -R owner/name")
     default = here.default(origin)
-    trailer = agents.trailer  # S-051-3, S-051-4: author, else the deprecated credit
+    trailer = agents.trailer  # S-051-3
     if merge is not None and args[0] == "api":
         raise _by_api(merge, trailer, agents.merge_method)
     asked = _text_repo(args, default)
@@ -614,7 +616,8 @@ class MergeHub:
         # as the gate reads it, so a pull request it calls READY is not held here by a key shipmill doesn't know
         # (#3550)
         judged = checkout.settings_at(self.top, ORIGIN_HEAD, functools.partial(judged_settings, tables=("land",)))
-        refused.report(key for key in judged.refused if not retired(key))  # such as [agents] credit, which it reads
+        for key in judged.refused:
+            say_refused(key)
         return change_base.read(Git(self.top), ORIGIN_HEAD, judged)
 
     def bot(self) -> str:

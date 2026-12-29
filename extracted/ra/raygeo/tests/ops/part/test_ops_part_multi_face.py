@@ -5,8 +5,9 @@ Verifies that:
 * Single-pocket geometry produces a single default face ``""``.
 * Two disconnected outer contours produce two faces; the largest is
   ``""`` and the second is ``"1"`` (sorted by area descending).
-* Island (inner) contours are attached to the outer that contains
-  their centroid, and do not leak into other faces.
+* Island (inner) contours are attached to the outer they are directly
+  nested in, and do not leak into other faces. This includes concave
+  islands whose centroid lies outside their outer.
 * Empty geometry yields a single empty default face ``""`` (no panic),
   matching the single-face ``Part(...)`` constructor.
 * Open contours are preserved on the default face.
@@ -16,6 +17,11 @@ Verifies that:
 """
 
 from raygeo.geo import Geometry
+from raygeo.geo.shape.polygon import (
+    get_polygon_centroid,
+    is_point_inside_polygon,
+)
+from raygeo.ops.assembly.contour import contour
 from raygeo.ops.part import Part
 
 
@@ -108,7 +114,7 @@ def test_each_face_has_its_own_boundary():
     assert len(f1.stock_region.boundary) >= 3
 
 
-# ── Island association by centroid containment ──────────────────
+# ── Island association by nesting ────────────────────────────────
 
 
 def test_island_attaches_to_containing_outer():
@@ -135,6 +141,148 @@ def test_island_boundary_is_nonempty():
     assert default is not None
     (island,) = default.stock_region.islands
     assert len(island) >= 3
+
+
+# ── Concave islands ──────────────────────────────────────────────
+
+
+def _l_shape_with_hole_geo(
+    origin: tuple[float, float] = (0.0, 0.0),
+    leg: float = 40.0,
+    width: float = 8.0,
+    inset: float = 2.0,
+    hole_width: float = 4.0,
+) -> Geometry:
+    """An L-shaped outer with a concave L-shaped hole.
+
+    The hole runs through both arms of the outer, so its centroid
+    lies outside the outer contour.
+    """
+    ox, oy = origin
+    outer = [
+        (0, 0),
+        (leg, 0),
+        (leg, width),
+        (width, width),
+        (width, leg),
+        (0, leg),
+    ]
+    hole = [
+        (inset, inset),
+        (inset, leg - inset),
+        (inset + hole_width, leg - inset),
+        (inset + hole_width, inset + hole_width),
+        (leg - inset, inset + hole_width),
+        (leg - inset, inset),
+    ]
+    g = Geometry()
+    for pts in (outer, hole):
+        g.extend(Geometry.from_points([(ox + x, oy + y) for x, y in pts]))
+    return g
+
+
+def _bbox(polygon) -> tuple[float, float, float, float]:
+    xs = [x for x, _ in polygon]
+    ys = [y for _, y in polygon]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def test_concave_hole_centroid_lies_outside_its_outer():
+    """Guard for the tests below: the hole's centroid really is outside
+    of the outer contour, which is what defeated the centroid test."""
+    outer, hole = _l_shape_with_hole_geo().split_into_contours()
+    (outer_poly,) = outer.to_polygons()
+    (hole_poly,) = hole.to_polygons()
+    centroid = get_polygon_centroid(hole_poly)
+    assert not is_point_inside_polygon(centroid, outer_poly)
+
+
+def test_concave_island_is_attached_to_its_outer():
+    """Regression (rayforge#1065): a concave island whose centroid
+    lies outside of its outer matched no face and was silently
+    dropped."""
+    p = Part.from_geometry_multi_face(
+        _l_shape_with_hole_geo(), size_mm=(40.0, 40.0)
+    )
+    assert p.face_ids == [""]
+    default = p.face("")
+    assert default is not None
+    (island,) = default.stock_region.islands
+    assert _bbox(island) == (2.0, 2.0, 38.0, 38.0)
+
+
+def test_concave_island_is_part_of_the_face_geometry():
+    """Assemblers such as contour trace the face geometry, so the
+    island must be in there too."""
+    p = Part.from_geometry_multi_face(
+        _l_shape_with_hole_geo(), size_mm=(40.0, 40.0)
+    )
+    default = p.face("")
+    assert default is not None
+    assert default.geometry is not None
+    outer, island = default.geometry.split_into_contours()
+    assert _bbox(outer.to_polygons()[0]) == (0.0, 0.0, 40.0, 40.0)
+    assert _bbox(island.to_polygons()[0]) == (2.0, 2.0, 38.0, 38.0)
+
+
+def test_concave_island_is_contoured():
+    """The contour assembler must produce the inner contour for a
+    concave hole, like it does for a single-face Part."""
+    g = _l_shape_with_hole_geo()
+    contours = []
+    for part in (
+        Part(geometry=g.copy(), size_mm=(40.0, 40.0)),
+        Part.from_geometry_multi_face(g.copy(), size_mm=(40.0, 40.0)),
+    ):
+        polygons = contour(part).ops.to_geometry().to_polygons()
+        contours.append(sorted(_bbox(polygon) for polygon in polygons))
+    assert contours[0] == [
+        (0.0, 0.0, 40.0, 40.0),
+        (2.0, 2.0, 38.0, 38.0),
+    ]
+    assert contours[1] == contours[0]
+
+
+def test_concave_island_attaches_to_its_own_pocket():
+    """A concave island belongs to the pocket it is nested in, not to
+    the larger default face."""
+    g = Geometry()
+    g.extend(_rect(0, 0, 10, 10))  # area 100 -> default face
+    g.extend(
+        _l_shape_with_hole_geo(
+            origin=(20.0, 0.0),
+            leg=4.0,
+            width=1.0,
+            inset=0.25,
+            hole_width=0.5,
+        )  # area 7 -> face "1"
+    )
+    p = Part.from_geometry_multi_face(g, size_mm=(30.0, 10.0))
+    assert set(p.face_ids) == {"", "1"}
+    default = p.face("")
+    second = p.face("1")
+    assert default is not None and second is not None
+    assert default.stock_region.islands == []
+    (island,) = second.stock_region.islands
+    assert _bbox(island) == (20.25, 0.25, 23.75, 3.75)
+
+
+def test_island_inside_a_hole_keeps_its_own_island():
+    """A solid nested inside a hole becomes a face of its own; a hole
+    inside that solid is an island of that face, not of the outer
+    one that merely surrounds it."""
+    g = Geometry()
+    for lo, hi in ((0, 10), (1, 9), (2, 8), (3, 7)):
+        g.extend(_rect(lo, lo, hi - lo, hi - lo))
+    p = Part.from_geometry_multi_face(g, size_mm=(10.0, 10.0))
+    assert set(p.face_ids) == {"", "1"}
+    default = p.face("")
+    inner = p.face("1")
+    assert default is not None and inner is not None
+    (outer_island,) = default.stock_region.islands
+    assert _bbox(outer_island) == (1.0, 1.0, 9.0, 9.0)
+    (inner_island,) = inner.stock_region.islands
+    assert _bbox(inner_island) == (3.0, 3.0, 7.0, 7.0)
 
 
 # ── Empty geometry → single empty face ──────────────────────────

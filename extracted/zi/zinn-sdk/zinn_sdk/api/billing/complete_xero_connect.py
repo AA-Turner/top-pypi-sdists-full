@@ -67,7 +67,8 @@ def sync_detailed(
     missing, tampered or expired state is refused identically, and told apart only in our logs.
 
     Always answers with a 302 back to the dashboard rather than JSON, because the caller is a person in
-    a browser. The outcome is carried in the query string.
+    a browser. It connects nothing by itself: the dashboard receives a one-time ticket in the query
+    string and completes the connection with `finishConnect`.
 
     Args:
         code (str | Unset):
@@ -109,7 +110,8 @@ async def asyncio_detailed(
     missing, tampered or expired state is refused identically, and told apart only in our logs.
 
     Always answers with a 302 back to the dashboard rather than JSON, because the caller is a person in
-    a browser. The outcome is carried in the query string.
+    a browser. It connects nothing by itself: the dashboard receives a one-time ticket in the query
+    string and completes the connection with `finishConnect`.
 
     Args:
         code (str | Unset):

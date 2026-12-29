@@ -1078,6 +1078,21 @@ proptest! {
             }
         }
     }
+
+    // THEORY: kinds-decompose-emptiness
+    /// A complement is told apart from what is told apart from every value, and from nothing
+    /// else, so the pairs of a meet are read among its other members alone: over drawn schemas,
+    /// on either side of the pair.
+    #[test]
+    fn a_complement_is_told_apart_from_the_empty_alone(
+        a in decidable_schema(),
+        b in decidable_schema(),
+    ) {
+        let all_but = Schema::Complement(a.into());
+        let told = b.disjoint(&Schema::ANYTHING);
+        prop_assert_eq!(all_but.disjoint(&b), told, "{:?} and {:?}", all_but, b);
+        prop_assert_eq!(b.disjoint(&all_but), told, "{:?} and {:?}", b, all_but);
+    }
 }
 
 #[test]
@@ -3404,6 +3419,29 @@ proptest! {
             prop_assert_eq!(member_v(&read, value), member_v(&schema, value), "{:?} as {:?}", schema, read);
         }
         prop_assert_eq!(read.complements_pushed_to_atoms(), None);
+    }
+
+    // THEORY: subtyping-is-inclusion
+    /// A schema read at its kinds holds the set it was widened and lies inside it narrowed,
+    /// which a refutation of the two so read stands on, and is at its kinds then, which ends
+    /// the asking.
+    #[test]
+    fn a_schema_at_its_kinds_bounds_the_set(drawn in scalar_or_set_schema()) {
+        let schema = built(&drawn);
+        for side in [Polarity::Widen, Polarity::Narrow] {
+            let Some(read) = schema.at_its_kinds(side) else {
+                continue;
+            };
+            for value in &samples_v() {
+                let [written, read_whole] = [&schema, &read].map(|set| member_v(set, value));
+                let [inner, outer] = match side {
+                    Polarity::Widen => [written, read_whole],
+                    Polarity::Narrow => [read_whole, written],
+                };
+                prop_assert!(!inner || outer, "{schema:?} as {read:?}");
+            }
+            prop_assert_eq!(read.at_its_kinds(side), None);
+        }
     }
 
     /// Construction preserves membership, not just structural shape. Over the
@@ -7433,7 +7471,7 @@ fn drawn_key() -> impl Strategy<Value = Schema> {
         Just(Schema::ANYTHING),
         Just(Schema::tuple(SeqShape::homogeneous(Schema::ANYTHING))),
         Just(Schema::frozen_set(Schema::ANYTHING)),
-        // A tuple of a list is never a key, so its clause admits no entry.
+        // A tuple of a list is a key where the list's class hashes, and no plain one is.
         Just(Schema::tuple(SeqShape::fixed([Schema::list(
             SeqShape::homogeneous(Schema::Int)
         )]))),
@@ -7508,9 +7546,11 @@ fn drawn_map() -> impl Strategy<Value = Schema> {
 }
 
 /// The keys a dict of [`dicts_of`] carries: a plain value of every hashable
-/// kind, the two names a drawn map may declare, `"z"`, which none does, and a
-/// value of no listed kind.
-fn universe_keys() -> [Obj; 11] {
+/// kind, the two names a drawn map may declare, `"z"`, which none does, a
+/// value of no listed kind, and a list of one integer, alone and in a tuple, as
+/// an instance of a `list` subclass that hashes, which `list[int]` holds.
+fn universe_keys() -> [Obj; 13] {
+    let hashed = Obj::List(vec![Obj::Int(7)]);
     [
         Obj::None,
         Obj::Bool(true),
@@ -7523,6 +7563,8 @@ fn universe_keys() -> [Obj; 11] {
         Obj::Tuple(Vec::new()),
         Obj::FrozenSet(Vec::new()),
         Obj::Object,
+        Obj::Tuple(vec![hashed.clone()]),
+        hashed,
     ]
 }
 
@@ -8376,9 +8418,9 @@ proptest! {
     /// must leave alone (every hashable kind, the complements that free a map,
     /// unions and meets of them, a tuple holding a list, a list, a literal) and
     /// holds both answers to a universe of dicts keyed by plain values of every
-    /// hashable kind, by a name no drawn map declares, and by each declared
-    /// name spelled as a `str` subclass's instance, which a field reads and a
-    /// literal does not: a refutation has a dict in the subject and outside
+    /// hashable kind, by a list whose class hashes, by a name no drawn map
+    /// declares, and by each declared name spelled as a `str` subclass's
+    /// instance, which a field reads and a literal does not: a refutation has a dict in the subject and outside
     /// the supertype, and a proof has none.
     #[test]
     fn a_map_relation_stands_on_a_dict(a in drawn_map(), b in drawn_map()) {
@@ -10941,5 +10983,60 @@ proptest! {
         prop_assert!(drawn[0] <= drawn[2], "{drawn:?}");
         let asks: Vec<bool> = drawn.iter().map(Schema::asks_a_predicate).collect();
         prop_assert!(asks.is_sorted(), "{drawn:?}");
+    }
+}
+
+/// `schema` with each union and meet in it built by its constructor, which sorts the
+/// members, and gives a member that stands alone in place of a join of one.
+fn as_built(schema: &Schema) -> Schema {
+    match schema.map_children(&as_built) {
+        Schema::Union(members) => Schema::union(members.iter().cloned()),
+        Schema::Intersection(members) => Schema::meet(members.iter().cloned()),
+        built => built,
+    }
+}
+
+proptest! {
+    // THEORY: kinds-decompose-emptiness
+    /// A branch of another kind than the subject's changes no answer, on a supertype and as
+    /// the complement of a set asked empty: `s ⊆ t ∪ u` is `s ⊆ t` where `s` and `u` share no
+    /// kind [FCB08, (5)]. Drawn over containers, whose pairs the rules leave open the most,
+    /// and over sets as the constructors build them: a table of literals is searched in the
+    /// order they sort it to, so one written out of order is another question.
+    #[test]
+    fn a_branch_of_another_kind_changes_no_answer(
+        a in recursive_schema().prop_map(|drawn| as_built(&drawn)),
+        b in recursive_schema().prop_map(|drawn| as_built(&drawn)),
+        inside in 0usize..3,
+        beside in 0usize..5,
+    ) {
+        let defs = fixpoint_defs();
+        let holding = |schema: &Schema| match inside {
+            0 => Schema::list(SeqShape::homogeneous(schema.clone())),
+            1 => Schema::record(
+                vec![Field { name: "a".into(), schema: schema.clone(), required: true }],
+                Openness::Open,
+            ),
+            _ => Schema::refine(
+                Schema::mapping(MapClause { key: Schema::Str, value: schema.clone() }),
+                vec![Constraint::MinLen(1)],
+            ),
+        };
+        let (sub, sup) = (holding(&a), holding(&b));
+        let other = match beside {
+            0 => Schema::Int,
+            1 => Schema::Bytes,
+            2 => Schema::tuple(SeqShape::fixed([b.clone(), Schema::Str])),
+            3 => Schema::set(a.clone()),
+            _ => Schema::union([Schema::Str, Schema::NoneType]),
+        };
+        let either = Schema::union([sup.clone(), other.clone()]);
+        let below = |supertype: &Schema| sub.subtype_relation_under(supertype, &NoLeafRelations, &defs);
+        prop_assert_eq!(below(&sup), below(&either), "{:?} below {:?} beside {:?}", sub, sup, other);
+        prop_assert_eq!(below(&other), below(&Schema::Nothing), "{:?} below {:?}", sub, other);
+        let less = Schema::meet([sub.clone(), sup.complement()]);
+        let less_both = Schema::meet([less.clone(), other.clone().complement()]);
+        let empty = |set: &Schema| set.is_empty_with(&NoLeafRelations, &defs);
+        prop_assert_eq!(empty(&less), empty(&less_both), "{:?} less {:?}", less, other);
     }
 }

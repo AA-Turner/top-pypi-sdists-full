@@ -370,6 +370,7 @@ class Stack(AIOBoto3ServiceResource):
     deletion_mode: Awaitable[DeletionModeType]
     detailed_status: Awaitable[DetailedStatusType]
     last_operations: Awaitable[list[OperationEntryTypeDef]]
+    alias_name: Awaitable[str]
     meta: CloudFormationResourceMeta  # type: ignore[override]
 
     async def get_available_subresources(self) -> Sequence[str]:

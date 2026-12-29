@@ -9,6 +9,8 @@ import unittest
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
+
 import numtag
 from numtag.pynumber import digit_string
 from numtag import InvalidNumberError, UnsupportedLanguageError, numbers_to_digits, spell, tag_numbers
@@ -76,6 +78,34 @@ class TestNumbersToDigits(unittest.TestCase):
 
     def test_other_languages_write_a_fraction_as_its_decimal(self):
         self.assertEqual(numbers_to_digits("one third of the cake", "en"), f"{1 / 3} of the cake")
+
+    def test_a_small_decimal_has_all_its_zeros(self):
+        # 10^-9, and 1 / 3000000
+        self.assertEqual(numbers_to_digits("one billionth", "en"), "0.000000001")
+        self.assertEqual(numbers_to_digits("o miliardime", "ro"), "0.000000001")
+        self.assertRegex(numbers_to_digits("one three-millionth", "en"), r"^0\.0000003{9,}\d?$")
+
+    def test_a_hebrew_prefix_stays_before_the_digits(self):
+        # he.wikipedia "מקף": «חיבור תחיליות עבריות לסט תווים אחר, כגון מספרים (ב־1948, כ־100 איש)»
+        for text, written, value in (
+                ("הוא קם בשש", "הוא קם ב-6", "6"), ("לשבע קטגוריות", "ל-7 קטגוריות", "7"), ("כשלושים ילדים", "כ-30 ילדים", "30"),
+                ("אחת מארבע אחיות", "1 מ-4 אחיות", "4"), ("השניים הלכו", "ה-2 הלכו", "2"), ("ששלושה אנשים", "ש-3 אנשים", "3"),
+                ("לעשרים וחמישה", "ל-25", "25"), ("לשלוש וחצי", "ל-3.5", "3.5"), ("בחצי", "ב-0.5", "0.5"),
+                # the joiner stays as written, and the prefix behind it too
+                ("ובשלושה ימים", "וב-3 ימים", "3"),
+                # the vowel mark of the prefix stays with its letter
+                ("בְּשָׁלוֹשׁ", "בְּ-3", "3"),
+                # the first letter of these words is no prefix
+                ("מאה ספרים", "100 ספרים", "100"), ("שש דקות", "6 דקות", "6"), ("מינוס שלוש", "-3", "-3"),
+                # digits stay as written
+                ("ב-6", "ב-6", "6"), ("ל־7", "ל־7", "7")):
+            with self.subTest(text=text):
+                self.assertEqual(numbers_to_digits(text, "he"), written)
+                self.assertEqual([m.value for m in tag_numbers(text, "he")][-1], value)
+                self.assertEqual([m.value for m in tag_numbers(written, "he")][-1], value)
+
+    def test_the_span_of_a_hebrew_number_holds_the_prefix(self):
+        self.assertEqual([(m.text, m.char_span) for m in tag_numbers("הוא קם בשש", "he")], [("בשש", (7, 10))])
 
     def test_a_german_time_with_a_point_takes_a_colon(self):
         self.assertEqual(numbers_to_digits("um 13.30 Uhr", "de"), "um 13:30 Uhr")
@@ -219,6 +249,26 @@ class TestSpellOfAPythonNumber(unittest.TestCase):
         for value in (float("inf"), float("nan")):
             with self.assertRaises(InvalidNumberError):
                 spell(value, "en")
+
+
+# "in a hundred" and "the hundred": the lexicon has the two words with their prefix
+@pytest.mark.parametrize("text, digits", [
+    ("במאה אנשים", "ב-100 אנשים"), ("אני בטוח במאה אחוז", "אני בטוח ב-100 אחוז"), ("במאה מיליארד דולר", "ב-100000000000 דולר"),
+    ("אני אקח את המאה דולר", "אני אקח את ה-100 דולר"), ("במאה ועשרים שקל", "ב-120 שקל"), ("ובמאה ימים", "וב-100 ימים"),
+    # with vowel marks
+    ("בְּמֵאָה אֲנָשִׁים", "בְּ-100 אֲנָשִׁים"),
+    # a word with no prefix, a prefix that is no part of the lexicon word, and a first letter of the number word
+    ("מאה אנשים", "100 אנשים"), ("למאה אנשים", "ל-100 אנשים"), ("שלושה ימים", "3 ימים"), ("שמונה ילדים", "8 ילדים"),
+])
+def test_the_prefix_of_a_hundred_stays_before_the_digits(text, digits):
+    assert numbers_to_digits(text, "he") == digits
+
+
+# the preposition ب and لـ of Arabic, and "fit-" (in the) of Maltese, stay in the text
+@pytest.mark.parametrize("text, lang, start", [("بالثلاثة", "ar", "ب"), ("لثلاثة أيام", "ar", "ل"), ("fit-tlieta", "mt", "fit-")])
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#1140: numbers_to_digits drops the preposition of a number word")
+def test_a_preposition_stays_before_the_digits(text, lang, start):
+    assert numbers_to_digits(text, lang).startswith(start)
 
 
 if __name__ == "__main__":

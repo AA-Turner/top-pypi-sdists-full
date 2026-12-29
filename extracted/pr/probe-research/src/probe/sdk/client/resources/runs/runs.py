@@ -676,7 +676,8 @@ class RunsResource(Resource):
         self, run: str, path: str, *, why: str | None = None, cwd: str | None = None, is_this_run_only: bool = False
     ) -> AllowedFile:
         """Upload one file run ``run`` held back as a possible key (code or output), with ``why`` recorded, and pin a
-        committed code file's bytes in `.probeallow` (`allow_file.allow_file`; `probe run allow-file`)."""
+        code file's bytes for later runs: in `.probeallow` when it is committed, else in the clone's own
+        `.git/info/probeallow` (`allow_file.allow_file`; `probe run allow-file`)."""
         return allow_file(self._client, run, path, why=why, cwd=cwd, is_this_run_only=is_this_run_only)
 
     def skip_file(self, run: str, path: str, *, why: str | None = None) -> SkippedFile:

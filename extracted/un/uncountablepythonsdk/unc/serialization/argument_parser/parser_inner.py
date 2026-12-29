@@ -675,7 +675,7 @@ def build_parser_inner[T](
         })
 
     # IMPROVE: unclear why we need == here
-    if parsed_type == type(None):  # noqa: E721
+    if parsed_type == type(None):  # ruff: ignore[type-comparison]
         # Need to convince type checker that parsed_type is type(None)
         return typing.cast(ParserFunction[T], NONE_IDENTITY_PARSER)
 
@@ -699,7 +699,7 @@ def build_parser_inner[T](
         args = typing.get_args(parsed_type)
         sorted_args = sorted(
             args,
-            key=lambda subtype: 0 if subtype == type(None) else 1,  # noqa: E721
+            key=lambda subtype: 0 if subtype == type(None) else 1,  # ruff: ignore[type-comparison]
         )
         arg_parsers = [
             build_parser_inner(arg, context, type_var_map) for arg in sorted_args

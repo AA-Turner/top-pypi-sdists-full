@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from shipmill import github
-from shipmill.label_registry import REGISTRY, Prefix, description, look
+from shipmill.domain.items import label_registry
+from shipmill.domain.items.label_registry import REGISTRY, Prefix, description, look
 
 from . import source_tree
 
@@ -116,11 +116,7 @@ def test_s128_2_no_module_but_the_registry_holds_a_label_constant() -> None:
         and path.name != REGISTRY_FILE
         for line in label_constants(path.name, source_tree.tree(path))
     ]
-    assert found == [], "take these from shipmill.label_registry:\n" + "\n".join(found)
-
-
-def test_s128_2_github_has_no_label_descriptions() -> None:
-    assert not hasattr(github, "_LABEL_DESCRIPTIONS")
+    assert found == [], "take these from shipmill.domain.items.label_registry:\n" + "\n".join(found)
 
 
 @pytest.mark.parametrize(
@@ -168,7 +164,7 @@ CREATED_BEFORE = {
 
 @pytest.mark.parametrize(("name", "before"), sorted(CREATED_BEFORE.items()))
 def test_github_creates_each_label_with_the_description_it_gave_before(name: str, before: str) -> None:
-    assert github.created_description(name) == before
+    assert label_registry.created_description(name) == before
 
 
 def test_moves_create_their_labels_as_before() -> None:

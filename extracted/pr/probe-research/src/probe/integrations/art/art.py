@@ -382,6 +382,7 @@ class ArtTracker:
             run_id=str(run.id),
             host=socket.gethostname(),
             engine=_get_engine(model),
+            context_limit=_get_context_limit(model),
         )
         self.live.open(self._samples, self._reward_max)
         plan: dict[str, Any] = {"producers": [PRODUCER], "training": _losses.make_training_plan(self._loss_reason)}
@@ -705,6 +706,14 @@ def _make_group_row(parts: list[dict], group: Any, group_key: str, split: str) -
     if split == "discarded":
         row["drop_reason"] = "zero_variance"
     return row
+
+
+def _get_context_limit(model: Any) -> int | None:
+    """vLLM's context window, when the model's config sets one (`engine_args.max_model_len`, `dev/engine.py:25`). Not
+    `init_args.max_seq_length`, the training length ART defaults to 32,768 (`local/backend.py:490`)."""
+    internal = getattr(model, "_internal_config", None)
+    settings = internal.get("engine_args") if isinstance(internal, Mapping) else None
+    return settings.get("max_model_len") if isinstance(settings, Mapping) else None
 
 
 def _get_engine(model: Any) -> str | None:

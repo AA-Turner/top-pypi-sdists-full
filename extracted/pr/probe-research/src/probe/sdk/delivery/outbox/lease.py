@@ -29,7 +29,9 @@ ALL_SENT_WORKER_FEATURE = "holds-run-all-sent"
 #: It lands `journal/row_log` files of format version 1, waits for the rows an op names and splits a refused op at its
 #: rows. A process logs to a row file only while `live_worker_has` says this; a newer format takes a name of its own.
 ROW_LOG_FEATURE = "reads-row-logs-v1"
-WORKER_FEATURES = frozenset({PROGRESS_FEATURE, ALL_SENT_WORKER_FEATURE, ROW_LOG_FEATURE})
+#: It closes a run ahead of its big captured outputs (`ops.is_sent_after_close`); an older one holds the close for them.
+AFTER_CLOSE_FEATURE = "closes-before-big-outputs"
+WORKER_FEATURES = frozenset({PROGRESS_FEATURE, ALL_SENT_WORKER_FEATURE, ROW_LOG_FEATURE, AFTER_CLOSE_FEATURE})
 
 
 def _caps_path(journal):

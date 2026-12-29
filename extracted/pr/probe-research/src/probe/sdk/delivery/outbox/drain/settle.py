@@ -792,6 +792,7 @@ class DrainSettleMixin:
         failed_dir = path.parent.parent / "failed" if _is_multipart(op) else self.journal.failed_dir
         failed_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.replace(path, failed_dir / path.name)
+        remember_failed_run(failed_dir / path.name, op)
         fsync_directory(failed_dir)
         fsync_directory(path.parent)
         report.progressed_runs.add(lane)
@@ -984,6 +985,7 @@ from probe.sdk.delivery.outbox.held import (  # noqa: E402 -- pieces need each o
     was_held,
 )
 from probe.sdk.delivery.outbox.drain.lock import holding_run_lock  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.failures.failed_runs import remember_failed_run  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.dead_letters import (  # noqa: E402 -- pieces need each other; the front door loads this one first
     DEAD_LETTER_ERROR_CHARS as _DEAD_LETTER_ERROR_CHARS,  # noqa: F401 -- the journal front door re-exports it
     get_refusal_reason,

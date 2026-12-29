@@ -6,6 +6,9 @@ description = "A manifest that uses every table Mars reads."
 requires-mars = ">=0.34.0"
 uses-providers = ["anthropic"]
 
+[package.primary]
+agent = "scribe"
+
 [package.tools]
 "bash(git push *)" = "ask"
 

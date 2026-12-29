@@ -65,7 +65,8 @@ def sync_detailed(
      ⛔ **Not called by a client** — Google redirects the seller's browser here, so it is unauthenticated
     by necessity and all of its authority comes from the signed `state` minted by
     `startMarketplaceListingTrafficConnect`. Always a 302 back to the dashboard
-    (`/sell?listing=<id>&ga4=connected|cancelled|failed|scope`).
+    (`/sell?listing=<id>&ga4=finish|cancelled|failed`). It connects nothing by itself: with `finish`
+    comes a one-time ticket, which the member who started it completes with `finishConnect`.
 
     Args:
         code (str | Unset):
@@ -105,7 +106,8 @@ async def asyncio_detailed(
      ⛔ **Not called by a client** — Google redirects the seller's browser here, so it is unauthenticated
     by necessity and all of its authority comes from the signed `state` minted by
     `startMarketplaceListingTrafficConnect`. Always a 302 back to the dashboard
-    (`/sell?listing=<id>&ga4=connected|cancelled|failed|scope`).
+    (`/sell?listing=<id>&ga4=finish|cancelled|failed`). It connects nothing by itself: with `finish`
+    comes a one-time ticket, which the member who started it completes with `finishConnect`.
 
     Args:
         code (str | Unset):

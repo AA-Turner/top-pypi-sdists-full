@@ -120,6 +120,47 @@ dp_gnu_compile_options(validate_carrier_nda_pullin PRIVATE -O3 -funroll-loops)
 add_test(NAME validate_carrier_nda_pullin
          COMMAND validate_carrier_nda_pullin --check)
 
+# The third-order loop while its gain and its delay change at every update, and
+# through coasts: one quadratic function that falls at every corner, searched
+# for and then verified on its own. The spot check is two bandwidths.
+add_executable(validate_state_filter_switching
+               ${CMAKE_CURRENT_SOURCE_DIR}/state_filter_switching.c)
+target_include_directories(validate_state_filter_switching
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_state_filter_switching
+                      PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_state_filter_switching PRIVATE -O3)
+add_test(NAME validate_state_filter_switching
+         COMMAND validate_state_filter_switching --check)
+
+# The phase detectors a carrier loop on MPSK could use, side by side: slope,
+# noise, slips, pull-in, fades and cost. The spot check holds the slopes to
+# the angle's density and the unit form's clamp to its formula.
+add_executable(validate_carrier_nda_detectors
+               ${CMAKE_CURRENT_SOURCE_DIR}/carrier_nda_detectors.c)
+target_include_directories(validate_carrier_nda_detectors
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_carrier_nda_detectors
+                      PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_carrier_nda_detectors PRIVATE -O3)
+add_test(NAME validate_carrier_nda_detectors
+         COMMAND validate_carrier_nda_detectors --check)
+
+# The third-order carrier loop around a fade: what the held rate starts from,
+# and how the loop comes back.
+add_executable(validate_carrier_nda_fade
+               ${CMAKE_CURRENT_SOURCE_DIR}/carrier_nda_fade.c)
+target_include_directories(validate_carrier_nda_fade
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_carrier_nda_fade PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_carrier_nda_fade PRIVATE
+                        -O3 -fno-fast-math -ffp-contract=off)
+add_test(NAME validate_carrier_nda_fade
+         COMMAND validate_carrier_nda_fade --check)
+
 add_executable(validate_carrier_nda_step_response
                ${CMAKE_CURRENT_SOURCE_DIR}/carrier_nda_step_response.c)
 target_include_directories(validate_carrier_nda_step_response
@@ -360,6 +401,31 @@ dp_gnu_compile_options(validate_lock_combine_verify PRIVATE -O3)
 add_test(NAME validate_lock_combine_verify
          COMMAND validate_lock_combine_verify --check)
 
+# Where telemetry places an event, against integer arithmetic, for one input
+# cut into blocks in several ways and with samples lost.
+add_executable(validate_dp_tlm_clock
+               ${CMAKE_CURRENT_SOURCE_DIR}/dp_tlm_clock.c)
+target_include_directories(validate_dp_tlm_clock
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_dp_tlm_clock PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_dp_tlm_clock PRIVATE -O3)
+add_test(NAME validate_dp_tlm_clock
+         COMMAND validate_dp_tlm_clock --check)
+
+# What watching costs (doppler#4164). The table is a timing, so it is printed
+# on purpose and not checked; `--check` holds only that no output changes.
+add_executable(validate_dp_tlm_cost
+               ${CMAKE_CURRENT_SOURCE_DIR}/dp_tlm_cost.c)
+target_include_directories(validate_dp_tlm_cost
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests
+                                   ${CMAKE_SOURCE_DIR}/native/benchmarks)
+target_link_libraries(validate_dp_tlm_cost PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_dp_tlm_cost PRIVATE -O3)
+add_test(NAME validate_dp_tlm_cost
+         COMMAND validate_dp_tlm_cost --check)
+
 # The sync word search's false alarms and its place, against the closed form
 # and against the search without a span.
 add_executable(validate_syncword_verify
@@ -411,6 +477,22 @@ dp_gnu_compile_options(validate_state_filter_loop PRIVATE
                         -O3 -funroll-loops -fno-fast-math -ffp-contract=off)
 add_test(NAME validate_state_filter_loop
          COMMAND validate_state_filter_loop --check)
+
+# What choosing the third-order loop's gains another way would buy: the delay
+# of an averaging detector, three ways to place the poles, the frontier of
+# steady error against the lower gain edge, and a leak on the rate. The whole
+# run takes about a second, so --check only names it.
+add_executable(validate_state_filter_design
+               ${CMAKE_CURRENT_SOURCE_DIR}/state_filter_design.c)
+target_include_directories(validate_state_filter_design
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_state_filter_design PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+# -ffp-contract=off: an accumulated integrator, as in state_filter_loop.
+dp_gnu_compile_options(validate_state_filter_design PRIVATE
+                        -O3 -funroll-loops -fno-fast-math -ffp-contract=off)
+add_test(NAME validate_state_filter_design
+         COMMAND validate_state_filter_design --check)
 
 # What the Kalman flavor of the third-order loop delivers: its steady-state
 # gains against the fixed-gain flavor's, its own stability edges and bound, the
@@ -686,6 +768,21 @@ dp_gnu_compile_options(validate_async_dsss_receiver_release
                        PRIVATE -O3 -funroll-loops)
 add_test(NAME validate_async_dsss_receiver_release
          COMMAND validate_async_dsss_receiver_release --check)
+
+# How steep a Doppler rate the receiver's second-order carrier loop holds: at
+# the limit create() takes, past it, and the slope of the detector the limit
+# rests on, one draw a cell. `hold` and `slope` are the sweeps.
+add_executable(validate_async_dsss_receiver_rate
+               ${CMAKE_CURRENT_SOURCE_DIR}/async_dsss_receiver_rate.c)
+target_include_directories(validate_async_dsss_receiver_rate
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_async_dsss_receiver_rate
+                      PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_async_dsss_receiver_rate
+                       PRIVATE -O3 -funroll-loops)
+add_test(NAME validate_async_dsss_receiver_rate
+         COMMAND validate_async_dsss_receiver_rate --check)
 
 # Symbol lock through a signal's life at the parallel receivers' operating
 # point, 3.069 Mcps with the receiver's own search over +/-1/T_E: arrival to
@@ -1024,6 +1121,42 @@ dp_gnu_compile_options(validate_async_dsss_pool_ghosts
 add_test(NAME validate_async_dsss_pool_ghosts
          COMMAND validate_async_dsss_pool_ghosts --check)
 
+# Twelve satellite passes over a pool of ten at the 415.1-B-1 point, scored
+# against the truth (docs/design/pool-constellation-scene.md). A report: a
+# whole scene is run by hand. The spot check holds the instrument only, the
+# schedule, the render at any thread count and the scorer's controls.
+add_executable(validate_async_dsss_pool_scene
+               ${CMAKE_CURRENT_SOURCE_DIR}/async_dsss_pool_scene.c)
+target_include_directories(validate_async_dsss_pool_scene
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_async_dsss_pool_scene
+                      PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_async_dsss_pool_scene
+                       PRIVATE -O3 -funroll-loops)
+add_test(NAME validate_async_dsss_pool_scene
+         COMMAND validate_async_dsss_pool_scene --check)
+
+# How often two satellites of a real constellation meet in code phase at one
+# station, from the two tables of data/ (scripts/starlink_orbits.py makes them)
+# and no signal. The spot check: two days of passes against who is above the
+# mask, the closed-form mean, and a small-step walk of the code phases.
+add_executable(validate_async_dsss_pool_constellation
+               ${CMAKE_CURRENT_SOURCE_DIR}/async_dsss_pool_constellation.c)
+target_include_directories(validate_async_dsss_pool_constellation
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_async_dsss_pool_constellation
+                      PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_async_dsss_pool_constellation
+                       PRIVATE -O3 -funroll-loops)
+add_test(NAME validate_async_dsss_pool_constellation
+         COMMAND validate_async_dsss_pool_constellation --check)
+foreach(t validate_async_dsss_pool_scene validate_async_dsss_pool_constellation)
+  target_compile_definitions(
+    ${t} PRIVATE CC_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+endforeach()
+
 # The refine at the 415.1-B-1 point: its per-dwell false-alarm rate on
 # noise against the design (one test an estimator, refine_sequential
 # false: pfa each, 2 pfa the hand-over taking either), and the hand-over
@@ -1047,6 +1180,22 @@ add_test(NAME validate_async_dsss_receiver_refine
 # reject.
 add_test(NAME validate_async_dsss_receiver_refine_hits
          COMMAND validate_async_dsss_receiver_refine --hits --check)
+
+# How old the phase is that the receiver's carrier loop steers on, read off
+# the built receiver with that loop frozen: 0.5 to 2.25 updates, by where the
+# code period closes in the block and how far the look-back went. And that the
+# loop is the same however a caller cuts the input. The spot check is four code phases at
+# 2.8 GHz.
+add_executable(validate_async_dsss_receiver_delay
+               ${CMAKE_CURRENT_SOURCE_DIR}/async_dsss_receiver_delay.c)
+target_include_directories(validate_async_dsss_receiver_delay
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_async_dsss_receiver_delay
+                      PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_async_dsss_receiver_delay PRIVATE -O3)
+add_test(NAME validate_async_dsss_receiver_delay
+         COMMAND validate_async_dsss_receiver_delay --check)
 
 # How far below a stronger emitter a weaker one is still taken, the weak
 # one at the specification's floor and the strong one up to 20 dB above it,
@@ -1446,3 +1595,16 @@ target_link_libraries(validate_ppe_noise_threshold PRIVATE doppler_lib_static ${
 dp_gnu_compile_options(validate_ppe_noise_threshold PRIVATE -O3)
 add_test(NAME validate_ppe_noise_threshold
          COMMAND validate_ppe_noise_threshold --check)
+
+# What PolynomialPhaseEstimator's first pass over the chirp rates can cost it
+# (doppler#4148): how far under its own full row the full search's winner
+# reads, against the margin, and that the answers are equal. The noise is the
+# shipped awgn. CTest runs --check: two short lengths, 25 or 60 draws a row.
+add_executable(validate_ppe_screen ${CMAKE_CURRENT_SOURCE_DIR}/ppe_screen.c)
+target_include_directories(validate_ppe_screen
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests
+                                   ${CMAKE_SOURCE_DIR}/native/benchmarks)
+target_link_libraries(validate_ppe_screen PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_ppe_screen PRIVATE -O3)
+add_test(NAME validate_ppe_screen COMMAND validate_ppe_screen --check)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypeVar, cast
+from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -38,6 +39,12 @@ class ContainerFreeDatabase:
         last_restore (None | str): How the last restore or undo ended. Null when there was none.
         undo_until (datetime.datetime | None): Until then the last restore can be undone. Null when there is nothing to
             undo.
+        last_move (None | str): How the last move to a paid database ended: `moved`; `failed`; `not_empty` (the paid
+            database already holds tables); `in_use` (something else is connected to it). After anything but `moved` the
+            free database serves as before. Null when there was none.
+        moved_to (None | UUID): The paid database the app is moving to, or moved to.
+        kept_until (datetime.datetime | None): Set after a move. The free database is kept until then, closed and
+            asleep, and is then deleted. Until then this organisation cannot create another one.
     """
 
     available: bool
@@ -52,6 +59,9 @@ class ContainerFreeDatabase:
     copies: list[ContainerFreeDatabaseCopiesItem]
     last_restore: None | str
     undo_until: datetime.datetime | None
+    last_move: None | str
+    moved_to: None | UUID
+    kept_until: datetime.datetime | None
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -97,6 +107,21 @@ class ContainerFreeDatabase:
         else:
             undo_until = self.undo_until
 
+        last_move: None | str
+        last_move = self.last_move
+
+        moved_to: None | str
+        if isinstance(self.moved_to, UUID):
+            moved_to = str(self.moved_to)
+        else:
+            moved_to = self.moved_to
+
+        kept_until: None | str
+        if isinstance(self.kept_until, datetime.datetime):
+            kept_until = self.kept_until.isoformat()
+        else:
+            kept_until = self.kept_until
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -113,6 +138,9 @@ class ContainerFreeDatabase:
                 "copies": copies,
                 "last_restore": last_restore,
                 "undo_until": undo_until,
+                "last_move": last_move,
+                "moved_to": moved_to,
+                "kept_until": kept_until,
             }
         )
 
@@ -207,6 +235,43 @@ class ContainerFreeDatabase:
 
         undo_until = _parse_undo_until(d.pop("undo_until"))
 
+        def _parse_last_move(data: object) -> None | str:
+            if data is None:
+                return data
+            return cast(None | str, data)
+
+        last_move = _parse_last_move(d.pop("last_move"))
+
+        def _parse_moved_to(data: object) -> None | UUID:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                moved_to_type_0 = UUID(data)
+
+                return moved_to_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | UUID, data)
+
+        moved_to = _parse_moved_to(d.pop("moved_to"))
+
+        def _parse_kept_until(data: object) -> datetime.datetime | None:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                kept_until_type_0 = datetime.datetime.fromisoformat(data)
+
+                return kept_until_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None, data)
+
+        kept_until = _parse_kept_until(d.pop("kept_until"))
+
         container_free_database = cls(
             available=available,
             status=status,
@@ -220,6 +285,9 @@ class ContainerFreeDatabase:
             copies=copies,
             last_restore=last_restore,
             undo_until=undo_until,
+            last_move=last_move,
+            moved_to=moved_to,
+            kept_until=kept_until,
         )
 
         container_free_database.additional_properties = d

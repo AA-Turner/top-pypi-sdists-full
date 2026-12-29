@@ -14,15 +14,18 @@ from pathlib import Path
 import pytest
 
 from shipmill import cli_command
-from shipmill.cli import main
-from shipmill.errors import ReleaseError
-from shipmill.github import MilestoneIssues, OpenIssue, OpenMilestone
-from shipmill.land import Landed, Rollover, close_milestone, land, prepare
-from shipmill.model import Labels
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.items.label import Labels
+from shipmill.domain.release.hub_items import MilestoneIssues, OpenIssue, OpenMilestone
+from shipmill.domain.release.version import Version
+from shipmill.ops.milestone_close import Rollover, close_milestone
+from shipmill.ops.release_land import Landed
 from shipmill.policy import Lane
-from shipmill.version import Version
 
 from .conftest import FakeGitHub, Repo, Repos, at_day
+from .moved_commands import text
+from .release_commands import release as released
+from .release_steps import JOB, land, no_gh, prepare
 from .test_milestone_status import read
 
 STABLE_TRIGGER = 'schedule = ["Mon 07:00 UTC"]\n'
@@ -67,7 +70,7 @@ def land_as(repo: Repo, lane: Lane = Lane.STABLE, version: str = "1.1.0") -> Lan
 def rolled(repo: Repo, lane: Lane = Lane.STABLE, version: str = "1.1.0") -> Rollover:
     """The release landed, then the milestone job's rollover of it"""
     land_as(repo, lane, version)
-    return close_milestone(repo.policy, repo.github, lane, Version.parse(version))
+    return close_milestone(repo.policy, lambda: repo.github, lane, Version.parse(version))
 
 
 def holding(repo: Repo, title: str, *open_issues: int, closed: tuple[int, ...] = ()) -> None:
@@ -94,10 +97,8 @@ def test_s068_2_shipmill_close_milestone_prints_the_summary_line(
     repo = setup(repos, tmp_path)
     repo.github.open = [OpenMilestone(3, "1.1.0", 0)]
     land_as(repo)
-    capsys.readouterr()
-    argv = ["--repo", str(repo.root), "close-milestone", "--lane", "stable", "--version", "1.1.0"]
-    assert main(argv, github=repo.github) == 0
-    assert capsys.readouterr().out == "milestone 1.1.0 closed\n"
+    done = released(repo, "close-milestone", "--lane", "stable", "--version", "1.1.0")
+    assert text(done) == "milestone 1.1.0 closed\n"
     assert repo.github.milestone_writes == [("close", 3)]
 
 
@@ -170,10 +171,8 @@ def test_s068_5_the_job_without_the_key_or_on_a_pre_release_calls_github_for_not
 ) -> None:
     """A caller that grants no `issues: write` and sets no close_milestone keeps working"""
     merged(repo, close)
-    capsys.readouterr()
-    argv = ["--repo", str(repo.root), "close-milestone", "--lane", lane, "--version", version]
-    assert main(argv, github=Unreachable()) == 0
-    assert capsys.readouterr() == ("", "")
+    done = released(repo, "close-milestone", "--lane", lane, "--version", version, github=Unreachable())
+    assert (done.code, done.out, done.err) == (0, "", "")
 
 
 def test_s068_5_no_milestone_titled_x_writes_nothing(repos: Repos, tmp_path: Path) -> None:
@@ -185,7 +184,7 @@ def test_s068_5_no_milestone_titled_x_writes_nothing(repos: Repos, tmp_path: Pat
     assert done == Rollover()
 
 
-def failed_job(repo: Repo, capsys: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
+def failed_job(repo: Repo) -> tuple[int, str, str]:
     """The release landed, then `shipmill close-milestone` with milestone writes failing: its
     exit code, stdout, and stderr"""
     repo.github.milestone_write_error = "Resource not accessible by integration (HTTP 403)"
@@ -195,11 +194,8 @@ def failed_job(repo: Repo, capsys: pytest.CaptureFixture[str]) -> tuple[int, str
     assert repo.git.remote_tag("v1.1.0") and repo.git.remote_branch("main") == sha
     assert repo.github.releases[-1][0] == "v1.1.0"
     assert [d[0] for d in repo.github.dispatched] == ["publish.yml"]
-    capsys.readouterr()
-    argv = ["--repo", str(repo.root), "close-milestone", "--lane", "stable", "--version", "1.1.0"]
-    code = main(argv, github=repo.github)
-    done = capsys.readouterr()
-    return code, done.out, done.err
+    done = released(repo, "close-milestone", "--lane", "stable", "--version", "1.1.0")
+    return done.code, done.out, done.err
 
 
 def test_s068_6_a_failed_close_fails_the_job_after_the_release_naming_the_command(
@@ -207,12 +203,11 @@ def test_s068_6_a_failed_close_fails_the_job_after_the_release_naming_the_comman
 ) -> None:
     repo = setup(repos, tmp_path)
     repo.github.open = [OpenMilestone(3, "1.1.0", 0)]
-    code, out, err = failed_job(repo, capsys)
-    assert code == 1
+    code, out, err = failed_job(repo)
+    assert (code, err) == (1, "")
     command = f"{GH} api -X PATCH repos/{{owner}}/{{repo}}/milestones/3 -f state=closed"
-    assert err.startswith("shipmill: v1.1.0 is released; milestone 1.1.0: closing it failed: ")
-    assert "(HTTP 403)" in err and err.rstrip().endswith(f"run {command}")
-    assert f"run {command}" in out  # the Release run's summary says it too
+    assert out.startswith("v1.1.0 is released; milestone 1.1.0: closing it failed: ")
+    assert "(HTTP 403)" in out and out.rstrip().endswith(f"run {command}")
 
 
 def test_s068_6_a_failed_move_names_the_move_and_the_close(
@@ -221,11 +216,11 @@ def test_s068_6_a_failed_move_names_the_move_and_the_close(
     repo = setup(repos, tmp_path)
     repo.github.open = [OpenMilestone(3, "1.1.0", 1), OpenMilestone(5, "1.2.0", 0)]
     holding(repo, "1.1.0", 12)
-    code, _, err = failed_job(repo, capsys)
-    assert code == 1
-    assert "milestone 1.1.0: moving #12 to 1.2.0 failed, so 1.1.0 stays open" in err
-    assert f"run {GH} api -X PATCH repos/{{owner}}/{{repo}}/issues/12 -F milestone=5" in err
-    assert err.rstrip().endswith(f"then {GH} api -X PATCH repos/{{owner}}/{{repo}}/milestones/3 -f state=closed")
+    code, out, err = failed_job(repo)
+    assert (code, err) == (1, "")
+    assert "milestone 1.1.0: moving #12 to 1.2.0 failed, so 1.1.0 stays open" in out
+    assert f"run {GH} api -X PATCH repos/{{owner}}/{{repo}}/issues/12 -F milestone=5" in out
+    assert out.rstrip().endswith(f"then {GH} api -X PATCH repos/{{owner}}/{{repo}}/milestones/3 -f state=closed")
     assert repo.github.milestone_writes == [("#12", 5)]  # no close after a failed move
 
 
@@ -234,7 +229,7 @@ class UnreadIssues(FakeGitHub):
 
     def milestone_issues(self, title: str) -> MilestoneIssues:
         self.milestone_reads.append(title)
-        raise ReleaseError(f"gh issue list failed for milestone {title}")
+        raise ShipmillError(f"gh issue list failed for milestone {title}")
 
 
 def test_s068_6_a_failed_read_fails_the_job_after_the_release(
@@ -242,13 +237,13 @@ def test_s068_6_a_failed_read_fails_the_job_after_the_release(
 ) -> None:
     repo = setup(repos, tmp_path)
     repo.github = UnreadIssues(open=[OpenMilestone(3, "1.1.0", 1), OpenMilestone(5, "1.2.0", 0)])
-    code, _, err = failed_job(repo, capsys)
-    assert code == 1
-    assert "milestone 1.1.0: reading its issues failed, so none moved to 1.2.0 and it stays open" in err
+    code, out, err = failed_job(repo)
+    assert (code, err) == (1, "")
+    assert "milestone 1.1.0: reading its issues failed, so none moved to 1.2.0 and it stays open" in out
     assert (
-        f"for each open issue N of 1.1.0 run {GH} api -X PATCH repos/{{owner}}/{{repo}}/issues/N -F milestone=5" in err
+        f"for each open issue N of 1.1.0 run {GH} api -X PATCH repos/{{owner}}/{{repo}}/issues/N -F milestone=5" in out
     )
-    assert err.rstrip().endswith(f"then {GH} api -X PATCH repos/{{owner}}/{{repo}}/milestones/3 -f state=closed")
+    assert out.rstrip().endswith(f"then {GH} api -X PATCH repos/{{owner}}/{{repo}}/milestones/3 -f state=closed")
     assert repo.github.milestone_writes == []
 
 
@@ -263,19 +258,16 @@ class Ordered(FakeGitHub):
         return super().open_milestones()
 
 
-def test_land_reads_and_writes_no_milestone_and_prints_none(
-    repos: Repos, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_land_reads_and_writes_no_milestone_and_prints_none(repos: Repos, tmp_path: Path) -> None:
     """The land job's own permissions grant no `issues`, so land leaves the milestone to the
     milestone job, even on a lane with close_milestone"""
     repo = setup(repos, tmp_path)
     github = Ordered(open=[OpenMilestone(3, "1.1.0", 0)])
     repo.github = github
     v, sha, base = prepared(repo, Lane.STABLE, "1.1.0")
-    capsys.readouterr()
-    argv = ["--repo", str(repo.root), "land", "--lane", "stable", "--version", str(v), "--sha", sha, "--base", base]
-    assert main([*argv, "--date", str(DAY)], github=github) == 0
-    assert json.loads(capsys.readouterr().out).keys() == {"tag", "placed", "synced", "published"}
+    argv = ["--lane", "stable", "--version", str(v), "--sha", sha, "--base", base, "--date", str(DAY)]
+    printed = text(released(repo, "land", *argv, environ=JOB, gh=no_gh))
+    assert json.loads(printed).keys() == {"tag", "placed", "synced", "published"}
     assert (github.seen, github.milestone_reads, github.milestone_writes) == ([], [], [])
 
 

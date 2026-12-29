@@ -14,10 +14,16 @@
  */
 #include "doppler/dp_tlm_capture/dp_tlm_capture_core.h"
 
+#include "cJSON.h"
 #include "doppler/dp_thread.h"
+#include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 /* Staging buffers hold several blocks so the writer gets useful-sized writes
  * rather than one syscall per block, but never so many that a wide context on
@@ -51,6 +57,7 @@ struct dp_tlm_capture
   /* File sink + its writer thread. */
   FILE       *fp;
   char       *path;
+  char       *from; /* the file a loaded one was read from, else NULL */
   dp_thread_t thread;
   dp_mutex_t  mu;
   dp_cond_t   work_cv; /* -> writer: a buffer is pending   */
@@ -69,6 +76,10 @@ struct dp_tlm_capture
   size_t   count;
   int      closed;
   int      verdict; /* close()'s result, replayed on a second call */
+
+  double  fs;                      /* from the clock at close; 0: none  */
+  int     owns_tlm;                /* a loaded one made its own context */
+  uint8_t held[DP_TLM_MAX_PROBES]; /* registers on a cadence, at close  */
 };
 
 /* ── sinks ──────────────────────────────────────────────────────────────── */
@@ -225,6 +236,19 @@ resize_for (dp_tlm_capture_t *c, size_t bound)
 
 /* ── sidecar ────────────────────────────────────────────────────────────── */
 
+/* A finite number, with a point whatever the program's locale writes, in
+   enough digits to read back the same: 9 for a float, 17 for a double. */
+static void
+put_real (FILE *f, double v, int digits)
+{
+  char b[40];
+  snprintf (b, sizeof b, "%.*g", digits, v);
+  char *comma = strchr (b, ',');
+  if (comma)
+    *comma = '.';
+  fputs (b, f);
+}
+
 /* Minimal JSON string escaping.  Probe names are ASCII identifiers by
    construction, but a sidecar that can emit invalid JSON for an unexpected
    name is a worse bug than a few lines of escaping. */
@@ -273,7 +297,11 @@ write_sidecar (const dp_tlm_capture_t *c)
   if (c->clock)
     {
       if (c->clock->fs != 0.0)
-        fprintf (f, "  \"fs\": %.17g,\n", c->clock->fs);
+        {
+          fputs ("  \"fs\": ", f);
+          put_real (f, c->clock->fs, 17);
+          fputs (",\n", f);
+        }
       /* Gated on has_anchor, NOT on the epoch being non-zero. dp_sample_clock
          _init() captures CLOCK_REALTIME at construction, so an unanchored
          clock always has a plausible-looking epoch -- and it is "now", which
@@ -293,7 +321,36 @@ write_sidecar (const dp_tlm_capture_t *c)
       json_str (f, dp_tlm_probe_name (c->tlm, (int)i));
       fprintf (f, ": %d", dp_tlm_probe_id_at (c->tlm, i));
     }
-  fprintf (f, "%s}\n}\n", np ? "\n  " : "");
+  /* What the times mean, without the source: the event each probe is sampled
+     on, and how far its filters reach back from it. */
+  fprintf (f, "%s},\n  \"probe_enables\": {", np ? "\n  " : "");
+  for (size_t i = 0; i < np; i++)
+    {
+      fprintf (f, "%s\n    ", i ? "," : "");
+      json_str (f, c->tlm->probes[i].name);
+      fprintf (f, ": ");
+      json_str (f, c->tlm->enables[c->tlm->probes[i].enable].name);
+    }
+  /* Without this a missing record cannot be told from a value that held. */
+  fprintf (f, "%s},\n  \"cadences\": {", np ? "\n  " : "");
+  const char *sep = "";
+  for (size_t i = 0; i < np; i++)
+    {
+      uint32_t       sampler;
+      const uint64_t cadence = dp_tlm_cadence (c->tlm, (int)i, &sampler);
+      if (cadence == 0)
+        continue;
+      fprintf (f, "%s\n    ", sep);
+      json_str (f, c->tlm->probes[i].name);
+      fprintf (f, ": {\"samples\": %llu, \"sampler\": \"%s\"}",
+               (unsigned long long)cadence,
+               sampler == DP_TLM_LAST  ? "last"
+               : sampler == DP_TLM_MIN ? "min"
+               : sampler == DP_TLM_MAX ? "max"
+                                       : "mean");
+      sep = ",";
+    }
+  fprintf (f, "%s}\n}\n", *sep ? "\n  " : "");
   return fclose (f) == 0 ? DP_OK : DP_ERR_SEND;
 }
 
@@ -426,6 +483,17 @@ dp_tlm_capture_close (dp_tlm_capture_t *c)
     return c->verdict;
 
   int rc = drain (c); /* the tail the last block left behind */
+  /* Then the windows, into a ring that has just been emptied for them. */
+  dp_tlm_flush (c->tlm);
+  if (rc == DP_OK)
+    rc = drain (c);
+  c->fs = c->clock ? c->clock->fs : 0.0;
+  for (size_t i = 0; i < dp_tlm_probe_count (c->tlm); i++)
+    {
+      uint32_t sampler;
+      c->held[i] = dp_tlm_cadence (c->tlm, (int)i, &sampler) != 0
+                   && sampler == DP_TLM_LAST;
+    }
 
   if (c->fp)
     {
@@ -550,6 +618,386 @@ dp_tlm_capture_destroy (dp_tlm_capture_t *c)
   free (c->stage[1]);
   free (c->acc);
   free (c->path);
+  free (c->from);
+  if (c->owns_tlm)
+    dp_tlm_destroy (c->tlm);
   free (c);
+  return rc;
+}
+
+double
+dp_tlm_capture_fs (const dp_tlm_capture_t *c)
+{
+  return c ? c->fs : 0.0;
+}
+
+/* ── reading one back ───────────────────────────────────────────────────── */
+
+/* A whole file, with a 0 after it. NULL with errno set, or with errno 0 if it
+   is larger than memory can hold. */
+static char *
+read_file (const char *path, size_t *size)
+{
+  FILE *f = fopen (path, "rb");
+  if (!f)
+    return NULL;
+  char  *buf = NULL;
+  size_t cap = 0, n = 0;
+  for (;;)
+    {
+      if (n + 1 >= cap)
+        {
+          size_t want = 1u << 16;
+          char  *q    = NULL;
+          if (cap == 0 || dp_size_mul (cap, 2, &want))
+            q = (char *)dp_reallocn (buf, want, 1);
+          if (!q)
+            break;
+          buf = q;
+          cap = want;
+        }
+      const size_t got = fread (buf + n, 1, cap - n - 1, f);
+      n += got;
+      if (got == 0)
+        {
+          if (ferror (f))
+            break;
+          fclose (f);
+          buf[n] = '\0';
+          *size  = n;
+          return buf;
+        }
+    }
+  fclose (f);
+  free (buf);
+  return NULL;
+}
+
+/* The member of @p o that says what sits at probe id @p id. */
+static const cJSON *
+probe_with_id (const cJSON *o, int id)
+{
+  const cJSON *p;
+  cJSON_ArrayForEach (p,
+                      o) if (cJSON_IsNumber (p) && p->valueint == id) return p;
+  return NULL;
+}
+
+/* Fill @p c, records and all, from what the sidecar says. */
+static int
+load_meta (dp_tlm_capture_t *c, const cJSON *meta)
+{
+  const cJSON *probes = cJSON_GetObjectItemCaseSensitive (meta, "probes");
+  const cJSON *on   = cJSON_GetObjectItemCaseSensitive (meta, "probe_enables");
+  const cJSON *cads = cJSON_GetObjectItemCaseSensitive (meta, "cadences");
+  const cJSON *num  = cJSON_GetObjectItemCaseSensitive (meta, "records");
+  if (!cJSON_IsObject (probes)
+      || (cJSON_IsNumber (num) && num->valuedouble != (double)c->acc_n))
+    return DP_ERR_INVALID; /* not a sidecar, or not this file's */
+  const int n = cJSON_GetArraySize (probes);
+  for (int id = 0; id < n; id++)
+    {
+      const cJSON *p = probe_with_id (probes, id);
+      if (!p)
+        return DP_ERR_INVALID;
+      const cJSON *e      = cJSON_GetObjectItemCaseSensitive (on, p->string);
+      int          enable = 0;
+      if (cJSON_IsString (e) && strcmp (e->valuestring, "block") != 0)
+        enable = dp_tlm_enable (c->tlm, e->valuestring);
+      if (dp_tlm_probe_on (c->tlm, p->string, 1, enable) != id)
+        return DP_ERR_INVALID;
+      const cJSON *sampler = cJSON_GetObjectItemCaseSensitive (
+          cJSON_GetObjectItemCaseSensitive (cads, p->string), "sampler");
+      c->held[id] = cJSON_IsString (sampler)
+                    && strcmp (sampler->valuestring, "last") == 0;
+    }
+  num              = cJSON_GetObjectItemCaseSensitive (meta, "fs");
+  c->fs            = cJSON_IsNumber (num) ? num->valuedouble : 0.0;
+  num              = cJSON_GetObjectItemCaseSensitive (meta, "dropped");
+  c->dropped       = cJSON_IsNumber (num) ? (uint64_t)num->valuedouble : 0;
+  num              = cJSON_GetObjectItemCaseSensitive (meta, "block_samples");
+  c->block_samples = cJSON_IsNumber (num) ? (size_t)num->valuedouble : 0;
+  return DP_OK;
+}
+
+dp_tlm_capture_t *
+dp_tlm_capture_load (const char *path)
+{
+  errno = 0;
+  if (!path)
+    return NULL;
+  const size_t      n    = strlen (path) + 6;
+  char             *side = (char *)dp_xmalloc (n);
+  dp_tlm_capture_t *c    = (dp_tlm_capture_t *)dp_xcalloc (1, sizeof *c);
+  char             *json = NULL;
+  size_t            size = 0;
+  int               rc   = DP_ERR_INVALID;
+  snprintf (side, n, "%s-meta", path);
+  c->closed   = 1;
+  c->verdict  = DP_OK;
+  c->pending  = -1;
+  c->owns_tlm = 1;
+  /* Aligned as malloc aligns, so the records can be used where they are. */
+  c->acc = (dp_tlm_rec_t *)(void *)read_file (path, &size);
+  if (!c->acc)
+    goto done;
+  c->acc_n = c->acc_cap = c->count = size / sizeof (dp_tlm_rec_t);
+  json                             = read_file (side, &(size_t){ 0 });
+  if (!json)
+    goto done;
+  errno   = 0; /* from here on it is what is in the files */
+  c->from = (char *)dp_xmalloc (strlen (path) + 1);
+  strcpy (c->from, path);
+  c->tlm = dp_tlm_create (1);
+  if (c->tlm && size % sizeof (dp_tlm_rec_t) == 0)
+    {
+      cJSON *meta = cJSON_Parse (json);
+      rc          = load_meta (c, meta);
+      cJSON_Delete (meta);
+    }
+done:;
+  const int why = errno;
+  free (json);
+  free (side);
+  if (rc != DP_OK)
+    {
+      free (c->acc);
+      free (c->from);
+      dp_tlm_destroy (c->tlm);
+      free (c);
+      c = NULL;
+    }
+  errno = why;
+  return c;
+}
+
+/* ── as a table ─────────────────────────────────────────────────────────── */
+
+typedef struct
+{
+  uint64_t n;   /* the sample                                     */
+  size_t   rep; /* how many this probe had at that sample before  */
+  size_t   i;   /* which record                                   */
+} csv_key_t;
+
+static int
+csv_order (const void *a, const void *b)
+{
+  const csv_key_t *x = (const csv_key_t *)a, *y = (const csv_key_t *)b;
+  if (x->n != y->n)
+    return x->n < y->n ? -1 : 1;
+  if (x->rep != y->rep)
+    return x->rep < y->rep ? -1 : 1;
+  return x->i < y->i ? -1 : x->i > y->i;
+}
+
+typedef struct
+{
+  size_t  n;                       /* columns                          */
+  int     id[DP_TLM_MAX_PROBES];   /* the probe of each                */
+  int     col[DP_TLM_MAX_PROBES];  /* the column of each probe, or -1  */
+  float   v[DP_TLM_MAX_PROBES];    /* a column's latest value          */
+  uint8_t now[DP_TLM_MAX_PROBES];  /* it has a record in this row      */
+  uint8_t ever[DP_TLM_MAX_PROBES]; /* it has had one                   */
+  size_t  reps[DP_TLM_MAX_PROBES]; /* records at this sample, by probe */
+} csv_table_t;
+
+/* The columns a list of names and prefixes asks for; 0 if one names none. */
+static int
+csv_columns (csv_table_t *k, const dp_tlm_t *t, const char *probes)
+{
+  const size_t np = dp_tlm_probe_count (t);
+  for (size_t i = 0; i < np; i++)
+    k->col[i] = -1;
+  const int all = !probes || !*probes;
+  for (const char *s = all ? "" : probes;;)
+    {
+      const size_t len = strcspn (s, ",");
+      char         want[DP_TLM_NAME_MAX];
+      int          hits = 0;
+      if (len >= sizeof want)
+        return 0;
+      memcpy (want, s, len);
+      want[len] = '\0';
+      for (size_t i = 0; i < np; i++)
+        if (all || dp_tlm_name_under (t->probes[i].name, want))
+          {
+            hits++;
+            if (k->col[i] >= 0)
+              continue; /* named twice: the first place counts */
+            k->col[i]   = (int)k->n;
+            k->id[k->n] = (int)i;
+            k->n++;
+          }
+      if (!all && !hits)
+        return 0;
+      if (s[len] == '\0')
+        return 1;
+      s += len + 1;
+    }
+}
+
+static void
+csv_name (FILE *f, const char *s)
+{
+  if (!strpbrk (s, ",\"\r\n"))
+    {
+      fputs (s, f);
+      return;
+    }
+  fputc ('"', f);
+  for (; *s; s++)
+    {
+      if (*s == '"')
+        fputc ('"', f);
+      fputc (*s, f);
+    }
+  fputc ('"', f);
+}
+
+static void
+csv_value (FILE *f, float v)
+{
+  /* printf spells these differently on Windows. */
+  if (isnan (v) || isinf (v))
+    {
+      fputs (isnan (v) ? "nan" : v < 0 ? "-inf" : "inf", f);
+      return;
+    }
+  put_real (f, (double)v, 9);
+}
+
+static void
+csv_row (FILE *f, uint64_t n, double fs, csv_table_t *k, const uint8_t *held)
+{
+  fprintf (f, "%llu", (unsigned long long)n);
+  if (fs > 0.0)
+    { /* 15 digits: the sample again at any rate, and 0.1 as 0.1 */
+      fputc (',', f);
+      put_real (f, (double)n / fs, 15);
+    }
+  for (size_t c = 0; c < k->n; c++)
+    {
+      fputc (',', f);
+      if (k->now[c] || (k->ever[c] && held[k->id[c]]))
+        csv_value (f, k->v[c]);
+      k->now[c] = 0;
+    }
+  fputc ('\n', f);
+}
+
+/* Whether two paths name one file that exists, by any spelling or link. */
+static int
+same_file (const char *a, const char *b)
+{
+#ifdef _WIN32
+  char full_a[_MAX_PATH], full_b[_MAX_PATH];
+  return _fullpath (full_a, a, sizeof full_a)
+         && _fullpath (full_b, b, sizeof full_b)
+         && _stricmp (full_a, full_b) == 0;
+#else
+  struct stat sa, sb;
+  return stat (a, &sa) == 0 && stat (b, &sb) == 0 && sa.st_dev == sb.st_dev
+         && sa.st_ino == sb.st_ino;
+#endif
+}
+
+/* Writing the table to `path` would replace the capture's file, or its
+   sidecar: the one it wrote, or the one it was loaded from. */
+static int
+csv_over_itself (const dp_tlm_capture_t *c, const char *path)
+{
+  const char *file = c->path ? c->path : c->from;
+  if (!file)
+    return 0;
+  const size_t n    = strlen (file) + 6;
+  char        *meta = (char *)dp_xmalloc (n);
+  snprintf (meta, n, "%s-meta", file);
+  const int hit = same_file (path, file) || same_file (path, meta);
+  free (meta);
+  return hit;
+}
+
+int
+dp_tlm_capture_write_csv (const dp_tlm_capture_t *c, const char *path,
+                          const char *probes, bool seconds, double fs)
+{
+  if (!c || !path || !c->closed)
+    return DP_ERR_INVALID;
+  const double rate = !seconds ? 0.0 : fs == 0.0 ? c->fs : fs;
+  if (seconds && !(rate > 0.0 && isfinite (rate)))
+    return DP_ERR_INVALID;
+  if (csv_over_itself (c, path))
+    return DP_ERR_INVALID;
+  if (c->path)
+    { /* the file is the capture */
+      dp_tlm_capture_t *m = dp_tlm_capture_load (c->path);
+      if (!m)
+        return DP_ERR_SEND;
+      const int rc = dp_tlm_capture_write_csv (m, path, probes, seconds, rate);
+      (void)dp_tlm_capture_destroy (m);
+      return rc;
+    }
+
+  const size_t np = dp_tlm_probe_count (c->tlm);
+  int          rc = DP_ERR_MEMORY;
+  size_t       n  = 0;
+  csv_table_t *k  = (csv_table_t *)dp_xcalloc (1, sizeof *k);
+  csv_key_t *key  = (csv_key_t *)dp_reallocn (NULL, c->acc_n + 1, sizeof *key);
+  FILE      *f    = NULL;
+  if (!key)
+    goto done;
+  rc = DP_ERR_INVALID;
+  if (!csv_columns (k, c->tlm, probes))
+    goto done;
+  rc = DP_OK;
+  for (size_t i = 0; i < c->acc_n; i++)
+    {
+      const dp_tlm_rec_t *r = &c->acc[i];
+      if (r->probe >= np || k->col[r->probe] < 0)
+        continue;
+      key[n++] = (csv_key_t){ r->n, 0, i };
+    }
+  qsort (key, n, sizeof *key, csv_order);
+  /* A cadence's record is written after others of its sample, so the rows of
+     one sample are not the records' order: a probe's first record there goes
+     into the first row, its second into the second. */
+  for (size_t i = 0; i < n; i++)
+    {
+      if (i == 0 || key[i].n != key[i - 1].n)
+        memset (k->reps, 0, np * sizeof *k->reps);
+      key[i].rep = k->reps[c->acc[key[i].i].probe]++;
+    }
+  qsort (key, n, sizeof *key, csv_order);
+
+  f = fopen (path, "wb");
+  if (!f)
+    {
+      rc = DP_ERR_SEND;
+      goto done;
+    }
+  fputs (seconds ? "sample,seconds" : "sample", f);
+  for (size_t i = 0; i < k->n; i++)
+    {
+      fputc (',', f);
+      csv_name (f, c->tlm->probes[k->id[i]].name);
+    }
+  fputc ('\n', f);
+  for (size_t i = 0; i < n; i++)
+    {
+      const dp_tlm_rec_t *r   = &c->acc[key[i].i];
+      const int           col = k->col[r->probe];
+      k->v[col]               = r->value;
+      k->now[col] = k->ever[col] = 1;
+      if (i + 1 == n || key[i + 1].n != key[i].n
+          || key[i + 1].rep != key[i].rep)
+        csv_row (f, key[i].n, rate, k, c->held);
+    }
+  const int bad = ferror (f);
+  if (fclose (f) != 0 || bad)
+    rc = DP_ERR_SEND;
+done:
+  free (key);
+  free (k);
   return rc;
 }

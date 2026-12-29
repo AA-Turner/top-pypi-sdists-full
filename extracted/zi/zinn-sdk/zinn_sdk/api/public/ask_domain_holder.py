@@ -68,10 +68,11 @@ def sync_detailed(
     """May the holder-page edge serve (and obtain a certificate for) this hostname?
 
      The `ask` endpoint of the domain holder-page edge's on-demand TLS. Answers `200` only for a domain
-    we hold a DNS zone for, with no site attached and not deleted, at its apex or `www`; `404` for every
-    other hostname. This is what stops the edge requesting certificates for arbitrary names that point
-    at it. Deliberately not a delegation check: a parked domain pointed away and back shows its page
-    again with no action. Unauthenticated and answered from our own rows only.
+    we hold a DNS zone for, with no site attached and not deleted, at its apex or `www`, and for `mta-
+    sts.<domain>` while that domain's mail is leaving our relay; `404` for every other hostname. This is
+    what stops the edge requesting certificates for arbitrary names that point at it. Deliberately not a
+    delegation check: a parked domain pointed away and back shows its page again with no action.
+    Unauthenticated and answered from our own rows only.
 
     Args:
         domain (str):
@@ -103,10 +104,11 @@ def sync(
     """May the holder-page edge serve (and obtain a certificate for) this hostname?
 
      The `ask` endpoint of the domain holder-page edge's on-demand TLS. Answers `200` only for a domain
-    we hold a DNS zone for, with no site attached and not deleted, at its apex or `www`; `404` for every
-    other hostname. This is what stops the edge requesting certificates for arbitrary names that point
-    at it. Deliberately not a delegation check: a parked domain pointed away and back shows its page
-    again with no action. Unauthenticated and answered from our own rows only.
+    we hold a DNS zone for, with no site attached and not deleted, at its apex or `www`, and for `mta-
+    sts.<domain>` while that domain's mail is leaving our relay; `404` for every other hostname. This is
+    what stops the edge requesting certificates for arbitrary names that point at it. Deliberately not a
+    delegation check: a parked domain pointed away and back shows its page again with no action.
+    Unauthenticated and answered from our own rows only.
 
     Args:
         domain (str):
@@ -133,10 +135,11 @@ async def asyncio_detailed(
     """May the holder-page edge serve (and obtain a certificate for) this hostname?
 
      The `ask` endpoint of the domain holder-page edge's on-demand TLS. Answers `200` only for a domain
-    we hold a DNS zone for, with no site attached and not deleted, at its apex or `www`; `404` for every
-    other hostname. This is what stops the edge requesting certificates for arbitrary names that point
-    at it. Deliberately not a delegation check: a parked domain pointed away and back shows its page
-    again with no action. Unauthenticated and answered from our own rows only.
+    we hold a DNS zone for, with no site attached and not deleted, at its apex or `www`, and for `mta-
+    sts.<domain>` while that domain's mail is leaving our relay; `404` for every other hostname. This is
+    what stops the edge requesting certificates for arbitrary names that point at it. Deliberately not a
+    delegation check: a parked domain pointed away and back shows its page again with no action.
+    Unauthenticated and answered from our own rows only.
 
     Args:
         domain (str):
@@ -166,10 +169,11 @@ async def asyncio(
     """May the holder-page edge serve (and obtain a certificate for) this hostname?
 
      The `ask` endpoint of the domain holder-page edge's on-demand TLS. Answers `200` only for a domain
-    we hold a DNS zone for, with no site attached and not deleted, at its apex or `www`; `404` for every
-    other hostname. This is what stops the edge requesting certificates for arbitrary names that point
-    at it. Deliberately not a delegation check: a parked domain pointed away and back shows its page
-    again with no action. Unauthenticated and answered from our own rows only.
+    we hold a DNS zone for, with no site attached and not deleted, at its apex or `www`, and for `mta-
+    sts.<domain>` while that domain's mail is leaving our relay; `404` for every other hostname. This is
+    what stops the edge requesting certificates for arbitrary names that point at it. Deliberately not a
+    delegation check: a parked domain pointed away and back shows its page again with no action.
+    Unauthenticated and answered from our own rows only.
 
     Args:
         domain (str):

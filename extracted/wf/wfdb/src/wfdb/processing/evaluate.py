@@ -41,16 +41,19 @@ class Comparator:
     >>> import wfdb
     >>> from wfdb import processing
 
-    >>> sig, fields = wfdb.rdsamp('100', pn_dir='mitdb', channels=[0],
-    ...                          sampto=10000)
-    >>> ann_ref = wfdb.rdann('100', 'atr', pn_dir='mitdb', sampto=10000)
-    >>> xqrs = processing.XQRS(sig=sig[:, 0], fs=fields['fs'])
+    >>> record = wfdb.read_record("physionet://mitdb/1.0.0/100",
+    ...                           layout="uniform", channels=[0], stop=10000)
+    >>> signal = record.signals.values[:, 0]
+    >>> fs = record.metadata.fs
+    >>> ann_ref = wfdb.read_annotations("physionet://mitdb/1.0.0/100.atr",
+    ...                                 stop=10000)
+    >>> xqrs = processing.XQRS(signal=signal, fs=fs)
     >>> xqrs.detect(verbose=False)
 
     >>> comparator = processing.Comparator(ann_ref.sample[1:],
-    ...                                    xqrs.qrs_inds,
-    ...                                    int(0.1 * fields['fs']),
-    ...                                    sig[:, 0])
+    ...                                    xqrs.qrs_indices,
+    ...                                    int(0.1 * fs),
+    ...                                    signal)
     >>> comparator.compare()
     >>> comparator.print_summary()
     35 reference annotations, 34 test annotations
@@ -238,13 +241,17 @@ class Comparator:
             # closer to the current reference, keep the test sample
             # for this reference sample.
             else:
-                # Assign the reference-test pair if close enough
+                test_samp_num = closest_samp_num + 1
                 if smallest_samp_diff < self.window_width:
                     self.matching_sample_nums[ref_samp_num] = closest_samp_num
                     last_matched_test_num = closest_samp_num
-                # Increment the starting test sample number to inspect
-                # for the next reference sample.
-                test_samp_num = closest_samp_num + 1
+                else:
+                    # A test annotation beyond the window can still match later,
+                    # even if the next reference is at the same sample as this one.
+                    ref = self.ref_sample[ref_samp_num]
+                    test = self.test_sample[closest_samp_num]
+                    if _sample_difference(ref, test) < 0:
+                        test_samp_num = closest_samp_num
 
             ref_samp_num += 1
 
@@ -464,16 +471,19 @@ def compare_annotations(ref_sample, test_sample, window_width, signal=None):
     >>> import wfdb
     >>> from wfdb import processing
 
-    >>> sig, fields = wfdb.rdsamp('100', pn_dir='mitdb', channels=[0],
-    ...                          sampto=10000)
-    >>> ann_ref = wfdb.rdann('100', 'atr', pn_dir='mitdb', sampto=10000)
-    >>> xqrs = processing.XQRS(sig=sig[:, 0], fs=fields['fs'])
+    >>> record = wfdb.read_record("physionet://mitdb/1.0.0/100",
+    ...                           layout="uniform", channels=[0], stop=10000)
+    >>> signal = record.signals.values[:, 0]
+    >>> fs = record.metadata.fs
+    >>> ann_ref = wfdb.read_annotations("physionet://mitdb/1.0.0/100.atr",
+    ...                                 stop=10000)
+    >>> xqrs = processing.XQRS(signal=signal, fs=fs)
     >>> xqrs.detect(verbose=False)
 
     >>> comparator = processing.compare_annotations(ann_ref.sample[1:],
-    ...                                             xqrs.qrs_inds,
-    ...                                             int(0.1 * fields['fs']),
-    ...                                             sig[:, 0])
+    ...                                             xqrs.qrs_indices,
+    ...                                             int(0.1 * fs),
+    ...                                             signal)
     >>> comparator.plot()
 
     """

@@ -721,6 +721,9 @@ def _build_yolo_samples(
         if label_path.exists():
             with label_path.open(encoding="utf-8") as handle:
                 for line_num, line in enumerate(handle, start=1):
+                    # Strip a complete leading marker while keeping strict decoding for truncated markers.
+                    if line_num == 1:
+                        line = line.removeprefix("\ufeff")
                     values = line.split()
                     if not values:
                         continue

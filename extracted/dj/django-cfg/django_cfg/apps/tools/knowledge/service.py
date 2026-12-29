@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
+from datetime import datetime
 from uuid import UUID
 
 from django_cfg.modules.django_llm.agent.chat.knowledge import Caps, Knowledge, KbSession
@@ -20,8 +21,8 @@ from django_cfg.models.django.knowledge import KnowledgeBindingConfig
 from .access import KnowledgeAccess, group_access
 from .backend import DatabaseKnowledgeBase
 from .services import (
-    ApprovedDocument, add_revision, approve_revision, approved_documents, confirm_document, create_document, pending_candidates, request_reindex, save_document, set_visibility,
-    withdraw_revision,
+    ApprovedDocument, add_revision, approve_revision, approved_documents, confirm_document, create_collection, create_document, pending_candidates, request_reindex, save_document, set_visibility,
+    undo_confirmation, withdraw_revision,
 )
 from .vectors import PreparedQuery
 
@@ -66,17 +67,21 @@ class KnowledgeService:
             raise KbError("Knowledge access unavailable.")
         return grant
 
+    def create_collection(self, *, key: str, title: str):
+        """A new collection, for an access with ``create=True``; ``KnowledgeConflict`` when the key is taken. Its id is not in any grant yet."""
+        return create_collection(self._grant(), key=key, title=title)
+
     def create_document(self, *, collection_id: UUID, path: str, is_public: bool = True):
         return create_document(self._grant(), collection_id=collection_id, path=path, is_public=is_public)
 
     def save_document(
         self, *, collection_id: UUID, path: str, markdown: str, language: str = "",
-        source: str = "", description: str | None = None, publish: bool | None = None, is_public: bool | None = None,
+        source: str = "", title: str | None = None, description: str | None = None, publish: bool | None = None, is_public: bool | None = None,
         create_only: bool = False, check_latest: bool = False, expected_revision_id: UUID | None = None,
     ):
         return save_document(
             self._grant(), collection_id=collection_id, path=path, markdown=markdown,
-            language=language, source=source, description=description, publish=publish, is_public=is_public,
+            language=language, source=source, title=title, description=description, publish=publish, is_public=is_public,
             create_only=create_only, check_latest=check_latest, expected_revision_id=expected_revision_id,
         )
 
@@ -113,10 +118,12 @@ class KnowledgeService:
         set_visibility(self._grant(), document_id=document_id, is_public=is_public)
 
     def add_revision(
-        self, *, document_id: UUID, markdown: str, language: str = "", source: str = "", description: str | None = None,
+        self, *, document_id: UUID, markdown: str, language: str = "", source: str = "",
+        title: str | None = None, description: str | None = None,
     ):
         return add_revision(
-            self._grant(), document_id=document_id, markdown=markdown, language=language, source=source, description=description,
+            self._grant(), document_id=document_id, markdown=markdown, language=language, source=source, title=title,
+            description=description,
         )
 
     def approved_documents(self, collection_id: UUID) -> list[ApprovedDocument]:
@@ -126,6 +133,12 @@ class KnowledgeService:
     def confirm_document(self, *, document_id: UUID, expected_revision_id: UUID):
         """Stamp who read the published text again and when. The reviewer's right: an author cannot vouch for their own words."""
         return confirm_document(self._grant(), document_id=document_id, expected_revision_id=expected_revision_id)
+
+    def undo_confirmation(self, *, document_id: UUID, expected_revision_id: UUID, expected_checked_at: datetime):
+        """Take back the confirmation of that moment (``checked_at`` of what ``confirm_document`` returned): the check before it stands again."""
+        return undo_confirmation(
+            self._grant(), document_id=document_id, expected_revision_id=expected_revision_id, expected_checked_at=expected_checked_at,
+        )
 
     def approve(self, *, document_id: UUID, revision_id: UUID):
         return approve_revision(self._grant(), document_id=document_id, revision_id=revision_id)

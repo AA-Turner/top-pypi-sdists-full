@@ -4,10 +4,12 @@ use crate::adapters::contract::models::ChangeApply;
 use crate::batch_plan::constants::MAX_WINDOWS;
 use crate::column_parse::models::ColumnParse;
 use crate::load_events::models::PhaseTiming;
-use crate::load_naming::models::{Compat, LoadedNames, NameMemo, NameRules, Naming};
+use crate::load_naming::models::{Compat, LoadedNames, NameMemo, NameRules, Naming, NumberedName};
 use crate::row_batches::models::{Flatten, Unnest};
 use crate::schema_plan::main::narrow_integer_problem::narrow_integer_problem;
+use arrow_array::RecordBatch;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::adapters::contract::models::{TableName, WriteMode};
@@ -22,21 +24,23 @@ use crate::batch_plan::models::{FileGroup, WindowPlan};
 use crate::column_types::models::{ColumnType, Warehouse};
 use crate::file_store::models::{OpenFolder, StoredFile};
 use crate::files_source::models::{
-    AfterLoad, AfterLoadReport, FilesEncoding, FilesOrder, FilesRead, FilesTable, Footer,
-    LoadedFile, PathValues, TextChecks,
+    AfterLoad, AfterLoadReport, FileColumn, FilesEncoding, FilesOrder, FilesRead, FilesTable,
+    Footer, LoadedFile, MissingPartition, PathValues, StoredRead, TextChecks,
 };
 use crate::load_cancel::constants::LOAD_CANCELLED;
 use crate::loader::_helpers::render::problem_item;
 use crate::loader::_helpers::resolve::display_name;
 use crate::loader::_helpers::sources::PLANNED_SOURCES;
 use crate::loader::_helpers::specs::spelled_match;
+use crate::loader::errors::LoaderError;
 use crate::masking::models::MaskRules;
 use crate::postgres_source::models::{ReadColumn, SourceTable};
 use crate::project::models::{
-    BatchStep, Contract, Deletes, NewTables, NullCursor, NullKeys, OnCursorOutOfRange,
-    OnDuplicateKeys, OnOverlappingFiles, OnSchemaChange, OutputEncoding, Policy, ProjectConfig,
-    SendMode, TableChecks, WriteStrategy,
+    BatchStep, Contract, Deletes, NewTables, NullCursor, NullKeys, OnChangedFiles,
+    OnCursorOutOfRange, OnDuplicateKeys, OnMissingPartitions, OnOverlappingFiles, OnSchemaChange,
+    OutputEncoding, Policy, ProjectConfig, SendMode, TableChecks, WriteStrategy,
 };
+use crate::python_sources::models::TransformCall;
 use crate::python_sources::types::PythonHost;
 use crate::routing::models::{Route, Store};
 use crate::run_log::main::finished_record::finished_record;
@@ -153,6 +157,8 @@ pub struct TableSpec {
     pub replace_key: Vec<String>,
     /// What a files source's `delete_insert` by `replace_key` does when two files of its folder hold one key value.
     pub on_overlapping_files: OnOverlappingFiles,
+    /// What a files source does with loaded files that changed, and partitions whose files left its folder.
+    pub file_changes: FileChanges,
     /// The columns, compared in order, whose higher values are a row's newer version (`newest_by`): a merge keeps the newest of the rows sharing a key and never overwrites a loaded row with an older one; empty, the last row read wins.
     pub newest_by: Vec<String>,
     pub cursor: Option<CursorSpec>,
@@ -262,6 +268,39 @@ pub struct TableSpec {
 }
 
 impl TableSpec {
+    /// The table's source table and files again with the files' own columns that `kept`, the names earlier loads' numbering gave, holds beside the one the path or load fills that they differ from only in case, as those loads loaded them; `None` when it holds none.
+    pub(crate) fn case_kept_parts(
+        &self,
+        project: &ProjectConfig,
+        kept: &[NumberedName],
+    ) -> Result<Option<(SourceTable, FilesSource)>, LoaderError> {
+        let Some(files) = self.files.as_ref() else {
+            return Ok(None);
+        };
+        let held = |column: &FileColumn| kept.iter().any(|name| name.source == column.name);
+        let Some(source) = project
+            .sources
+            .get(&self.source_name)
+            .filter(|_| files.table.replaced.iter().any(held))
+        else {
+            return Ok(None);
+        };
+        let (table, parts) = crate::loader::_helpers::sources::files_source_parts(
+            &self.source_name,
+            source,
+            (self.warehouse, (self.naming, self.compat)),
+            (files.location.clone(), files.table.clone(), kept),
+        )?;
+        let transform = files.transform.clone();
+        let archive = files.archive.clone();
+        let files = FilesSource {
+            transform,
+            archive,
+            ..parts
+        };
+        Ok(Some((table, files)))
+    }
+
     /// Whether the table keeps the rows it marks deleted, with `_sqlload_deleted_at` set (`deletes = "soft"` on a merge).
     pub fn soft_deletes(&self) -> bool {
         self.deletes
@@ -476,6 +515,69 @@ pub struct FilesTransform {
     pub checks: TextChecks,
     /// The file the function ran on at plan, as `_sqlload_source_file` names it.
     pub sample: String,
+}
+
+impl FilesTransform {
+    /// `table` with the columns `call`'s function returned for its newest file (the first sampling reads), typed as a Python table's yields are (a column only ever NULL as text), and this read with that file as its sample.
+    pub(crate) async fn sampled(
+        self,
+        (folder, host, call): (&OpenFolder, Arc<dyn PythonHost>, TransformCall),
+        encoding: &FilesEncoding,
+        table: FilesTable,
+    ) -> Result<(FilesTable, FilesTransform), LoaderError> {
+        let input = self;
+        let Some(newest) = table.files.last() else {
+            return Ok((table, input));
+        };
+        let request = crate::python_sources::models::TransformFiles {
+            host,
+            call,
+            files: std::slice::from_ref(newest),
+            location: folder.location.to_string(),
+            encoding,
+        };
+        let mut returned: Vec<RecordBatch> = Vec::new();
+        crate::python_sources::main::transform_files::transform_files(
+            &request,
+            async |data| {
+                Ok::<_, LoaderError>(
+                    crate::loader::_helpers::sources::file_rows(
+                        folder,
+                        &crate::loader::_helpers::sources::input_read(&input, encoding, data),
+                    )
+                    .await?,
+                )
+            },
+            async |_, batch| {
+                returned.push(batch);
+                Ok(())
+            },
+        )
+        .await?;
+        let columns: Vec<FileColumn> = crate::loader::_helpers::specs::returned_columns(&returned)
+            .into_iter()
+            .map(|(name, column_type)| FileColumn {
+                name,
+                column_type: Ok(column_type),
+                direct_refusal: None,
+                snowflake_refusal: None,
+                stored_read: StoredRead::Plain,
+                lists: None,
+                repeat_of: None,
+                only_nulls: false,
+            })
+            .collect();
+        let sample = format!("{}{}", folder.location, newest.file.relative_key);
+        Ok((
+            FilesTable {
+                columns,
+                objects: Vec::new(),
+                replaced: Vec::new(),
+                ..table
+            },
+            FilesTransform { sample, ..input },
+        ))
+    }
 }
 
 /// A table that matched a source's selection but is not loaded.
@@ -826,6 +928,23 @@ impl ProjectPlan {
             .map(|table| MissingColumns {
                 table: table.outcome_name(),
                 columns: table.spec.missing_columns.clone(),
+            })
+            .collect()
+    }
+
+    /// Each table that can load whose `delete_insert` range holds partitions it has rows of and its folder no files of, with every such partition.
+    pub fn missing_partitions(&self) -> Vec<MissingPartitions> {
+        (self.tables.iter())
+            .filter(|table| table.schema.blocked.is_none())
+            .filter_map(|table| {
+                let partitions = table.files.as_ref()?.missing.clone();
+                let column = table.spec.cursor.as_ref()?.column.clone();
+                (!partitions.is_empty()).then(|| MissingPartitions {
+                    table: table.outcome_name(),
+                    column,
+                    deleted: table.spec.file_changes.missing == OnMissingPartitions::Delete,
+                    partitions,
+                })
             })
             .collect()
     }
@@ -1285,6 +1404,29 @@ pub enum CommitRange {
     },
     /// A files source's partitions, by the cursor's value.
     Values(Vec<String>),
+    /// Under an `append` with `on_changed_files = "replace"`, the loaded files (by `_sqlload_source_file`) whose rows the commit replaces, whatever version loaded them.
+    Files(Vec<String>),
+}
+
+impl CommitRange {
+    /// What a commit replaces once `next` is cut after `waiting`, the range still waiting to commit: windows join from the first's start to the second's end, partition values and replaced files add up (files stay replaced when a later cut replaces none), and any other range is the latest.
+    pub(crate) fn joined(waiting: Option<CommitRange>, next: CommitRange) -> CommitRange {
+        match (waiting, next) {
+            (Some(CommitRange::Window { from, .. }), CommitRange::Window { to, .. }) => {
+                CommitRange::Window { from, to }
+            }
+            (Some(CommitRange::Values(mut values)), CommitRange::Values(more)) => {
+                values.extend(more);
+                CommitRange::Values(values)
+            }
+            (Some(CommitRange::Files(mut names)), CommitRange::Files(more)) => {
+                names.extend(more);
+                CommitRange::Files(names)
+            }
+            (Some(CommitRange::Files(names)), _) => CommitRange::Files(names),
+            (_, next) => next,
+        }
+    }
 }
 
 /// A merge into a table built beside it: a files source's under `--reload`, each file merging into `build`, or a DuckDB merge whose updates DuckDB can't read back in place under its memory share (`keeps`). `build` replaces the table at the end of the load, with `records` (under `--reload`, a reset, then one per file; every commit's otherwise) in the swap's transaction, so a load that fails first leaves the table and its run log as they were.
@@ -1640,6 +1782,9 @@ pub struct PlanView {
     /// Each table to load whose declared columns the data lacks, which load as NULL; left out when there is none. A Python table's are known only once it loads.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub missing_columns: Vec<MissingColumns>,
+    /// Each table to load whose `delete_insert` range holds partitions the table has rows of and the folder no files of, with every such partition; left out when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missing_partitions: Vec<MissingPartitions>,
     /// How long each connection and discovery took before the plan.
     pub phases: Vec<PhaseTiming>,
     /// The run's memory budget and how it is shared.
@@ -1647,6 +1792,18 @@ pub struct PlanView {
     /// Whether `plan` shows `memory` without `-v`: it asks for something.
     #[serde(skip)]
     pub memory_asks: bool,
+}
+
+/// A table's partitions in its `delete_insert` range that it holds rows of and its folder holds no files of, as `plan --json` lists them.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MissingPartitions {
+    /// The table, named as a load's result names it.
+    pub table: String,
+    /// The partition cursor.
+    pub column: String,
+    /// Whether the load deletes their rows (`on_missing_partitions = "delete"`) or keeps them.
+    pub deleted: bool,
+    pub partitions: Vec<MissingPartition>,
 }
 
 /// A table's declared columns that the data lacks, as `plan --json` lists them.
@@ -1806,4 +1963,11 @@ impl From<crate::loader::errors::LoaderError> for SourceProblem {
             message: error.to_string(),
         }
     }
+}
+
+/// What a files table does with a loaded file listed again at another version (`on_changed_files`, for `append`) and with a partition of its range that only the table still holds (`on_missing_partitions`, for `delete_insert` on a partition cursor).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FileChanges {
+    pub changed: OnChangedFiles,
+    pub missing: OnMissingPartitions,
 }

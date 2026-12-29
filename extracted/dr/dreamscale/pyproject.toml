@@ -1,6 +1,6 @@
 [project]
 name = "dreamscale"
-version = "0.1.0a423"
+version = "0.1.0a424"
 description = "Cloud robot policy inference — one function call."
 readme = "README.md"
 requires-python = ">=3.11,<3.15"

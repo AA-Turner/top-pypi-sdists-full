@@ -10,7 +10,7 @@ until (null without one), and at. The state is as it reads without it: whether t
 holds is the session's reading, and it doesn't propose the choice's declined or deferred work
 again before then.
 
-A triage comment is one the `verdict` pair opens (spec 160, `shipmill.verdicts`): its word,
+A triage comment is one the `verdict` pair opens (spec 160, `domain.marks.verdicts`): its word,
 serves, hits, grouped, revisit and kept keys are what this read takes from it, never the
 `Triage:` prose under the pair; a comment without the agent marker holds no pair, so a verdict a
 person types counts for nothing. --marker is read by nothing since spec 160 part 3c.
@@ -441,7 +441,9 @@ For the N most recently closed issues (default 20):
                    isn't one either: an incident closes by hand once the environment
                    is healthy, and ship-watch's POSTMORTEM_DUE follows it up. The
                    read takes no label from the config: pass [operate]
-                   incident_label here when it isn't "incident". A person's item
+                   incident_label here when it isn't "incident". Nor is an issue
+                   labelled shipmill-proposal that the Bot github-actions[bot] closed:
+                   the release workflow closes it once the lane released. A person's item
                    closed as completed never reads SUSPECT_CLOSE: a person
                    closes their own item by hand. Nor does a close someone confirmed:
                    a comment after its last close opening with the close-confirmed pair,
@@ -506,6 +508,13 @@ An open issue that is a sub-issue of an open issue carries "parent", that
 issue as owner/repo#N, in any repo and whatever the child's own state, from the parent field the first
 query reads (spec 094: shipmill queue's record); a row without an open parent, or read on
 a forge without sub-issues, has no "parent".
+
+What an open issue waits on beyond its note (S-094-18, D-245), whatever its state, from what
+this read already holds: "blocked_by", the targets of its blocked-by relations GitHub gave not
+closed; "depends", the targets of its marks (its `item depends=` pair, the App's waits-on
+comments) whose state the read found not closed; and "sub_issues", its sub-issues GitHub gave
+not closed; each a list of owner/repo#N in the order read, and absent where it has none. The
+gate's listing and the tick's items read them with the note's pull requests as its waits_on.
 
 A candidate for build work (spec 130, S-130-11: an open issue that reads NEEDS_PR
 or UNBLOCKED, or reads BLOCKED where, without its holds, it would read one of them) carries

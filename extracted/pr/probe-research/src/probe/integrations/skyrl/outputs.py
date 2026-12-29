@@ -18,13 +18,15 @@ from probe.sdk.catalog.environments import EnvironmentRef, RunEnvironments
 from probe.sdk.run.samples import to_sampling_settings
 from probe.sdk.run.samples.rollout import Decode, build_decoded_turns
 
-from ..task_label import TASK_ID_FIELD, get_task_label
+from ..task_label import TASK_ID_FIELD, get_dataset_name, get_task_label
 
 #: A dataset column (it lands in `env_extras`, `generators/utils.py:597-598`) naming the task; else a prompt hash.
 #: `task_name` / `task_description` columns label it (`task_label/task_label.py`).
 TASK_KEY_COLUMN = TASK_ID_FIELD
 #: A dataset column holding the task's scenario as an object of named values.
 SCENARIO_COLUMN = "scenario"
+#: SkyRL's own column for a row's dataset: its eval metrics are split by it (`evaluate.py:55-56`).
+DATA_SOURCE_COLUMN = "data_source"
 #: The task's grading spec, its reference answer under `ground_truth` (every SkyRL Gym env reads it, e.g.
 #: `skyrl_gym/envs/gsm8k/env.py:15`): the task's `label`.
 LABEL_COLUMN = "reward_spec"
@@ -82,7 +84,8 @@ class OutputMapper:
     """GeneratorInput + GeneratorOutput -> `SamplePartIn`-shaped generator parts. ``decode`` turns token ids into
     text (the tokenizer's `decode`), ``tokens_to_text`` into one string per token; either may be None.
     ``decode_turns`` decodes for step-wise turns (`rollout.decoded`); without it ``decode`` serves.
-    ``environments`` registers each Gym env class once per run; without it the label is the bare name."""
+    ``environments`` registers each Gym env class once per run; without it the label is the bare name.
+    ``context_limit`` is the engine's, when the config sets one (`runs.get_context_limit`)."""
 
     def __init__(
         self,
@@ -94,8 +97,10 @@ class OutputMapper:
         worker: str | None = None,
         decode_turns: Decode | None = None,
         environments: RunEnvironments | None = None,
+        context_limit: int | None = None,
     ) -> None:
         self._decode = decode
+        self._limit = to_sampling_settings({"max_context_tokens": context_limit}) or {}
         self._environments = environments
         if decode_turns is None and decode is not None:
             decode_turns = lambda ids, keep_special: str(decode(list(ids)))  # noqa: E731 -- one decode for both
@@ -156,7 +161,8 @@ class OutputMapper:
         metadata = inputs.get("batch_metadata")
         split = "eval" if _get(metadata, "training_phase") == "eval" else "train"
         scheduled = scheduled_step if split == "train" and scheduled_step is not None else _get(metadata, "global_step")
-        sampling = to_sampling_settings(inputs.get("sampling_params"))  # the call's own; None: the generator's config
+        # The call's own settings (None: the generator's config), and the engine's limit.
+        sampling = {**(to_sampling_settings(inputs.get("sampling_params")) or {}), **self._limit}
         rows = []
         for row in range(len(responses)):
             trajectory = trajectory_ids[row] if row < len(trajectory_ids) else None
@@ -217,6 +223,9 @@ class OutputMapper:
             **get_task_label(env_extras),  # with the prompt: a start part's label alone sends nothing (D5b)
             **self.where,
         }
+        dataset_name = get_dataset_name(env_extras, env_extras.get(DATA_SOURCE_COLUMN))
+        if dataset_name is not None:
+            part["dataset_name"] = dataset_name
         label = _get_label(env_extras)
         if label is not None:
             part["label"] = label  # the SDK lifts it onto the task

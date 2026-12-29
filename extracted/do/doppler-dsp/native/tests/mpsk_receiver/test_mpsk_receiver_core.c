@@ -40,6 +40,8 @@
 #include "dp_state_test.h"
 #include "dp_sym_test.h"
 #include "dp_test.h"
+#include "dp_tlm_place_test.h"
+#include "dp_tx_test.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -406,6 +408,105 @@ _test_sync_lock_holds_without_transitions (void)
   return 0;
 }
 
+DP_TLM_PLACE_OPS (dp_mpsk_receiver, dp_mpsk_receiver_state_t)
+
+/* The real face, on the real part of the same input. */
+static void
+place_steps_real (void *o, const float _Complex *x, size_t n)
+{
+  float          *r   = malloc ((n + 1) * sizeof *r);
+  float _Complex *out = malloc ((n + 1) * sizeof *out);
+  for (size_t i = 0; r && i < n; i++)
+    r[i] = crealf (x[i]);
+  if (r && out)
+    (void)dp_mpsk_receiver_steps_real (o, r, n, out, n);
+  free (out);
+  free (r);
+}
+
+/* And bits(), which has a loop of its own. */
+static void
+place_bits (void *o, const float _Complex *x, size_t n)
+{
+  uint8_t *b = malloc (2 * n + 1);
+  if (b)
+    (void)dp_mpsk_receiver_bits (o, x, n, b, 2 * n);
+  free (b);
+}
+
+/* A symbol's records are on the input whose push brought it out, on all three
+ * faces: with a decimation ahead of the terminal stage, and without. */
+static int
+placed_on_the_input (double sps, size_t m, size_t n)
+{
+  float _Complex *x = malloc (n * sizeof *x);
+  DP_REQUIRE (x != NULL);
+  uint32_t st = 4164u;
+  for (size_t i = 0; i < n; i++)
+    x[i] = (float)((((size_t)((double)i / sps) * 2654435761u) >> 9) & 1u ? 1
+                                                                         : -1)
+           + 0.05f * (float)dp_gauss (&st);
+  /* steps, bits, the real steps; that one halves its rate, m is past it at 8
+   */
+  for (int face = 0; face < (sps > 2.0 * (double)m ? 3 : 2); face++)
+    {
+      dp_mpsk_receiver_state_t *rx = (face == 2 ? dp_mpsk_receiver_create_real
+                                                : dp_mpsk_receiver_create) (
+          2, sps, m, 0, 0.35, 8, 0.0, 0.707, 0.01, 0.5, face == 2 ? 0.05 : 0.0,
+          0, 1024, 0, 0.0);
+      DP_REQUIRE (rx != NULL);
+      dp_tlm_place_ops_t ops = dp_mpsk_receiver_place;
+      ops.steps = face == 2 ? place_steps_real : face ? place_bits : ops.steps;
+      const char *why = dp_tlm_place_broken (&ops, rx, x, n);
+      DP_CHECK_MSG (why == NULL, why ? why : "");
+      dp_mpsk_receiver_destroy (rx);
+    }
+
+  free (x);
+  return 0;
+}
+
+static int
+_test_telemetry_is_placed_on_the_input (void)
+{
+  static const struct
+  {
+    double sps;
+    size_t m, n;
+  } geo[] = { { 85.2548, 4, 40000 }, { 8.2548, 8, 8000 } };
+  for (size_t g = 0; g < sizeof geo / sizeof geo[0]; g++)
+    DP_CHECK (placed_on_the_input (geo[g].sps, geo[g].m, geo[g].n) == 0);
+  /* The AGC's two are on the block, as the header says. */
+  const double    sps = 85.2548;
+  const size_t    m = 4, n = 40000;
+  float _Complex *x = calloc (n, sizeof *x);
+  DP_REQUIRE (x != NULL);
+  for (size_t i = 0; i < n; i++)
+    x[i] = 1.0f;
+  dp_mpsk_receiver_state_t *rx = dp_mpsk_receiver_create (
+      2, sps, m, 0, 0.35, 8, 0.0, 0.707, 0.01, 0.5, 0.0, 0, 1024, 1, 0.0);
+  dp_tlm_t *t = dp_tlm_create (1 << 14);
+  DP_REQUIRE (rx && t);
+  DP_CHECK (dp_mpsk_receiver_set_telemetry (rx, t, "rx", 1) == DP_OK);
+  dp_tlm_set_now (t, 700);
+  dp_mpsk_receiver_place.steps (rx, x, n);
+  static dp_tlm_rec_t r[1 << 14];
+  const size_t        k    = dp_tlm_read (t, 0, r, 1 << 14);
+  const uint16_t      gain = (uint16_t)dp_tlm_probe_id (t, "rx.agc.gain_db");
+  size_t              seen = 0;
+  for (size_t i = 0; i < k; i++)
+    if (r[i].probe == gain)
+      {
+        seen++;
+        DP_CHECK (r[i].n == 700);
+      }
+  DP_CHECK (seen > 0);
+  dp_tlm_destroy (t);
+  dp_mpsk_receiver_destroy (rx);
+  free (x);
+  return 0;
+}
+
 int
 main (void)
 {
@@ -491,6 +592,20 @@ main (void)
             0.01, 0.707, DP_LOOP_FILTER_SETTLE_EPS);
         DP_CHECK (dp_mpsk_receiver_get_settle_time (st) == t + c);
         DP_CHECK_NEAR (dp_mpsk_receiver_get_settle_time (st), 778.47, 0.01);
+        dp_mpsk_receiver_destroy (st);
+        /* A carrier loop that is off adds nothing; a timing loop that is off
+           never puts the strobe on the symbol. */
+        st = dp_mpsk_receiver_create (
+            2, SPS, 4u, DP_MPSK_RX_PULSE_IANDD, 0.35, 8, 0.0, 0.707, 0.005,
+            0.3, 0.0, 0, DP_MPSK_RX_NUM_PHASES, 1, DP_MPSK_RX_AGC_BW_RATIO);
+        DP_REQUIRE (st != NULL);
+        DP_CHECK (dp_mpsk_receiver_get_settle_time (st) == t);
+        dp_mpsk_receiver_destroy (st);
+        st = dp_mpsk_receiver_create (
+            2, SPS, 4u, DP_MPSK_RX_PULSE_IANDD, 0.35, 8, 0.01, 0.707, 0.0, 0.3,
+            0.0, 0, DP_MPSK_RX_NUM_PHASES, 1, DP_MPSK_RX_AGC_BW_RATIO);
+        DP_REQUIRE (st != NULL);
+        DP_CHECK (isinf (dp_mpsk_receiver_get_settle_time (st)));
         dp_mpsk_receiver_destroy (st);
       }
   }
@@ -1016,7 +1131,26 @@ main (void)
     DP_CHECK (dp_tlm_probe_id (tlm, "rx.car.nco") >= 0);
     DP_CHECK (dp_tlm_probe_id (tlm, "rx.sym.i") >= 0);
     DP_CHECK (dp_tlm_probe_id (tlm, "rx.sym.q") >= 0);
-    DP_CHECK (dp_tlm_probe_count (tlm) == 15);
+    DP_CHECK (dp_tlm_probe_count (tlm) == 17);
+
+    /* A carrier loop that is off has no frequency to report: 15 probes, the
+       two frequencies absent and the phase error and its flag there.
+       Sabotage: both registered always -> 15, red. */
+    {
+      dp_tlm_t                 *t0 = dp_tlm_create (4096);
+      dp_mpsk_receiver_state_t *off
+          = RX (2, SPS, M_OUT, DP_MPSK_RX_PULSE_IANDD, 0.0, 0.5, 0.0);
+      DP_REQUIRE (t0 != NULL && off != NULL);
+      DP_CHECK (dp_mpsk_receiver_set_telemetry (off, t0, "rx", 1) == DP_OK);
+      DP_CHECK (dp_tlm_probe_count (t0) == 15);
+      DP_CHECK (dp_tlm_probe_id (t0, "rx.car.freq") < 0);
+      DP_CHECK (dp_tlm_probe_id (t0, "rx.car.nco") < 0);
+      DP_CHECK (dp_tlm_probe_id (t0, "rx.car.e") >= 0);
+      DP_CHECK (dp_tlm_probe_id (t0, "rx.car.locked") >= 0);
+      DP_CHECK (dp_mpsk_receiver_steps (off, tx, 512, out, 80) > 0);
+      dp_mpsk_receiver_destroy (off);
+      dp_tlm_destroy (t0);
+    }
 
     size_t n_sym = dp_mpsk_receiver_steps (a, tx, 512, out, 80);
     DP_CHECK (n_sym > 0);
@@ -1041,7 +1175,7 @@ main (void)
     DP_CHECK (n_agc > 0);          /* the forward actually reaches the AGC */
     DP_CHECK (n_agc % 2 == 0);     /* both probes emit together, always    */
     DP_CHECK (n_agc / 2 != n_sym); /* a cascade grid, not the symbol grid  */
-    DP_CHECK (n_rec == 13 * n_sym + n_agc);
+    DP_CHECK (n_rec == 15 * n_sym + n_agc);
 
     /* `mu` is the timing NCO's phase, so it is a FRACTION: every record must
        land in [0, 1) whatever the loop is doing, and it must actually vary
@@ -1089,13 +1223,13 @@ main (void)
               == DP_ERR_INVALID);
     DP_CHECK (b->l.tlm.ctx == NULL);
 
-    /* Partial registration failure unwinds: leave exactly six slots — the
-     * receiver's own five probes fit, the six-probe timing forward cannot,
-     * and the whole attach fails with everything detached again. */
+    /* Partial registration failure unwinds: leave ten slots — the
+     * timing loop's eight probes fit, the receiver's own seven cannot, and
+     * the whole attach fails with everything detached again. */
     dp_tlm_t *tlm2 = dp_tlm_create (256);
     DP_CHECK (tlm2 != NULL);
     for (size_t i = 0;
-         dp_tlm_probe_count (tlm2) < (size_t)(DP_TLM_MAX_PROBES - 6); i++)
+         dp_tlm_probe_count (tlm2) < (size_t)(DP_TLM_MAX_PROBES - 10); i++)
       {
         (void)snprintf (pname, sizeof (pname), "fill%zu", i);
         (void)dp_tlm_probe (tlm2, pname, 1);
@@ -1105,14 +1239,14 @@ main (void)
     DP_CHECK (b->l.tlm.ctx == NULL && b->l.timing.tlm.ctx == NULL);
     dp_tlm_destroy (tlm2);
 
-    /* The unwind one step further out: leave exactly ELEVEN slots, so both
+    /* The unwind one step further out: leave exactly FIFTEEN slots, so both
        loops attach and only the AGC forward cannot. "Fails whole" has to mean
        the loops are rolled back too, or a caller who checked the return value
-       would still be quietly emitting eleven of thirteen probes. */
+       would still be quietly emitting fifteen of seventeen probes. */
     dp_tlm_t *tlm3 = dp_tlm_create (256);
     DP_CHECK (tlm3 != NULL);
     for (size_t i = 0;
-         dp_tlm_probe_count (tlm3) < (size_t)(DP_TLM_MAX_PROBES - 11); i++)
+         dp_tlm_probe_count (tlm3) < (size_t)(DP_TLM_MAX_PROBES - 15); i++)
       {
         (void)snprintf (pname, sizeof (pname), "fill%zu", i);
         (void)dp_tlm_probe (tlm3, pname, 1);
@@ -1125,7 +1259,7 @@ main (void)
     DP_CHECK (dp_tlm_read (tlm3, 2048, recs, 2048) == 0);
     dp_tlm_destroy (tlm3);
 
-    /* With agc = 0 there is no third loop to attach: eleven probes, and the
+    /* With agc = 0 there is no third loop to attach: fifteen probes, and the
        attach still succeeds -- a caller should not have to know how the
        receiver was constructed to avoid an error. */
     dp_mpsk_receiver_state_t *noagc = dp_mpsk_receiver_create (
@@ -1137,8 +1271,8 @@ main (void)
       {
         DP_CHECK (dp_mpsk_receiver_set_telemetry (noagc, tlm4, "rx", 1)
                   == DP_OK);
-        /* 15 less the AGC pair. */
-        DP_CHECK (dp_tlm_probe_count (tlm4) == 13);
+        /* 17 less the AGC pair. */
+        DP_CHECK (dp_tlm_probe_count (tlm4) == 15);
         DP_CHECK (dp_tlm_probe_id (tlm4, "rx.agc.gain_db") < 0);
       }
     dp_tlm_destroy (tlm4);
@@ -1187,6 +1321,239 @@ main (void)
                   < 1e-15 * slowest + 1e-18);
         dp_mpsk_receiver_destroy (rx);
       }
+  }
+
+  /* 9b. A loop that is off is left out of the AGC's bandwidth.
+   *
+   * The minimum of the two would be 0 with the carrier loop off, and the
+   * receiver would then have no AGC at all: the timing loop, still on, reads
+   * a level error as a loop-gain error. Both faces, since each builds its
+   * own cascade. */
+  {
+    const double bns[][3] = {
+      { 0.0, 0.01, 0.01 },  /* carrier off: timing sets it */
+      { 0.02, 0.0, 0.02 },  /* timing off: carrier sets it */
+      { 0.02, 0.01, 0.01 }, /* both on: the slower, as ever */
+      { 0.0, 0.0, 0.0 },    /* both off: no AGC            */
+    };
+    for (size_t i = 0; i < sizeof (bns) / sizeof (bns[0]); i++)
+      for (int real = 0; real < 2; real++)
+        {
+          dp_mpsk_receiver_state_t *rx
+              = real ? dp_mpsk_receiver_create_real (
+                           4, RSPS, RM_OUT, DP_MPSK_RX_PULSE_IANDD, 0.35, 8,
+                           bns[i][0], 0.707, bns[i][1], 0.5, RFC, 0,
+                           DP_MPSK_RX_NUM_PHASES, 1, DP_MPSK_RX_AGC_BW_RATIO)
+                     : dp_mpsk_receiver_create (
+                           4, SPS, M_OUT, DP_MPSK_RX_PULSE_IANDD, 0.35, 8,
+                           bns[i][0], 0.707, bns[i][1], 0.5, 0.0, 0,
+                           DP_MPSK_RX_NUM_PHASES, 1, DP_MPSK_RX_AGC_BW_RATIO);
+          DP_REQUIRE (rx != NULL);
+          const dp_RateConverter_state_t *rc
+              = real ? rx->fe.r->rc : rx->fe.c->rc;
+          DP_CHECK (rc->agc_bn_sym == DP_MPSK_RX_AGC_BW_RATIO * bns[i][2]);
+          DP_CHECK ((rc->agc != NULL) == (bns[i][2] > 0.0));
+          dp_mpsk_receiver_destroy (rx);
+        }
+  }
+
+  /* 9c. With the carrier loop off, everything else still runs: the AGC
+   * levels the input, the symbols are recovered, `locked` declares, and the
+   * LO stays where it was put. The same record at two levels, 20 dB apart,
+   * turned by 45 degrees to the phase an M-th-power loop settles at.
+   *
+   * Its failing cases are a carrier the caller did NOT remove, where the lock
+   * statistic averages to nothing, and QPSK left at 45 degrees, where it
+   * reads -1. */
+  {
+    float _Complex *tx  = malloc (NSAMP * sizeof (*tx));
+    float _Complex *out = malloc (NSYM * sizeof (*out));
+    int            *idx = malloc (NSYM * sizeof (int));
+    DP_REQUIRE (tx && out && idx);
+    const double left = 0.01 / SPS; /* a carrier not removed, 1 % of Rs */
+    double       gain[2];
+    const float _Complex turn = cexpf ((float)(-M_PI / 4.0) * I);
+    for (int lvl = 0; lvl < 2; lvl++)
+      {
+        make_mpsk (tx, idx, 4, 0.0, 30.0, 11u);
+        for (size_t i = 0; i < NSAMP; i++)
+          tx[i] *= lvl ? 0.1f * turn : turn;
+        dp_mpsk_receiver_state_t *rx
+            = RX (4, SPS, M_OUT, DP_MPSK_RX_PULSE_IANDD, 0.0, 0.5, 0.0);
+        DP_REQUIRE (rx != NULL);
+        size_t n  = dp_mpsk_receiver_steps (rx, tx, NSAMP, out, NSYM);
+        gain[lvl] = dp_mpsk_receiver_get_agc_gain_db (rx);
+        DP_CHECK (n > NSYM - 20u);
+        DP_CHECK (dp_mpsk_receiver_get_locked (rx) == 1);
+        DP_CHECK (dp_mpsk_receiver_get_sync_locked (rx) == 1);
+        DP_CHECK (dp_mpsk_receiver_get_norm_freq (rx) == 0.0);
+        /* Unit symbols, at either level. */
+        double p = 0.0;
+        for (size_t k = n - 1000u; k < n; k++)
+          p += (double)(crealf (out[k]) * crealf (out[k])
+                        + cimagf (out[k]) * cimagf (out[k]));
+        DP_CHECK_NEAR (p / 1000.0, 1.0, 0.1);
+        DP_CHECK (tail_ser (out, n, idx, 4, 2000u) == 0.0);
+        dp_mpsk_receiver_destroy (rx);
+      }
+    DP_CHECK_NEAR (gain[1] - gain[0], 20.0, 0.1);
+
+    /* A write moves the LO, and it stays there: the same offset on the
+       signal is then removed, and one left in the signal is not. */
+    make_mpsk (tx, idx, 4, left, 30.0, 11u);
+    for (size_t i = 0; i < NSAMP; i++)
+      tx[i] *= turn;
+    for (int told = 0; told < 2; told++)
+      {
+        dp_mpsk_receiver_state_t *rx
+            = RX (4, SPS, M_OUT, DP_MPSK_RX_PULSE_IANDD, 0.0, 0.5, 0.0);
+        DP_REQUIRE (rx != NULL);
+        if (told)
+          dp_mpsk_receiver_set_norm_freq (rx, left);
+        const double f0 = dp_mpsk_receiver_get_norm_freq (rx);
+        (void)dp_mpsk_receiver_steps (rx, tx, NSAMP, out, NSYM);
+        DP_CHECK (dp_mpsk_receiver_get_norm_freq (rx) == f0);
+        DP_CHECK (dp_mpsk_receiver_get_locked (rx) == told);
+        dp_mpsk_receiver_destroy (rx);
+      }
+    {
+      make_mpsk (tx, idx, 4, 0.0, 30.0, 11u); /* not turned */
+      dp_mpsk_receiver_state_t *rx
+          = RX (4, SPS, M_OUT, DP_MPSK_RX_PULSE_IANDD, 0.0, 0.5, 0.0);
+      DP_REQUIRE (rx != NULL);
+      (void)dp_mpsk_receiver_steps (rx, tx, NSAMP, out, NSYM);
+      DP_CHECK (dp_mpsk_receiver_get_lock (rx) < -0.9);
+      dp_mpsk_receiver_destroy (rx);
+    }
+    free (tx);
+    free (out);
+    free (idx);
+  }
+
+  /* 9d. With the carrier loop off a real input comes out turned, from where
+   * the complex face leaves the same symbols, by the phase the carrier gains
+   * over the input halfband's delay, counted from the fs/4 its shift takes
+   * out: -2 pi D (f - 0.25). D is asked of the halfband. The symbols are
+   * known, so nothing is folded.
+   *
+   * Half the carriers are off the multiples of 0.05, where delays 20 samples
+   * apart differ by whole turns and cannot be told apart. The failing cases,
+   * on the same records: a delay two samples off, and the complex face's
+   * rule, no turn at all. */
+  {
+    static const struct
+    {
+      double        sps;
+      size_t        m_out;
+      dp_tx_pulse_t pulse;
+    } at[]                   = { { 16.0, 4, DP_TX_NRZ },
+                                 { 9.7, 4, DP_TX_NRZ },
+                                 { 24.0, 8, DP_TX_NRZ },
+                                 { 16.0, 4, DP_TX_RRC } };
+    static const double fs[] = { 0.1, 0.12, 0.13, 0.2, 0.25, 0.27, 0.37, 0.4 };
+    enum
+    {
+      N_SYM = 3000,
+      LAGS  = 40
+    };
+    float          *x     = malloc ((size_t)((N_SYM + 40) * 24) * sizeof (*x));
+    float _Complex *out   = malloc ((N_SYM + 40) * sizeof (*out));
+    int            *idx   = malloc (N_SYM * sizeof (int));
+    int8_t         *bits  = malloc (N_SYM);
+    double          worst = 0.0, wrong = 180.0;
+    DP_REQUIRE (x && out && idx && bits);
+    for (int m = 2; m <= 4; m += 2)
+      for (size_t a = 0; a < sizeof at / sizeof *at; a++)
+        for (size_t i = 0; i < sizeof fs / sizeof *fs; i++)
+          {
+            const bool rrc = at[a].pulse == DP_TX_RRC;
+            size_t     n   = (size_t)(N_SYM * at[a].sps) - 1u;
+            uint32_t   rng = 77u;
+            if (rrc && m == 4)
+              continue; /* the shared transmitter is BPSK's */
+            if (rrc)
+              {
+                dp_tx_cfg_t c     = dp_tx_defaults ();
+                c.sps             = at[a].sps;
+                c.fc              = fs[i];
+                c.nsym            = N_SYM;
+                float _Complex *t = dp_tx_make (&c, bits, &n);
+                DP_REQUIRE (t != NULL && n <= (size_t)((N_SYM + 40) * 24));
+                for (size_t k = 0; k < n; k++)
+                  x[k] = crealf (t[k]);
+                for (int k = 0; k < N_SYM; k++)
+                  idx[k] = bits[k] < 0;
+                free (t);
+              }
+            else
+              {
+                for (int k = 0; k < N_SYM; k++)
+                  idx[k] = (int)(dp_xs32 (&rng) % (uint32_t)m);
+                for (size_t k = 0; k < n; k++)
+                  x[k] = (float)cos (
+                      2.0 * M_PI
+                      * (fs[i] * (double)k
+                         + (double)idx[(size_t)((double)k / at[a].sps)] / m));
+              }
+            dp_mpsk_receiver_state_t *rx
+                = RXR (m, at[a].sps, at[a].m_out,
+                       rrc ? DP_MPSK_RX_PULSE_RRC : DP_MPSK_RX_PULSE_IANDD,
+                       0.0, 0.5, fs[i]);
+            DP_REQUIRE (rx != NULL);
+            const double delay
+                = dp_hbdecim_r2c_get_group_delay (rx->fe.r->r2c);
+            const size_t ny
+                = dp_mpsk_receiver_steps_real (rx, x, n, out, N_SYM + 40);
+            /* The symbols' own phase, at the delay that fits them best. */
+            double complex best = 0.0;
+            size_t         used = 0;
+            for (int lag = -LAGS; lag <= LAGS; lag++)
+              {
+                double complex c  = 0.0;
+                size_t         nc = 0;
+                for (size_t k = 1000; k < ny && (int)k + lag < N_SYM;
+                     k++, nc++)
+                  c += out[k] * cexp (-I * 2.0 * M_PI * idx[(int)k + lag] / m);
+                if (cabs (c) > cabs (best))
+                  {
+                    best = c;
+                    used = nc;
+                  }
+              }
+            DP_CHECK (cabs (best) > 0.8 * (double)used);
+            /* QPSK is put on its own grid, 45 degrees on. */
+            const double grid = m == 4 ? M_PI / 4.0 : 0.0;
+            const double off  = 2.0 * M_PI * (fs[i] - 0.25);
+            const double miss = carg (best * cexp (-I * (grid - delay * off)))
+                                * 180.0 / M_PI;
+            DP_CHECK_NEAR (miss, 0.0, 1.0);
+            worst = fmax (worst, fabs (miss));
+            if (fabs (fs[i] - 0.25) > 0.01)
+              {
+                wrong = fmin (
+                    wrong,
+                    fabs (
+                        carg (best * cexp (-I * (grid - (delay - 2.0) * off))))
+                        * 180.0 / M_PI);
+              }
+            if (m == 2 && fs[i] == 0.2)
+              {
+                DP_CHECK (fabs (carg (best)) * 180.0 / M_PI > 30.0);
+                DP_CHECK (dp_mpsk_receiver_get_locked (rx) == 0);
+              }
+            if (fs[i] == 0.25)
+              DP_CHECK (dp_mpsk_receiver_get_locked (rx) == 1);
+            dp_mpsk_receiver_destroy (rx);
+          }
+    printf ("  a real input's turn: worst miss %.2f deg; two samples off, at "
+            "least %.1f\n",
+            worst, wrong);
+    /* Two samples are 14.4 degrees at the nearest carrier to 0.25. */
+    DP_CHECK (wrong > 10.0);
+    free (x);
+    free (out);
+    free (idx);
+    free (bits);
   }
 
   /* 10. A blob taken while the front-end AGC is still converging resumes
@@ -2278,7 +2645,7 @@ main (void)
                symbol as a real/imag pair. The REAL face publishes the same
                set as the complex one, which is the claim -- one core, and a
                capture from either reconstructs the same constellation. */
-            DP_CHECK (dp_tlm_probe_count (tlm) == 15);
+            DP_CHECK (dp_tlm_probe_count (tlm) == 17);
             int id_car = dp_tlm_probe_id (tlm, "rr.car.e");
             int id_syn = dp_tlm_probe_id (tlm, "rr.sync.e");
             int id_agc = dp_tlm_probe_id (tlm, "rr.agc.gain_db");
@@ -2679,5 +3046,6 @@ main (void)
 
   DP_REQUIRE (_test_sync_lock_holds_without_transitions () == 0);
 
+  DP_REQUIRE (_test_telemetry_is_placed_on_the_input () == 0);
   DP_TEST_END ("test_mpsk_receiver_core");
 }

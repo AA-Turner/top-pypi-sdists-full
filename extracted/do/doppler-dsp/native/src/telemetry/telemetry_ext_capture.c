@@ -256,6 +256,46 @@ CaptureObj_close (CaptureObject *self, PyObject *Py_UNUSED (ignored))
     }
   Py_RETURN_NONE;
 }
+
+static PyObject *
+CaptureObj_write_csv (CaptureObject *self, PyObject *args, PyObject *kwds)
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  static char *_kwlist[]   = { "path", "probes", "seconds", "fs", NULL };
+  PyObject    *path        = NULL; /* fspath -> bytes */
+  const char  *probes      = NULL;
+  int          seconds_raw = false;
+  double       fs          = 0.0;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "O&|zpd", _kwlist,
+                                    PyUnicode_FSConverter, &path, &probes,
+                                    &seconds_raw, &fs))
+    return NULL;
+  bool seconds = (int)seconds_raw;
+  if (!self->handle)
+    {
+      Py_XDECREF (path);
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  int _rc = dp_tlm_capture_write_csv (self->handle, PyBytes_AS_STRING (path),
+                                      probes, seconds, fs);
+  Py_XDECREF (path);
+  if (_rc != 0)
+    {
+      PyErr_Format (PyExc_ValueError, "%s (rc=%lld)",
+                    "write_csv: close the capture first, name only probes it "
+                    "has, and give a path that can be written and is not its "
+                    "own file; seconds needs a sample rate, the clock's or "
+                    "fs",
+                    (long long)_rc);
+      return NULL;
+    }
+  Py_RETURN_NONE;
+}
 static PyObject *
 Capture_getprop_count (CaptureObject *self, void *Py_UNUSED (closure))
 {
@@ -386,7 +426,8 @@ static PyMethodDef CaptureObj_methods[] = {
     "\n"
     "Final boundary, then flush, join, and write the sidecar.\n"
     "\n"
-    "Sweeps the tail the last block left behind, drains the staging buffers,\n"
+    "Sweeps the tail the last block left behind, writes the complete windows\n"
+    "of probes on a cadence (dp_tlm_flush()), drains the staging buffers,\n"
     "joins the writer thread, closes the file and writes `<path>-meta`.\n"
     "Idempotent: a second call is a no-op returning the first call's\n"
     "verdict.\n"
@@ -425,6 +466,80 @@ static PyMethodDef CaptureObj_methods[] = {
     ">>> bad.close()  # doctest: +ELLIPSIS\n"
     "Traceback (most recent call last):\n"
     "ValueError: the capture has a hole: ...\n" },
+  { "write_csv", (PyCFunction)(void *)CaptureObj_write_csv,
+    METH_VARARGS | METH_KEYWORDS,
+    "write_csv(path, probes, seconds, fs) -> None\n"
+    "\n"
+    "Writes a closed capture as CSV: input samples, then the probes.\n"
+    "\n"
+    "The first column is sample, the others are the probes by name. There is\n"
+    "a row for each n at which some probe written has a record, in rising\n"
+    "order; so with a cadence shorter than the time between events the\n"
+    "sample column has gaps. A value reads back to the same float.\n"
+    "\n"
+    "A cell is empty where its probe has no record at that n, with one\n"
+    "exception: a probe on a cadence with the sampler last is a register,\n"
+    "and its cell holds the value it still has, from its first record on.\n"
+    "That is so after a signal is lost and its loops are released, too: the\n"
+    "value stays and describes nothing any more. Write the object's state or\n"
+    "lock probe beside it, which is the column that tells.\n"
+    "\n"
+    "A probe that reports twice at one n gets a second row.\n"
+    "\n"
+    "With seconds there is a second column, seconds: the sample over the\n"
+    "rate. The sample is what was recorded and the time is made from it\n"
+    "here, so `round (seconds * fs)` is the sample again.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "path : str | os.PathLike\n"
+    "    CSV file; truncated if it exists. Not the capture's own file or\n"
+    "    sidecar, which is refused.\n"
+    "probes : str | None, default None\n"
+    "    Probes or prefixes, with commas between, in the order of the\n"
+    "    columns: \"rx.state,rx.code\". NULL or \"\" is every probe.\n"
+    "seconds : bool, default False\n"
+    "    Write the seconds column too.\n"
+    "fs : float, default 0.0\n"
+    "    Its rate in Hz; 0 is the capture's own, from its clock.\n"
+    "\n"
+    "Raises\n"
+    "------\n"
+    "ValueError\n"
+    "    If the C call returns a non-zero status. The exception message is\n"
+    "    ``write_csv: close the capture first, name only probes it has, and\n"
+    "    give a path that can be written and is not its own file; seconds\n"
+    "    needs a sample rate, the clock's or fs``, with the return code\n"
+    "    appended (gh-869).\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> import os, tempfile\n"
+    ">>> from doppler.telemetry import MemoryCapture, Telemetry\n"
+    ">>> tlm = Telemetry(1 << 12)\n"
+    ">>> a, b = tlm.probe(\"agc.gain_db\"), tlm.probe(\"agc.p_avg\")\n"
+    ">>> tlm.set_cadence(\"agc.gain_db\", 100)\n"
+    ">>> with MemoryCapture(tlm, 100, None) as cap:\n"
+    "...     for n in range(0, 400, 100):\n"
+    "...         tlm.set_now(n)\n"
+    "...         if n < 200:\n"
+    "...             tlm.emit(a, n / 8)\n"
+    "...         tlm.emit(b, 1.0)\n"
+    ">>> path = os.path.join(tempfile.mkdtemp(), \"agc.csv\")\n"
+    ">>> cap.write_csv(path)\n"
+    ">>> print(open(path).read(), end=\"\")\n"
+    "sample,agc.gain_db,agc.p_avg\n"
+    "0,0,1\n"
+    "100,12.5,1\n"
+    "200,12.5,1\n"
+    "300,12.5,1\n"
+    ">>> cap.write_csv(path, \"agc.p_avg\", seconds=True, fs=1e6)\n"
+    ">>> print(open(path).read(), end=\"\")\n"
+    "sample,seconds,agc.p_avg\n"
+    "0,0,1\n"
+    "100,0.0001,1\n"
+    "200,0.0002,1\n"
+    "300,0.0003,1\n" },
   { "destroy", (PyCFunction)CaptureObj_destroy, METH_NOARGS,
     "Release the underlying C resources immediately.\n"
     "\n"

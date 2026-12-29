@@ -1,11 +1,15 @@
 Metadata-Version: 2.5
 Name: keplergl
-Version: 0.4.0
-Summary: Kepler.gl Jupyter Widget
+Version: 0.5.0
+Summary: Interactive maps for large geospatial datasets in Jupyter and Python, powered by kepler.gl
 Author: Uber Technologies, Inc.
 License: MIT
+Keywords: deck.gl,geojson,geopandas,geospatial,gis,h3,heatmap,interactive map,jupyter,kepler.gl,maps,visualization
 Classifier: Framework :: Jupyter
+Classifier: Intended Audience :: Science/Research
 Classifier: Programming Language :: Python :: 3
+Classifier: Topic :: Scientific/Engineering :: GIS
+Classifier: Topic :: Scientific/Engineering :: Visualization
 Requires-Python: >=3.9
 Requires-Dist: anywidget>=0.9.0
 Requires-Dist: geoarrow-pandas>=0.1.1
@@ -18,6 +22,8 @@ Requires-Dist: jupyterlab>=4.5.11; extra == 'dev'
 Requires-Dist: notebook>=7.0; extra == 'dev'
 Requires-Dist: pytest-cov>=4.0; extra == 'dev'
 Requires-Dist: pytest>=8.0; extra == 'dev'
+Provides-Extra: image
+Requires-Dist: playwright>=1.40; extra == 'image'
 Description-Content-Type: text/markdown
 
 # kepler.gl for Jupyter
@@ -56,13 +62,16 @@ map
 
 ## Features
 
-- **Multiple data formats**: Load CSV, GeoJSON, Pandas DataFrame, and GeoPandas GeoDataFrame
+- **Multiple data formats**: Load CSV, GeoJSON, Pandas DataFrame, GeoPandas GeoDataFrame, and PyArrow Table
 - **GeoArrow support**: Use `use_arrow=True` for faster data loading and rendering with large datasets
 - **GeoDataFrame datetime support**: GeoDataFrames with `datetime` columns are serialized automatically — no manual conversion needed
 - **Empty geometry handling**: GeoDataFrames with empty or all-null geometry columns are handled gracefully
+- **Trip GeoJSON**: `geodataframe_to_trip_geojson()` groups point rows by trip, sorts them by time, and builds LineStrings whose coordinates are `[longitude, latitude, altitude, timestamp]`
 - **Theme customization**: Set the UI theme to `"light"`, `"dark"`, or `"base"` via the `theme` parameter
 - **App name customization**: Set a custom application name with `app_name` — displayed in the side panel header and used as the HTML `<title>` when exporting
 - **HTML export**: Export maps to standalone HTML files with `save_to_html()`, supporting custom themes, app names, and a configurable JSON encoder for non-native types
+- **Kepler JSON export**: Export datasets and config together with `save_to_json()` so kepler.gl can import the map, including layer bindings and the saved camera
+- **Image export**: `save_to_image()` writes a PNG from a notebook or a plain Python script. It re-renders the map in headless Chromium and does not require a displayed widget. Install it with `pip install 'keplergl[image]'` and `python -m playwright install chromium`
 
 ## Documentation
 

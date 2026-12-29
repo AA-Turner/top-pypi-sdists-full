@@ -19,6 +19,7 @@ class StatusField(StrEnum):
     PENDING = "pending"
     PENDING_BYTES = "pending_bytes"
     FAILED = "failed"
+    FAILED_RUNS = "failed_runs"
     OLDEST_PENDING = "oldest_pending"
     OLDEST_AWAITED = "oldest_awaited"
     PAUSED = "paused"
@@ -51,6 +52,19 @@ class StatusField(StrEnum):
     UNREADABLE_ROW_FILES = "unreadable_row_files"
 
 
+class FailedRuns(TypedDict):
+    """The runs of the failed writes (`journal/failures/failed_runs.py`)."""
+
+    #: A hash of the failed files' names: unchanged, none of them is read again. "": count again.
+    names: str
+    #: Up to 3 runs, as the writes name them.
+    runs: list[str]
+    #: How many more runs; None when several queues' counts may overlap (a folded status only).
+    more: int | None
+    #: Failed writes that name no run, or whose file cannot be read.
+    unnamed: int
+
+
 class WrittenStatus(TypedDict, total=False):
     """status.json as `_write_status_locked` writes it (an older release's file may lack any key)."""
 
@@ -60,6 +74,8 @@ class WrittenStatus(TypedDict, total=False):
     pending_bytes: int
     #: Dead letters in `failed/`.
     failed: int
+    #: Whose they are; absent with none, or when an older release wrote the file.
+    failed_runs: FailedRuns
     #: The oldest queued write's `enqueued_at`. What alerts reads this one.
     oldest_pending: str | None
     #: The same without after-finish log copies (`is_after_finish`), for what tells a person or an agent the queue is

@@ -238,8 +238,9 @@ class FailuresMixin:
 
         def write() -> None:
             with (self._lock_append_bounded() if is_bounded else file_lock(self.append_lock)):
-                write_text_atomic(self.failed_dir / self._op_filename(op["op_id"]), json.dumps(op, indent=2) + "\n",
-                                  mode=0o600)
+                path = self.failed_dir / self._op_filename(op["op_id"])
+                write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
+                remember_failed_run(path, op)
                 fsync_directory(self.failed_dir)
                 self._write_status_locked(new_dead_letters=[{**letter, UNREPORTED: True}])
 
@@ -452,6 +453,7 @@ def _set_first_refusal_kept(op: dict, should_restart_clock: bool) -> None:
 
 
 from probe.sdk.delivery.ops.ops import CREATE_DISCARDED_KEY, FIRST_SENT_KEY, KEY_EXPIRED_KEY, KEYED_HTTP, NOTE_REFUSAL_KEY, PAGE_REFUSAL_KEY, RENAME_PENDING_KEY, SETTING_REFUSAL_KEY, SHAPE_REFUSAL_KEY, WAITS_FOR_RUN_KEY, SentWrite, forget_setting_refusal, get_set_aside_text, keep_text_on_retry, op_meta  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.failures.failed_runs import remember_failed_run  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.dead_letters import UNREPORTED, RefusalReason, make_dead_letter  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.auto_retries import AUTO_RETRY_KEY, COUNTED_AT_GIVE_UP_KEY, FIRST_REFUSED_KEY, KEEPS_FIRST_REFUSAL_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk import errors, routes  # noqa: E402 -- pieces need each other; the front door loads this one first

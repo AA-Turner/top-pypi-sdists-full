@@ -4,22 +4,29 @@ it every push is the one land made before; a push the branch's rules refuse name
 import base64
 import datetime as dt
 import os
+import re
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
 
-from shipmill.cli import main
-from shipmill.config import CONFIG_PATH
+from shipmill.domain.errors import ShipmillError
 from shipmill.domain.gate.app_permissions import LAND_PERMISSIONS
-from shipmill.errors import ReleaseError
+from shipmill.domain.release.app_push import AppPush
+from shipmill.domain.release.plan import Decision, Event, Hotfix
+from shipmill.forge.land_app import mint_land
+from shipmill.forge.person_login import UrllibWeb
+from shipmill.forge.writer import AppReach
 from shipmill.host.git import Git
-from shipmill.land import AppPush, cleanup, land, mint_land, prepare
-from shipmill.planner import Decision, Event, Hotfix
 from shipmill.policy import Lane
+from shipmill.policy.table import CONFIG_PATH
+from shipmill.store.token_files import TokenFiles
 
 from .conftest import Repo, Repos, at_day
+from .moved_commands import Ran
+from .release_commands import release as released
+from .release_steps import JOB, cleanup, land, no_gh, prepare
 from .test_app import APP_ID, REPO, FakeSigner, key_file
 from .test_app_token import MintApi
 from .test_lanes import plan, release
@@ -177,7 +184,7 @@ def test_s054_6_the_apps_settings_append_to_git_config_entries_already_in_the_en
 def test_s054_6_a_malformed_git_config_count_in_the_environment_fails_naming_it(repo: Repo) -> None:
     git = Git(repo.root)
     git.env = {"GIT_CONFIG_COUNT": "two"}
-    with pytest.raises(ReleaseError, match="GIT_CONFIG_COUNT is 'two', not a count"):
+    with pytest.raises(ShipmillError, match="GIT_CONFIG_COUNT is 'two', not a count"):
         git.push("HEAD:refs/heads/pushed", config=AS_APP)
 
 
@@ -215,7 +222,7 @@ def _prepared(repo: Repo, decision: Decision) -> list[str]:
         commit=True, push=True,
     )  # fmt: skip
     return [
-        "--repo", str(repo.root), "land", "--lane", decision.lane.value, "--version", str(decision.version),
+        "--lane", decision.lane.value, "--version", str(decision.version),
         "--sha", prepared.sha, "--base", decision.base, "--date", str(day),
     ]  # fmt: skip
 
@@ -224,7 +231,13 @@ def _origin(repo: Repo) -> str:
     return repo.git.run("ls-remote", "origin")
 
 
-ENV = {"GITHUB_REPOSITORY": REPO}
+AS_JOB = JOB | {"GITHUB_REPOSITORY": REPO}
+
+
+def _land_cli(repo: Repo, argv: Sequence[str], key: Path, api: MintApi) -> Ran:
+    """`land --app-key` as land.yml's job runs it"""
+    reach = AppReach(api, FakeSigner(), UrllibWeb(), TokenFiles())
+    return released(repo, "land", *argv, "--app-key", str(key), environ=AS_JOB, gh=no_gh, reach=reach)
 
 
 def test_s054_4_an_app_key_without_app_id_exits_2_naming_the_key(tmp_path: Path, repos: Repos) -> None:
@@ -232,26 +245,27 @@ def test_s054_4_an_app_key_without_app_id_exits_2_naming_the_key(tmp_path: Path,
     argv = _prepared(repo, decision)
     before = _origin(repo)
     api = MintApi()
-    with pytest.raises(
-        ReleaseError, match=r"--app-key names an App's key, but .* sets no \[release\] app_id and no \[agents\] app_id"
-    ):
-        main([*argv, "--app-key", str(key_file(tmp_path))], repo.github, api=api, signer=FakeSigner(), environ=ENV)
+    done = _land_cli(repo, argv, key_file(tmp_path), api)
+    assert (done.code, done.out) == (2, "")
+    assert re.match(
+        r"shipmill: --app-key names an App's key, but .* sets no \[release\] app_id and no \[agents\] app_id", done.err
+    )
     assert _origin(repo) == before
     assert api.calls == [] and api.posts == []
 
 
 def test_s054_5_land_mints_one_token_for_the_repo_with_contents_and_workflows_write(
-    tmp_path: Path, repos: Repos, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, repos: Repos
 ) -> None:
     repo, decision = repos.after(tmp_path, _app_stable_unmoved)
     argv = _prepared(repo, decision)
     api = MintApi()
     key = key_file(tmp_path)
-    assert main([*argv, "--app-key", str(key)], repo.github, api=api, signer=FakeSigner(), environ=ENV) == 0
+    out = _land_cli(repo, argv, key, api)
+    assert out.code == 0, out.err
     [(_, _, body)] = api.posts
     assert body == {"repositories": ["demo"], "permissions": {"contents": "write", "workflows": "write"}}
     assert {p.key: str(p.access) for p in LAND_PERMISSIONS} == {"contents": "write", "workflows": "write"}
-    out = capsys.readouterr()
     assert '"placed": "main"' in out.out
     # S-054-7: no line of land's output holds the token or the key
     for said in (out.out, out.err):
@@ -275,10 +289,10 @@ def test_s054_5_an_app_that_cant_push_exits_2_naming_the_fix_with_no_push(
     repo, decision = repos.after(tmp_path, _app_stable_unmoved)
     argv = _prepared(repo, decision)
     before = _origin(repo)
-    with pytest.raises(ReleaseError) as caught:
-        main([*argv, "--app-key", str(key_file(tmp_path))], repo.github, api=api, signer=FakeSigner(), environ=ENV)
-    said = str(caught.value)
-    assert said.startswith(f"land can't push as the App {APP_ID}, so it pushed nothing: {problem}")
+    done = _land_cli(repo, argv, key_file(tmp_path), api)
+    said = done.err
+    assert (done.code, done.out) == (2, "")
+    assert said.startswith(f"shipmill: land can't push as the App {APP_ID}, so it pushed nothing: {problem}")
     assert "; fix: " in said and fix in said
     assert _origin(repo) == before
     assert api.posts == []
@@ -289,13 +303,14 @@ def test_s054_5_a_missing_key_exits_2_naming_it_with_no_push(tmp_path: Path, rep
     argv = _prepared(repo, decision)
     before = _origin(repo)
     missing = tmp_path / "absent.pem"
-    with pytest.raises(ReleaseError, match=f"no App private key at {missing}; fix: download the App's private key"):
-        main([*argv, "--app-key", str(missing)], repo.github, api=MintApi(), signer=FakeSigner(), environ=ENV)
+    done = _land_cli(repo, argv, missing, MintApi())
+    assert (done.code, done.out) == (2, "")
+    assert f"no App private key at {missing}; fix: download the App's private key" in done.err
     assert _origin(repo) == before
 
 
 def test_s054_5_mint_land_never_falls_back(tmp_path: Path) -> None:
-    with pytest.raises(ReleaseError, match="readable by group or others; fix: chmod 600"):
+    with pytest.raises(ShipmillError, match="readable by group or others; fix: chmod 600"):
         mint_land(APP_ID, REPO, key_file(tmp_path, 0o644), dt.datetime.now(dt.UTC), FakeSigner(), MintApi())
 
 
@@ -345,7 +360,7 @@ def test_s054_9_a_push_the_rules_refuse_names_doctor_and_the_docs(
 ) -> None:
     repo, decision = repos.after(tmp_path, SHAPES[shape])
     _refuse_branch(repo, branch, refusal.format(branch=branch))
-    with pytest.raises(ReleaseError) as caught:
+    with pytest.raises(ShipmillError) as caught:
         _land(repo, decision, app)
     said = str(caught.value)
     assert said.startswith("pushing ") and f" to {branch} was rejected: " in said
@@ -356,7 +371,7 @@ def test_s054_9_a_push_the_rules_refuse_names_doctor_and_the_docs(
 def test_s054_9_a_sync_the_rules_refuse_fails_at_once_naming_the_fix(tmp_path: Path, repos: Repos) -> None:
     repo, decision = repos.after(tmp_path, _stable_moved)
     _refuse_branch(repo, "main", GH013.format(branch="main"))
-    with pytest.raises(ReleaseError) as caught:
+    with pytest.raises(ShipmillError) as caught:
         _land(repo, decision, APP)
     said = str(caught.value)
     assert said.startswith("pushing the sync of 1.1.0 to main was rejected: ")
@@ -366,7 +381,7 @@ def test_s054_9_a_sync_the_rules_refuse_fails_at_once_naming_the_fix(tmp_path: P
 def test_s054_9_any_other_refusal_keeps_todays_message(tmp_path: Path, repos: Repos) -> None:
     repo, decision = repos.after(tmp_path, _stable_unmoved)
     _refuse_branch(repo, "main", "refused for another reason")
-    with pytest.raises(ReleaseError) as caught:
+    with pytest.raises(ShipmillError) as caught:
         _land(repo, decision, None)
     said = str(caught.value)
     assert said.startswith("pushing ") and " to main was rejected: " in said
@@ -377,5 +392,5 @@ def test_s054_9_any_other_refusal_keeps_todays_message(tmp_path: Path, repos: Re
 def test_s054_9_a_sync_refused_otherwise_still_retries(tmp_path: Path, repos: Repos) -> None:
     repo, decision = repos.after(tmp_path, _stable_moved)
     _refuse_branch(repo, "main", "refused for another reason")
-    with pytest.raises(ReleaseError, match="main kept moving: the sync of 1.1.0 failed 5 times"):
+    with pytest.raises(ShipmillError, match="main kept moving: the sync of 1.1.0 failed 5 times"):
         _land(repo, decision, None)

@@ -12,7 +12,7 @@ import pytest
 import pytest_asyncio
 
 import ormar
-from ormar.exceptions import NoMatch, RelationshipInstanceError
+from ormar.exceptions import RelationshipInstanceError
 from ormar.relations.relation_proxy import RelationProxy
 from ormar.relations.utils import referent
 from tests.lifespan import init_tests
@@ -142,6 +142,23 @@ class World:
         return entries(owner=self.album)
 
 
+def append_unlinked_twice(world: World) -> None:
+    """
+    Puts the unlinked track 9 first, then appends it again: a hand edit lists
+    a row it does not link twice.
+    """
+    world.edited.insert(0, world.unlinked)
+    world.edited.append(world.unlinked)
+
+
+def insert_unlinked_twice(world: World) -> None:
+    """
+    Appends the unlinked track 9, then inserts it first again.
+    """
+    world.edited.append(world.unlinked)
+    world.edited.insert(0, world.unlinked)
+
+
 EDITS: dict[str, Callable[[World], Any]] = {
     "del_index": lambda world: world.edited.__delitem__(0),
     "del_slice": lambda world: world.edited.__delitem__(slice(0, 2)),
@@ -168,6 +185,8 @@ EDITS: dict[str, Callable[[World], Any]] = {
         slice(None, None, 2), [world.unlinked, world.tracks[1]]
     ),
     "append_listed": lambda world: world.edited.append(world.tracks[0]),
+    "append_unlinked_twice": append_unlinked_twice,
+    "insert_unlinked_twice": insert_unlinked_twice,
     "pop_first": lambda world: world.edited.pop(0),
     "pop_negative": lambda world: world.edited.pop(-1),
 }
@@ -176,7 +195,7 @@ AFTER_EDIT = {
     "del_index": [2, 3],
     "del_slice": [3],
     "insert_unlinked": [9, 1, 2, 3],
-    "insert_listed": [3, 1, 2, 3],
+    "insert_listed": [1, 2, 3],
     "reverse": [3, 2, 1],
     "sort": [3, 2, 1],
     "set_unlinked": [9, 2, 3],
@@ -191,7 +210,9 @@ AFTER_EDIT = {
     "sort_reverse": [3, 2, 1],
     "del_extended_slice": [2],
     "set_extended_slice": [9, 2, 2],
-    "append_listed": [1, 2, 3, 1],
+    "append_listed": [1, 2, 3],
+    "append_unlinked_twice": [9, 1, 2, 3, 9],
+    "insert_unlinked_twice": [9, 1, 2, 3, 9],
     "pop_first": [2, 3],
     "pop_negative": [1, 2],
 }
@@ -344,8 +365,8 @@ def test_key_change_to_a_listed_row_keeps_its_first_entry_found():
     "edit, expected",
     [
         pytest.param("imul", [2, 3, 1, 2, 3], id="imul"),
-        pytest.param("append_listed", [2, 3, 1], id="append_listed"),
-        pytest.param("insert_listed", [1, 2, 3], id="insert_listed"),
+        pytest.param("append_unlinked_twice", [1, 2, 3, 9], id="append_unlinked"),
+        pytest.param("insert_unlinked_twice", [1, 2, 3, 9], id="insert_unlinked"),
         pytest.param("set_listed", [2, 3], id="set_listed"),
     ],
 )
@@ -948,10 +969,54 @@ async def test_relation_changes_after_editing_the_list(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("load, name", LOADERS)
-async def test_removing_a_child_popped_by_hand_raises(database, load, name):
+async def test_removing_a_child_popped_by_hand_unlinks_it(database, load, name):
     owner, _ = await load()
     relation = getattr(owner, name)
     popped = relation.pop(-1)
 
-    with pytest.raises(NoMatch):
-        await relation.remove(item=popped)
+    await relation.remove(item=popped)
+
+    assert sorted(child.pk for child in await relation.all()) == [1, 2]
+    back_name = owner.ormar_config.model_fields[name].get_related_name()
+    assert not getattr(popped, back_name)
+
+
+HAND_REMOVALS = [
+    pytest.param(lambda proxy, other: proxy.pop(), id="pop"),
+    pytest.param(lambda proxy, other: proxy.pop(0), id="pop_first"),
+    pytest.param(lambda proxy, other: proxy.__delitem__(0), id="del"),
+    pytest.param(lambda proxy, other: proxy.__setitem__(0, other), id="setitem"),
+]
+
+
+@pytest.mark.parametrize("edit", HAND_REMOVALS)
+@pytest.mark.parametrize("name, back_name", [("tags", "posts"), ("posts", "tags")])
+def test_key_change_after_a_hand_removal_rekeys_the_list_of_the_removed_model(
+    name: str, back_name: str, edit: Callable[[RelationProxy, Any], Any]
+):
+    post, tag = Post(id=1), Tag(id=2)
+    owner, removed, other = (
+        (post, tag, Tag(id=3)) if name == "tags" else (tag, post, Post(id=4))
+    )
+    setattr(owner, name, [removed])
+    edit(getattr(owner, name), other)
+
+    owner.id = 10
+
+    # the removed model lists the owner until save_related() unlinks it
+    assert cache_is_right(owner=removed, name=back_name)
+    assert getattr(removed, back_name).index(owner) == 0
+
+
+@pytest.mark.asyncio
+async def test_key_change_after_a_hand_removal_and_a_load_rekeys_the_list(database):
+    tag = await Tag.objects.create(id=2)
+    post = await Post.objects.create(id=1)
+    await post.tags.add(tag)
+    post.tags.pop()
+    await post.load()
+
+    post.id = 10
+
+    assert cache_is_right(owner=tag, name="posts")
+    assert tag.posts.index(post) == 0

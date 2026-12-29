@@ -311,6 +311,7 @@ _COMMAND_WORDS = {
     'run upstream': (1, 1),
     'samples capture': (1, 1),
     'samples compare': (),
+    'samples dataset-scores': (1, 1),
     'samples export': (),
     'samples failures': (),
     'samples hardware': (1, 1),

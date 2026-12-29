@@ -1,11 +1,22 @@
 """Remove Duplicates: keep the first of each set of rows that agree on the chosen columns."""
 
+import datetime as dt
+
 from openpyxl.cell.cell import Cell, MergedCell
 from openpyxl.worksheet.worksheet import Worksheet
 
+from excel_mcp.calc.dateparts import date_system
+from excel_mcp.calc.textformat import format_number
+from excel_mcp.calc.values import FormulaError, UncalculableError
 from excel_mcp.errors import InvalidArgumentError
 from excel_mcp.operations.columns import find_column
-from excel_mcp.operations.comparison import FormulaResults, as_number, cell_value, is_error
+from excel_mcp.operations.comparison import (
+    FormulaResults,
+    as_number,
+    cell_value,
+    date_epoch,
+    is_error,
+)
 from excel_mcp.operations.sorting import save_cells, write_rows
 from excel_mcp.refs import CellRange
 from excel_mcp.text_budget import TextBudget
@@ -21,8 +32,9 @@ def remove_duplicates(
 ) -> int:
     """Move the rows to keep up, empty the rows left at the bottom, and return how many went.
 
-    Rows are equal when the chosen columns hold equal values: text ignores case, and text
-    and numbers differ. Other columns do not matter. Like Excel, only the range's cells move.
+    Rows are equal when the chosen columns hold equal values: text ignores case, text and
+    numbers differ, and equal numbers also have to look the same, as in Excel. Other columns
+    do not matter. Like Excel, only the range's cells move.
     """
     if any(
         area.overlaps(CellRange(m.min_row, m.min_col, m.max_row, m.max_col))
@@ -42,15 +54,19 @@ def remove_duplicates(
         "Comparing rows would read more than {limit} characters of text. Use fewer rows, or "
         "raise --max-cells.",
     )
+    epoch = date_epoch(sheet)
     seen: set[tuple[object, ...]] = set()
     kept = []
-    for cells in sheet.iter_rows(
-        min_row=first_row, max_row=area.max_row, min_col=area.min_col, max_col=area.max_col
-    ):
-        key = tuple(_comparable(cells[col - area.min_col], results, budget) for col in chosen)
-        if key not in seen:
-            seen.add(key)
-            kept.append(save_cells(cells))
+    with date_system(epoch):
+        for cells in sheet.iter_rows(
+            min_row=first_row, max_row=area.max_row, min_col=area.min_col, max_col=area.max_col
+        ):
+            key = tuple(
+                _comparable(cells[col - area.min_col], results, budget, epoch) for col in chosen
+            )
+            if key not in seen:
+                seen.add(key)
+                kept.append(save_cells(cells))
     removed = area.max_row - first_row + 1 - len(kept)
     write_rows(sheet, area.min_col, range(first_row, first_row + len(kept)), kept)
     for cells in sheet.iter_rows(
@@ -68,16 +84,25 @@ def remove_duplicates(
 
 
 def _comparable(
-    cell: Cell | MergedCell, results: FormulaResults, budget: TextBudget
+    cell: Cell | MergedCell, results: FormulaResults, budget: TextBudget, epoch: dt.datetime
 ) -> tuple[str, object]:
     value = cell_value(cell, results)
     if is_error(cell, results):
         return "error", value
     if isinstance(value, bool):
-        return "boolean", value
-    if (number := as_number(value)) is not None:
-        return "number", number
+        return "text", str(value).casefold()
+    if (number := as_number(value, epoch)) is not None:
+        return "number", (number, _shown(number, cell.number_format))
     if isinstance(value, str):
         budget.spend(len(value))
         return "text", value.casefold()
     return "blank", None
+
+
+def _shown(number: float, number_format: str) -> tuple[str, str]:
+    try:
+        return "text", format_number(number, number_format).casefold()
+    except FormulaError:  # a negative date, for example, which Excel compares like an empty text
+        return "text", ""
+    except UncalculableError:  # a format this cannot render is only sure to look like itself
+        return "format", number_format

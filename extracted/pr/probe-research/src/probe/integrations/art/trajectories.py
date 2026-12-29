@@ -13,10 +13,18 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from probe.generated.samples import TurnsSource
+from probe.sdk.run.samples import to_sampling_settings
 from probe.sdk.run.samples.refs import parse_generated_by
 from probe.sdk.run.samples.rollout import REASONING_KEYS, to_tool_call
 
-from ..task_label import TASK_DESCRIPTION_FIELD, TASK_ID_FIELD, TASK_NAME_FIELD, get_task_label
+from ..task_label import (
+    DATASET_NAME_FIELD,
+    TASK_DESCRIPTION_FIELD,
+    TASK_ID_FIELD,
+    TASK_NAME_FIELD,
+    get_dataset_name,
+    get_task_label,
+)
 from .live import ATTEMPT_KEY, read_attempt_key
 
 #: A trajectory's own task id, then the scenario id PipelineTrainer copies onto the group (`pipeline_trainer/trainer.py:814`).
@@ -81,7 +89,7 @@ def make_policy_pieces(first: int | None, last: int | None) -> list[dict]:
 
 class TrajectoryMapper:
     """Turns ART objects into `SamplePartIn`-shaped dicts. ``run_id`` turns a `run(...)` ref naming this run
-    into `policy(version)`; ``host`` and ``engine`` say where it ran."""
+    into `policy(version)`; ``host`` and ``engine`` say where it ran; ``context_limit`` is its engine's, when set."""
 
     def __init__(
         self,
@@ -91,11 +99,13 @@ class TrajectoryMapper:
         run_id: str | None = None,
         host: str | None = None,
         engine: str | None = None,
+        context_limit: int | None = None,
     ) -> None:
         self._scenario = scenario
         self._base_model = base_model
         self._run_id = run_id
         self.where = {name: value for name, value in (("host", host), ("engine", engine)) if value}
+        self._sampling = to_sampling_settings({"max_context_tokens": context_limit})
 
     def map_trajectory(
         self, trajectory: Any, group: Any, *, key: str, group_key: str, split: str, version: int | None
@@ -109,6 +119,8 @@ class TrajectoryMapper:
                                 scheduled_step=scheduled)
         pieces = make_policy_pieces(first, getattr(trajectory, "final_policy_version", None))
         part["generated_by"] = pieces or make_policy_pieces(version, version)
+        if self._sampling:
+            part["sampling"] = dict(self._sampling)
         reward = getattr(trajectory, "reward", None)
         if _is_number(reward):
             part["reward"] = float(reward)
@@ -148,8 +160,11 @@ class TrajectoryMapper:
             "error_reason": get_error_reason(type_name, message),
             "error_message": f"{short_type}: {message}",
             "log_text": "\n".join([*_get_logs(group), str(getattr(exception, "traceback", "") or "")]).strip(),
+            **_get_dataset(siblings[0] if siblings else None, group),
             **self.where,
         }
+        if self._sampling:
+            part["sampling"] = dict(self._sampling)
         if split in (TRAIN_SPLIT, DISCARDED_SPLIT):
             part["drop_reason"] = "error"
         if version is not None:
@@ -174,6 +189,7 @@ class TrajectoryMapper:
             "split": _get_split(split),
             "prompt": render_prompt([_to_message(item) for item in prompt_items]),
             **get_task_label({name: _lookup_metadata(trajectory, group, name) for name in TASK_LABEL_KEYS}),
+            **_get_dataset(trajectory, group),
             "response": _get_response(messages),
             **self.where,
         }
@@ -461,6 +477,12 @@ def _lookup_metadata(trajectory: Any, group: Any, name: str) -> Any:
         if source.get(key) is not None:
             return source[key]
     return None
+
+
+def _get_dataset(trajectory: Any, group: Any) -> dict[str, str]:
+    """The `dataset_name` its metadata gives, else its group's; ART has no name of its own for a set."""
+    name = get_dataset_name({DATASET_NAME_FIELD: _lookup_metadata(trajectory, group, DATASET_NAME_FIELD)})
+    return {} if name is None else {"dataset_name": name}
 
 
 def _is_number(value: Any) -> bool:

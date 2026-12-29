@@ -19,6 +19,8 @@ class EmailMarketingColdMailboxUpdate:
         daily_cap (int | Unset):
         min_gap_seconds (int | Unset):
         paused (bool | Unset):
+        password (str | Unset): The mailbox's new password or app password. Only for a mailbox whose `takes_password` is
+            true. Saving it starts a new check.
         send_ramp (bool | Unset): The new-box send ramp: prospect mail climbs 10, 20, 30 a day over the box's first two
             weeks (never above daily_cap) instead of opening at the full cap. On for every box connected from 2026-12-20;
             false sends the full daily_cap from today.
@@ -28,6 +30,7 @@ class EmailMarketingColdMailboxUpdate:
     daily_cap: int | Unset = UNSET
     min_gap_seconds: int | Unset = UNSET
     paused: bool | Unset = UNSET
+    password: str | Unset = UNSET
     send_ramp: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -39,6 +42,8 @@ class EmailMarketingColdMailboxUpdate:
         min_gap_seconds = self.min_gap_seconds
 
         paused = self.paused
+
+        password = self.password
 
         send_ramp = self.send_ramp
 
@@ -53,6 +58,8 @@ class EmailMarketingColdMailboxUpdate:
             field_dict["min_gap_seconds"] = min_gap_seconds
         if paused is not UNSET:
             field_dict["paused"] = paused
+        if password is not UNSET:
+            field_dict["password"] = password
         if send_ramp is not UNSET:
             field_dict["send_ramp"] = send_ramp
 
@@ -69,6 +76,8 @@ class EmailMarketingColdMailboxUpdate:
 
         paused = d.pop("paused", UNSET)
 
+        password = d.pop("password", UNSET)
+
         send_ramp = d.pop("send_ramp", UNSET)
 
         email_marketing_cold_mailbox_update = cls(
@@ -76,6 +85,7 @@ class EmailMarketingColdMailboxUpdate:
             daily_cap=daily_cap,
             min_gap_seconds=min_gap_seconds,
             paused=paused,
+            password=password,
             send_ramp=send_ramp,
         )
 

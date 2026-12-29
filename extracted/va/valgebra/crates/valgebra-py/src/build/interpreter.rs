@@ -3,10 +3,13 @@ use std::sync::Arc;
 use super::classes::*;
 use super::refine::*;
 use super::*;
+use crate::constant::{MAX_CONSTANT_DEPTH, hash_constant, same_constant};
 use crate::render::render;
 use pyo3::exceptions::PyKeyboardInterrupt;
+use pyo3::types::PyBytes;
 use rusty_fork::rusty_fork_test;
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
+use std::hash::Hasher as _;
 use valgebra_core::{
     Carries, Constraint, LONGEST, MapClause, SeqKind, SeqShape, StepGroup, carries_division,
     carries_length, carries_pattern, carries_through,
@@ -621,6 +624,96 @@ fn a_constraint_is_read_off_its_vocabulary_alone() {
     });
 }
 
+/// A predicate whose call runs none of its body is refused where it is written: a
+/// function written `async def` or holding a `yield`, itself, under a
+/// `functools.partial` or `Not`, as a method, and as the `__call__` of a class.
+/// Any other callable builds, and one that is handed such a function some other
+/// way with it.
+// THEORY: a-refinement-narrows-its-base
+#[test]
+fn a_predicate_that_answers_later_is_refused() {
+    Python::attach(|py| {
+        let source = r#"
+import functools, types
+class Predicate:
+    def __init__(self, func): self.func = func
+class Not(Predicate):
+    def __call__(self, value): return not self.func(value)
+Predicate.__module__ = Not.__module__ = "annotated_types"
+async def coroutine(value): return False
+async def stream(value): yield False
+def generator(value): yield False
+@types.coroutine
+def marked(value): yield False
+def plain(value): return False
+class Later:
+    async def __call__(self, value): return False
+    async def method(self, value): return False
+    @classmethod
+    async def of_class(cls, value): return False
+    @staticmethod
+    async def of_none(value): return False
+class Yields:
+    def __call__(self, value): yield False
+class Plain:
+    def __call__(self, value): return False
+    def method(self, value): return False
+class Raises:
+    def __getattr__(self, name): raise ValueError(name)
+    def __call__(self, value): return False
+@functools.wraps(coroutine)
+def waited(value): return False
+refused = {
+    "async def, so calling it returns a coroutine": [
+        coroutine, Later(), Later().method, Later.of_class, Later.of_none,
+        functools.partial(coroutine), functools.partial(Later().method),
+        functools.partial(Later()), functools.partial(functools.partial(coroutine)),
+        Predicate(coroutine), Predicate(functools.partial(coroutine)), Not(coroutine),
+        Not(functools.partial(Later())),
+    ],
+    "async def with a yield, so calling it returns an async generator": [stream, Predicate(stream)],
+    "a def with a yield, so calling it returns a generator": [generator, marked, Yields()],
+}
+built = [
+    plain, Plain(), Plain().method, functools.partial(plain), functools.partial(Plain()), waited,
+    functools.lru_cache(plain), lambda value: coroutine(value), Raises(), str.isdigit, abs,
+    "".__contains__, functools.partial(abs), Predicate(plain), Not(plain), Not(abs),
+]
+"#;
+        let source = CString::new(source).expect("no interior nul");
+        let module = PyModule::from_code(py, &source, c"answers_later.py", c"answers_later")
+            .expect("the module compiles");
+        let annotated = py
+            .import("typing")
+            .and_then(|typing| typing.getattr("Annotated"))
+            .expect("typing.Annotated");
+        let build = |marker: &Bound<'_, PyAny>| {
+            let int = py.get_type::<pyo3::types::PyInt>();
+            let annotation = annotated.get_item((int, marker)).expect("an annotation");
+            build_schema(&annotation, &mut Pool::default(), &mut Vec::new())
+        };
+        let refused = module.getattr("refused").expect("defined");
+        for (written, markers) in refused.cast::<PyDict>().expect("a dict") {
+            for marker in markers.try_iter().expect("a list") {
+                let marker = marker.expect("a marker");
+                let error = build(&marker).expect_err("every value would pass");
+                assert!(error.is_instance_of::<pyo3::exceptions::PyNotImplementedError>(py));
+                assert!(
+                    error
+                        .to_string()
+                        .contains(&format!(" is written as {written} and asks nothing")),
+                    "{marker}: {error}"
+                );
+            }
+        }
+        let taken = module.getattr("built").expect("defined");
+        for marker in taken.try_iter().expect("a list") {
+            let marker = marker.expect("a marker");
+            build(&marker).unwrap_or_else(|error| panic!("{marker} did not build: {error}"));
+        }
+    });
+}
+
 /// A typing form in `Annotated` metadata is not a predicate: every one is
 /// callable, and calling one builds a value rather than answering whether the
 /// value belongs. An `Annotated` alias carrying a marker this frontend reads is
@@ -784,6 +877,8 @@ fn a_callable_is_no_schema_and_a_literal_names_it() {
             "{'a': abs}",
             "list[abs]",
             "typing.Union[int, abs]",
+            // An object of a class with a metaclass, which is no enumeration's.
+            "__import__('abc').ABCMeta('Kind', (), {'__call__': lambda self: 0})()",
         ] {
             refused(expression, "a callable is not a schema");
         }
@@ -798,6 +893,99 @@ fn a_callable_is_no_schema_and_a_literal_names_it() {
         );
         if Since(13).met(py) {
             refused("typing.Literal[typing.Annotated]", "annotates nothing");
+        }
+    });
+}
+
+/// A marker is refused wherever a schema is read: it narrows a base, and alone
+/// it names no set. A `Literal` names it as the object it is.
+///
+/// THEORY: a-refinement-narrows-its-base
+#[test]
+fn a_marker_is_no_schema_and_a_literal_names_it() {
+    Python::attach(|py| {
+        let is_a_literal = |expression: &str| {
+            let read = built(py, expression);
+            assert!(
+                read.as_ref().is_ok_and(|text| text.starts_with("Literal[")),
+                "{expression} read as {read:?}"
+            );
+        };
+        for marker in [
+            "slotted.Ge(0)",
+            "Unit('kg')",
+            "Timezone()",
+            "Len(1, 2)",
+            "re.compile('a')",
+            // Its class is from elsewhere and derives from one of the vocabulary.
+            "Tagged()",
+        ] {
+            for expression in [
+                marker.to_owned(),
+                format!("[{marker}]"),
+                format!("dict(a={marker})"),
+                format!("list[{marker}]"),
+                format!("tuple[int, {marker}]"),
+            ] {
+                let error = match built(py, &expression) {
+                    Err(error) => error,
+                    Ok(schema) => panic!("{expression} built {schema} instead of refusing"),
+                };
+                assert!(error.is_instance_of::<PyNotImplementedError>(py));
+                let said = error.to_string();
+                assert!(
+                    said.contains("a marker is not a schema: write Annotated[T, m]"),
+                    "{said}"
+                );
+            }
+            is_a_literal(&format!("typing.Literal[{marker}]"));
+        }
+        // A constant of a class that is no marker's is a constant still, and so
+        // is one of a class that `re` holds beside its pattern.
+        is_a_literal("types.SimpleNamespace(ge=0)");
+        is_a_literal("type('Match', (), {'__module__': 're'})()");
+    });
+}
+
+/// A member of an enumeration is the constant it is, whatever its class derives
+/// from: read as what it is an instance of, one over a list would be the list
+/// literal, and one over a tuple or with a `__call__` a refusal.
+#[test]
+fn a_member_of_an_enumeration_is_the_constant_it_is() {
+    Python::attach(|py| {
+        for base in [
+            "int",
+            "str",
+            "tuple",
+            "list",
+            "dict",
+            "set",
+            "frozenset",
+            "type('Called', (), {'__call__': lambda self: 0, '__init__': lambda self, _: None})",
+        ] {
+            // `enum` spreads a tuple into the arguments of the base's constructor.
+            let value = if matches!(base, "int" | "str") {
+                "'1'"
+            } else {
+                "((),)"
+            };
+            let member = format!("enum.Enum('E', {{'A': {value}}}, type={base}).A");
+            // `typing` spreads a lone argument that is a tuple, so a `Literal` is
+            // asked of two.
+            for (expression, wanted) in [
+                (member.clone(), "Literal[<E.A"),
+                (format!("[{member}]"), "list[Literal[<E.A"),
+                (
+                    format!("typing.Literal[1, {member}]"),
+                    "Literal[1] | Literal[<E.A",
+                ),
+            ] {
+                let read = built(py, &expression);
+                assert!(
+                    read.as_ref().is_ok_and(|text| text.starts_with(wanted)),
+                    "{expression} read as {read:?}"
+                );
+            }
         }
     });
 }
@@ -1289,6 +1477,31 @@ fn each_refusal_of_a_form_read_as_another_set_says_what_it_refuses() {
              at.Ge(0)], dataclasses.field(default=0))])",
             "a class variable to the typing spec and a field to dataclasses",
         );
+    });
+}
+
+/// A record that names one field twice is refused at either size its names are
+/// read by, compared in pairs and through a table, wherever the two stand; and
+/// a record of as many distinct names is built.
+#[test]
+fn a_record_naming_a_field_twice_is_refused_at_every_width() {
+    Python::attach(|py| {
+        for width in 1..=12 {
+            let names: Vec<String> = (0..width).map(|at| format!("'k{at}': int")).collect();
+            let record = |last: &str| built(py, &format!("{{{}, {last}: str}}", names.join(", ")));
+            assert!(
+                record("'k?'").is_ok(),
+                "{width} distinct names and one more"
+            );
+            for at in 0..width {
+                let error = record(&format!("'k{at}?'")).expect_err("the name is held twice");
+                let error = error.to_string();
+                assert!(
+                    error.contains(&format!("the key {:?} is declared twice", format!("k{at}"))),
+                    "{width} names, the one at {at}: {error}"
+                );
+            }
+        }
     });
 }
 
@@ -1839,30 +2052,49 @@ fn a_constant_pools_by_value_only_where_equality_is_pythons() {
                 .expect("the expression evaluates")
         };
         // Equal values, two objects: one slot.
-        let first = pool.intern_const(&eval("1000000"));
-        let again = pool.intern_const(&eval("10 ** 6"));
+        let first = pool
+            .intern_const(&eval("1000000"))
+            .expect("the constant is read");
+        let again = pool
+            .intern_const(&eval("10 ** 6"))
+            .expect("the constant is read");
         assert_eq!(first, again, "two spellings of one int");
         // As are two of an `int` past the key's 64 bits.
-        let wide = pool.intern_const(&eval("2 ** 63"));
-        let wide_again = pool.intern_const(&eval("9223372036854775808"));
+        let wide = pool
+            .intern_const(&eval("2 ** 63"))
+            .expect("the constant is read");
+        let wide_again = pool
+            .intern_const(&eval("9223372036854775808"))
+            .expect("the constant is read");
         assert_eq!(wide, wide_again, "two spellings of a wide int");
         assert_ne!(
             wide,
-            pool.intern_const(&eval("2 ** 63 + 1")),
+            pool.intern_const(&eval("2 ** 63 + 1"))
+                .expect("the constant is read"),
             "and not of another"
         );
         // The signed zeros are one constant, because they are one value.
-        let zero = pool.intern_const(&eval("0.0"));
-        let minus = pool.intern_const(&eval("-0.0"));
+        let zero = pool
+            .intern_const(&eval("0.0"))
+            .expect("the constant is read");
+        let minus = pool
+            .intern_const(&eval("-0.0"))
+            .expect("the constant is read");
         assert_eq!(zero, minus, "0.0 == -0.0");
         // Two nans are two slots: nothing is equal to a nan, so nothing is
         // pooled with one.
-        let nan = pool.intern_const(&eval("float('nan')"));
-        let other = pool.intern_const(&eval("float('nan')"));
+        let nan = pool
+            .intern_const(&eval("float('nan')"))
+            .expect("the constant is read");
+        let other = pool
+            .intern_const(&eval("float('nan')"))
+            .expect("the constant is read");
         assert_ne!(nan, other, "a nan is not equal to a nan");
         // A `bool` is not the `int` it equals, because a literal is typed.
-        let one = pool.intern_const(&eval("1"));
-        let true_ = pool.intern_const(&eval("True"));
+        let one = pool.intern_const(&eval("1")).expect("the constant is read");
+        let true_ = pool
+            .intern_const(&eval("True"))
+            .expect("the constant is read");
         assert_ne!(one, true_, "Literal[1] is not Literal[True]");
     });
 }
@@ -1891,7 +2123,10 @@ fn an_exact_rational_pools_by_its_repr() {
                 .expect("the expression evaluates")
         };
         let mut pool = Pool::default();
-        let mut slot = |source: &str| pool.intern_const(&eval(source));
+        let mut slot = |source: &str| {
+            pool.intern_const(&eval(source))
+                .expect("the constant is read")
+        };
         assert_eq!(
             slot("Decimal('1.5')"),
             slot("Decimal('1.5')"),
@@ -1954,7 +2189,7 @@ fn an_exact_builtin_scalar_is_its_own_constant() {
         };
         let mut pool = Pool::default();
         for scalar in listed("SCALARS") {
-            let read = builtin_constant(&scalar, &mut pool);
+            let read = builtin_constant(&scalar, &mut pool).expect("the constant is read");
             assert!(
                 matches!(read, Some(Schema::Literal(_))),
                 "{scalar} is its own constant, not {read:?}"
@@ -1962,7 +2197,9 @@ fn an_exact_builtin_scalar_is_its_own_constant() {
         }
         for other in listed("OTHERS") {
             assert!(
-                builtin_constant(&other, &mut pool).is_none(),
+                builtin_constant(&other, &mut pool)
+                    .expect("the constant is read")
+                    .is_none(),
                 "{other} takes the walk"
             );
         }
@@ -1972,10 +2209,228 @@ fn an_exact_builtin_scalar_is_its_own_constant() {
 /// A pool asked to make room for constants has it before the first arrives.
 #[test]
 fn a_pool_makes_room_for_what_it_is_told_is_coming() {
-    let mut pool = Pool::default();
-    pool.reserve(100);
-    assert!(pool.items.capacity() >= 100);
-    assert!(pool.index.capacity() >= 100);
+    Python::attach(|py| {
+        let mut pool = Pool::default();
+        pool.reserve(py, COMPARED).expect("no key is read");
+        assert!(pool.items.capacity() >= COMPARED);
+        assert_eq!((pool.index.capacity(), pool.keyed), (0, false));
+
+        let held = PyString::new(py, "held").into_any();
+        pool.intern(&held).expect("the constant is read");
+        pool.reserve(py, 100).expect("the keys are read");
+        assert!(pool.items.capacity() >= 100);
+        assert!(pool.index.capacity() >= 100);
+        assert!(pool.keyed, "more than a few are looked up by key");
+        assert_eq!(pool.intern(&held).expect("the constant is read"), 0);
+    });
+}
+
+/// Rows of `(group, constant)`: two are one constant where they are of one group, and a
+/// row of no group is a constant no other object is.
+const CONSTANTS_IN_GROUPS: &CStr = cr#"
+import datetime as dt, decimal, fractions, ipaddress, pathlib, sys, types, uuid
+
+class Zone(dt.tzinfo):
+    def refuses(self, *_): raise KeyboardInterrupt
+    utcoffset = __eq__ = __hash__ = __repr__ = refuses
+
+class Same:
+    def __eq__(self, other): return True
+    def __hash__(self): return 0
+    def answers(self, value): return True
+
+class Not:
+    def __init__(self, func): self.func = func
+    def __call__(self, value): return not self.func(value)
+
+class Lookalike(Not): pass
+Lookalike.__name__ = "Not"
+
+vocabulary = types.ModuleType("annotated_types")
+vocabulary.Not = Not
+OWN, OTHER, HELD, ALIKE, WORDS = Zone(), Zone(), Same(), Same(), {"a"}
+D, F = decimal.Decimal, fractions.Fraction
+
+def rows():
+    noon = dt.datetime(2024, 1, 1, 12)
+    UTC, EAST = dt.timezone.utc, dt.timezone(dt.timedelta(hours=1))
+    wide = int("1" + "0" * 30)
+    half = dt.time(1, 30)
+    alone = [[1], {1}, {"a": 1}, bytearray(b"a"), Same(), ([1],), frozenset([Same()]),
+             float("nan"), D("nan"), D("snan"), complex("nan"), (D("nan"),),
+             lambda value: True, Not(Same()), Lookalike(repr), (WORDS.__contains__,)]
+    values = [None, True, False, 0, 1, 2**62, 2**63, wide, -wide, "a", "1", "", b"a", b"",
+              "a" + chr(0xD800), "'a'", 0.0, 1.0, 1.5, (0.0,), (-0.0,), (1,), (1.0,), (True,),
+              ((1,),), (), frozenset(), frozenset([1, "a"]), frozenset([1.0, "a"]),
+              frozenset([0, 8]), complex(0.0, 0.0), complex(0.0, -0.0), range(0), range(3, 3), range(0, 3, 2),
+              D(2), D("2.0"), D(0), D("-0"), D("inf"), F(1, 2), F(2),
+              dt.date(2024, 1, 1), noon, noon.replace(hour=13), noon.replace(fold=1), noon.replace(tzinfo=UTC),
+              noon.replace(tzinfo=EAST), noon.replace(hour=13, tzinfo=EAST),
+              noon.replace(tzinfo=OWN), noon.replace(tzinfo=OWN, fold=1), noon.replace(tzinfo=OTHER),
+              half, half.replace(fold=1), half.replace(tzinfo=UTC), half.replace(tzinfo=OWN),
+              dt.timedelta(hours=1), uuid.UUID(int=1), uuid.UUID(int=2),
+              ipaddress.IPv4Address(1), ipaddress.IPv6Address(1),
+              ipaddress.IPv6Address("fe80::1%1"), ipaddress.IPv6Address("fe80::1%2"),
+              ipaddress.IPv4Network("10.0.0.0/8"), ipaddress.IPv6Interface("fe80::1/64"),
+              pathlib.PurePosixPath("a"), pathlib.PureWindowsPath("a"), pathlib.PureWindowsPath("A"),
+              int, str, Same, len, HELD, HELD.answers, ALIKE.answers, WORDS.__contains__, WORDS.isdisjoint,
+              (5).__lt__ if sys.implementation.name == "cpython" else 5,
+              Not(repr), Not(len), Not(HELD.answers), Not(Not(repr)), (HELD.answers,)]
+    return ([(at, value) for at, value in enumerate(values)]
+            + [(values.index(0.0, 15), -0.0), (values.index(frozenset([0, 8])), frozenset([8, 0]))]
+            + [(None, value) for value in alone])
+"#;
+
+/// The slot, the comparison and the digest name the same constants.
+///
+/// Every row of [`CONSTANTS_IN_GROUPS`] is built twice: a value of another type, of
+/// another text or in another zone is of its own group.
+// THEORY: equal-validators-denote-one-set
+#[test]
+fn a_slot_a_comparison_and_a_digest_name_the_same_constants() {
+    Python::attach(|py| {
+        let module = PyModule::from_code(
+            py,
+            CONSTANTS_IN_GROUPS,
+            c"constants_in_groups.py",
+            c"constants_in_groups",
+        )
+        .expect("the module compiles");
+        let modules = py
+            .import("sys")
+            .and_then(|sys| sys.getattr("modules"))
+            .expect("the modules");
+        let kept = modules.get_item("annotated_types").ok();
+        let held = module.getattr("vocabulary").expect("the vocabulary");
+        modules
+            .set_item("annotated_types", held)
+            .expect("the vocabulary is bound");
+        let rows = || -> Vec<(Option<usize>, Bound<'_, PyAny>)> {
+            let rows = module.getattr("rows").and_then(|rows| rows.call0());
+            rows.and_then(|rows| rows.extract()).expect("the rows")
+        };
+        let digest = |constant: &Bound<'_, PyAny>| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            hash_constant(constant, &mut hasher).expect("the constant is read");
+            hasher.finish()
+        };
+        let (ones, others) = (rows(), rows());
+        for (group, one) in &ones {
+            for (other_group, other) in &others {
+                let one_constant = group.is_some() && group == other_group;
+                let same = same_constant(one, other).expect("the constants are read");
+                assert_eq!(same, one_constant, "{group:?} and {other_group:?}");
+                let mut pool = Pool::default();
+                let slots = [one, other].map(|each| pool.intern(each).expect("it is read"));
+                assert_eq!(
+                    slots[0] == slots[1],
+                    one_constant,
+                    "{group:?}, {other_group:?}"
+                );
+                // Two constants share a digest only where Python calls them equal.
+                let alike = digest(one) == digest(other);
+                assert!(alike || !one_constant, "{group:?} and {other_group:?}");
+                if alike && !one_constant {
+                    let equal = one.eq(other).unwrap_or(false);
+                    assert!(equal, "{group:?} and {other_group:?} share a digest");
+                }
+            }
+            assert!(same_constant(one, one).expect("the constant is read"));
+            assert_eq!(digest(one), digest(one), "{group:?}");
+        }
+        match kept {
+            Some(kept) => modules.set_item("annotated_types", kept),
+            None => modules.del_item("annotated_types"),
+        }
+        .expect("the vocabulary is let go");
+    });
+}
+
+/// Two values their `==` tells apart are compared and digested without a text of
+/// either, and a `-0.0` is pooled as the `0.0` it is one constant with.
+#[test]
+fn a_comparison_writes_no_text_where_equality_reads_the_value() {
+    Python::attach(|py| {
+        let module = PyModule::from_code(
+            py,
+            c"
+import fractions, uuid
+
+def refuses(self): raise KeyboardInterrupt
+
+kept = uuid.UUID.__repr__
+def refuse(): uuid.UUID.__repr__ = refuses
+def restore(): uuid.UUID.__repr__ = kept
+def one(): return uuid.UUID(int=1)
+def half(): return fractions.Fraction(1, 2)
+
+class Raises:
+    def __init__(self, signal): self.signal = signal
+    def __pow__(self, other, modulus=None): raise self.signal
+",
+            c"no_text_is_written.py",
+            c"no_text_is_written",
+        )
+        .expect("the module compiles");
+        let call = |name: &str| {
+            let made = module.getattr(name).and_then(|made| made.call0());
+            made.expect("the function answers")
+        };
+        call("refuse");
+        let (left, right) = (call("one"), call("one"));
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let (same, digested) = (
+            same_constant(&left, &right),
+            hash_constant(&left, &mut hasher),
+        );
+        call("restore");
+        assert!(same.expect("no text is written"));
+        digested.expect("no text is written");
+
+        // A signal the hash of a value raises is the digest's.
+        for (signal, propagates) in [("KeyboardInterrupt", true), ("ValueError", false)] {
+            let half = call("half");
+            let signal = py.import("builtins").and_then(|all| all.getattr(signal));
+            half.setattr(
+                "_denominator",
+                module
+                    .getattr("Raises")
+                    .unwrap()
+                    .call1((signal.unwrap(),))
+                    .unwrap(),
+            )
+            .expect("a Fraction written in Python holds its parts");
+            let digested = hash_constant(&half, &mut hasher);
+            assert_eq!(digested.is_err(), propagates, "{digested:?}");
+        }
+
+        let mut pool = Pool::default();
+        let zero = PyFloat::new(py, -0.0).into_any();
+        pool.intern(&zero).expect("the constant is read");
+        let held = pool.items()[0].bind(py).repr().expect("a float prints");
+        assert_eq!(held.to_string(), "0.0");
+    });
+}
+
+/// A tuple nested past the bound is keyed by its address, and read no deeper: two of
+/// them are two constants, where two at the bound are one.
+#[test]
+fn a_tuple_nested_past_the_bound_is_keyed_by_address() {
+    Python::attach(|py| {
+        let nested = |deep: usize| {
+            let empty = PyTuple::empty(py).into_any();
+            (1..deep).fold(empty, |held, _| {
+                PyTuple::new(py, [held]).expect("a tuple").into_any()
+            })
+        };
+        let one =
+            |deep| same_constant(&nested(deep), &nested(deep)).expect("the constants are read");
+        let bound = MAX_CONSTANT_DEPTH;
+        assert_eq!(
+            (one(bound), one(bound + 2), one(20_000)),
+            (true, false, false)
+        );
+    });
 }
 
 /// A seeded pool carries the constants it was given, and yields them back.
@@ -1983,12 +2438,13 @@ fn a_pool_makes_room_for_what_it_is_told_is_coming() {
 fn a_seeded_pool_holds_what_it_was_seeded_with() {
     Python::attach(|py| {
         let held = vec![PyString::new(py, "x").into_any().unbind()];
-        let mut pool = Pool::seeded(py, held);
+        let mut pool = Pool::seeded(held);
         assert_eq!(pool.items().len(), 1, "the seed is in the pool");
         // A constant equal to the seed joins its slot rather than taking a
         // new one, which is what seeding is for when two validators merge.
         assert_eq!(
-            pool.intern_const(&PyString::new(py, "x").into_any()),
+            pool.intern_const(&PyString::new(py, "x").into_any())
+                .expect("the constant is read"),
             ConstIx::new(0),
             "an equal constant joins the seeded slot"
         );
@@ -2023,13 +2479,16 @@ fn a_pool_seeded_by_shared_keys_pools_as_one_seeded_by_rebuilding() {
         .collect();
         let copy = |items: &[Py<PyAny>]| items.iter().map(|o| o.clone_ref(py)).collect::<Vec<_>>();
         let slots = |mut pool: Pool| {
-            let found: Vec<usize> = asked.iter().map(|obj| pool.intern(obj.bind(py))).collect();
+            let found: Vec<usize> = asked
+                .iter()
+                .map(|obj| pool.intern(obj.bind(py)).expect("the constant is read"))
+                .collect();
             (found, pool.items().len())
         };
-        let rebuilt = slots(Pool::seeded(py, copy(&seed)));
+        let rebuilt = slots(Pool::seeded(copy(&seed)));
         let shared = slots(Pool::seeded_by(
             copy(&seed),
-            Arc::new(PoolKeys::of(py, &seed)),
+            Arc::new(PoolKeys::of(py, &seed).expect("the constants are read")),
         ));
         assert_eq!(
             shared, rebuilt,
@@ -2045,7 +2504,7 @@ fn a_pool_seeded_by_shared_keys_pools_as_one_seeded_by_rebuilding() {
         let validator =
             Bound::new(py, Validator::new(schema, copy(&seed), Vec::new())).expect("a validator");
         let pooled = || {
-            let mut pool = Pool::seeded(py, copy(&asked));
+            let mut pool = Pool::seeded(copy(&asked));
             let schema = build_schema(validator.as_any(), &mut pool, &mut Vec::new())
                 .expect("a validator builds");
             let items: Vec<usize> = pool.items().iter().map(|o| o.as_ptr() as usize).collect();
@@ -2053,12 +2512,111 @@ fn a_pool_seeded_by_shared_keys_pools_as_one_seeded_by_rebuilding() {
         };
         let fresh = pooled();
         assert!(validator.get().keys.get(py).is_none(), "nothing read yet");
-        validator.get().pool_keys(py);
+        validator.get().pool_keys(py).expect("the keys are read");
         assert!(
             validator.get().keys.get(py).is_some(),
             "read once, and kept"
         );
         assert_eq!(pooled(), fresh, "the kept keys pool as the fresh ones do");
+    });
+}
+
+/// A pool whose keys are not read pools each constant into the slot a pool that holds
+/// them does, whatever the number it starts from: a few are compared one by one and
+/// more by their keys, and an answer that told the two apart would make a schema by
+/// the size of its pool. The constants are of every kind a key reads, equal ones as
+/// objects apart, and each rotation of them brings another first.
+#[test]
+fn a_pool_that_reads_no_key_pools_as_one_that_holds_them() {
+    Python::attach(|py| {
+        let read = PyModule::from_code(
+            py,
+            c"import decimal, datetime\n\
+              def check(value): return True\n\
+              WORDS = {'a'}\n\
+              def constants():\n\
+              \x20   return ['x' * 40, b'y' * 40, 1, True, 1.0, -0.0, 0.0, 0, float('nan'), 2**70,\n\
+              \x20           None, int, check, WORDS.__contains__, WORDS.isdisjoint, (1, 'x' * 40),\n\
+              \x20           frozenset({1, 2}), decimal.Decimal('1.0'), decimal.Decimal('1.00'),\n\
+              \x20           datetime.date(2020, 1, 1), '\\ud800', [1]]\n",
+            c"few_constants.py",
+            c"few_constants",
+        )
+        .expect("the module runs");
+        let constants = || -> Vec<Py<PyAny>> {
+            read.getattr("constants")
+                .and_then(|made| made.call0())
+                .and_then(|made| made.extract())
+                .expect("the constants are made")
+        };
+        let copy = |items: &[Py<PyAny>]| items.iter().map(|o| o.clone_ref(py)).collect::<Vec<_>>();
+        let slots = |mut pool: Pool, asked: &[Py<PyAny>]| {
+            let found: Vec<usize> = asked
+                .iter()
+                .map(|obj| pool.intern(obj.bind(py)).expect("the constant is read"))
+                .collect();
+            assert!(pool.keyed, "past a few, the keys are read once and kept");
+            let shown: Vec<String> = pool
+                .items()
+                .iter()
+                .map(|o| o.bind(py).repr().expect("it is shown").to_string())
+                .collect();
+            (found, shown)
+        };
+        let (seed, asked) = (constants(), constants());
+        for turn in 0..seed.len() {
+            let (mut seed, mut asked) = (copy(&seed), copy(&asked));
+            seed.rotate_left(turn);
+            asked.rotate_left(turn / 2);
+            asked.extend(copy(&asked));
+            for held in 0..=10 {
+                let seed = seed.get(..held).expect("more constants than ten");
+                let keys = PoolKeys::of(py, seed).expect("the constants are read");
+                assert_eq!(
+                    slots(Pool::seeded(copy(seed)), &asked),
+                    slots(Pool::seeded_by(copy(seed), Arc::new(keys)), &asked),
+                    "{held} constants from the {turn}th"
+                );
+            }
+        }
+    });
+}
+
+/// A marker is asked for no bound where its type carries a callable alone, as
+/// `annotated_types.Predicate` does, and for each one its type or its own dictionary
+/// may carry otherwise.
+#[test]
+fn a_marker_of_a_callable_alone_is_asked_for_no_bound() {
+    Python::attach(|py| {
+        let read = PyModule::from_code(
+            py,
+            c"class Base:\n\
+              \x20   __slots__ = ()\n\
+              class Predicate(Base):\n\
+              \x20   __slots__ = ('func',)\n\
+              \x20   def __init__(self, func): self.func = func\n\
+              class Ge(Base):\n\
+              \x20   __slots__ = ('ge',)\n\
+              \x20   def __init__(self, ge): self.ge = ge\n\
+              class Not:\n\
+              \x20   def __init__(self, func): self.func = func\n\
+              \x20   def __call__(self, value): return not self.func(value)\n\
+              for named in (Base, Predicate, Ge, Not):\n\
+              \x20   named.__module__ = 'annotated_types'\n\
+              CALLS = [Predicate(bool), Predicate(len)]\n\
+              BOUNDS = [Ge(0), Not(bool), bool]\n",
+            c"markers_alone.py",
+            c"markers_alone",
+        )
+        .expect("the module runs");
+        for (name, alone) in [("CALLS", true), ("BOUNDS", false)] {
+            let markers = read.getattr(name).expect("the markers are made");
+            for marker in markers.try_iter().expect("a list") {
+                let marker = marker.expect("a marker");
+                let probes = Probes::of(&marker).expect("the marker reads");
+                assert_eq!(probes.calls_alone(), alone, "{marker}");
+            }
+        }
     });
 }
 
@@ -3407,6 +3965,317 @@ fn a_typed_dict_inherits_the_tail_its_base_states() {
                 render(py, &schema, pool.items(), &defs).expect("it renders"),
                 wanted,
                 "{name}"
+            );
+        }
+    });
+}
+
+/// Two modules that bind `Id` and `Later` apart, the second deriving its
+/// `TypedDict`s from the first's.
+///
+/// `base` writes the merged annotations and the bases a runtime from 3.12
+/// records, so a row reads alike on 3.11, whose `typing` records none for a
+/// class with no generic base.
+const DECLARED_ELSEWHERE: &str = r#"
+import sys, types, typing
+
+def module(name, source):
+    made = types.ModuleType(name)
+    sys.modules[name] = made
+    exec(compile(source, name, 'exec', dont_inherit=True), made.__dict__)
+    return made
+
+HEAD = '''
+import typing
+from typing import Annotated, Generic, Literal, NotRequired, Optional, TypedDict, TypeVar
+T = TypeVar('T')
+'''
+
+rows = module('corpus_rows', HEAD + '''
+Id = int
+
+class Row(TypedDict):
+    id: 'Id'
+    ids: list['Id']
+    maybe: Annotated[list['Id'], 'meta']
+    word: Literal['Id']
+    n: None
+
+class Box(TypedDict, Generic[T]):
+    item: T
+    items: 'list[T]'
+    id: 'Id'
+
+class IntBox(Box[int]):
+    own: 'Id'
+
+class Extra(TypedDict):
+    a: int
+Extra.__extra_items__ = list['Later']
+
+class Bag(TypedDict, Generic[T]):
+    a: int
+Bag.__extra_items__ = T
+
+class IntBag(Bag[int]):
+    pass
+
+Later = bytes
+
+if __import__('sys').version_info >= (3, 12):
+    exec("class Own[T](TypedDict):\\n    id: 'T'\\n    ids: list['T']")
+''')
+
+users = module('corpus_users', HEAD + '''
+import corpus_rows as rows
+Id = str
+Later = str
+
+def based(cls, *bases):
+    cls.__orig_bases__ = bases
+    return cls
+
+User = based(type(rows.Row)('User', (rows.Row,), {'__annotations__': {'name': 'Id'}, '__module__': __name__}), rows.Row)
+Again = based(type(rows.Row)('Again', (User,), {'__annotations__': {'id': 'Id', 'ids': list['Id']}, '__module__': __name__}), User)
+
+class Named(rows.Box[list[T]], Generic[T]):
+    name: T
+    word: 'Id'
+
+Below = based(type(rows.Row)('Below', (rows.IntBox,), {'__annotations__': {'word': 'Id'}, '__module__': __name__}), rows.IntBox)
+More = based(type(rows.Row)('More', (rows.Extra,), {'__annotations__': {'b': 'Later'}, '__module__': __name__}), rows.Extra)
+Other = TypedDict('Other', {'id': 'Id', 'only': 'Id'})
+Two = based(type(rows.Row)('Two', (rows.IntBox, Other), {'__annotations__': {}, '__module__': __name__}), rows.IntBox, Other)
+Round = based(type(rows.Row)('Round', (Other,), {'__annotations__': {}, '__module__': __name__}))
+Round.__orig_bases__ = (Round,)
+Refs = TypedDict('Refs', {
+    'here': 'Id',
+    'there': typing.ForwardRef('Id', module='corpus_rows'),
+    'nowhere': typing.ForwardRef('Id', module='corpus_unloaded'),
+    'texts': 'list[Id]',
+    'borrowed': typing.ForwardRef('list[Id]', module='corpus_rows'),
+})
+Refs.__extra_items__ = typing.ForwardRef('Later', module='corpus_rows')
+
+if __import__('sys').version_info >= (3, 12):
+    exec("class Lent[T](rows.Own[int]):\\n    name: 'T'")
+''')
+"#;
+
+/// A name in a `TypedDict`'s annotation is what it means where the class that
+/// declares the field is written: a name of that class's module, or one of its
+/// type parameters, bound to what the class deriving from it gives.
+#[test]
+fn an_inherited_field_is_read_where_its_class_is_written() {
+    Python::attach(|py| {
+        let namespace = PyDict::new(py);
+        let source = CString::new(DECLARED_ELSEWHERE).expect("no interior nul");
+        py.run(&source, Some(&namespace), None)
+            .expect("the two modules run");
+        let mut rows = vec![
+            (
+                "users.User",
+                "{'id': int, 'ids': list[int], 'maybe': list[int], 'n': None, 'name': str, \
+                 'word': Literal['Id'], str: anything}",
+            ),
+            // An override is the class's own, whole and inside a form.
+            (
+                "users.Again",
+                "{'id': str, 'ids': list[str], 'maybe': list[int], 'n': None, 'name': str, \
+                 'word': Literal['Id'], str: anything}",
+            ),
+            // `T` is two parameters: `Box`'s is `list[int]` and `Named`'s `int`.
+            (
+                "users.Named[int]",
+                "{'id': int, 'item': list[int], 'items': list[list[int]], 'name': int, \
+                 'word': str, str: anything}",
+            ),
+            (
+                "users.Below",
+                "{'id': int, 'item': int, 'items': list[int], 'own': int, 'word': str, \
+                 str: anything}",
+            ),
+            // The extra keys' type is written in the class that gives it.
+            ("rows.Extra", "{'a': int, str: list[bytes]}"),
+            ("users.More", "{'a': int, 'b': str, str: list[bytes]}"),
+            ("rows.Bag[str]", "{'a': int, str: str}"),
+            ("rows.IntBag", "{'a': int, str: int}"),
+            // A class said to derive from itself ends where it began.
+            ("users.Round", "{'id': str, 'only': str, str: anything}"),
+            // The last base that has a name gives it, whatever the first says.
+            (
+                "users.Two",
+                "{'id': str, 'item': int, 'items': list[int], 'only': str, 'own': int, \
+                 str: anything}",
+            ),
+            // A reference that names a loaded module is read in it, and apart from the
+            // texts of the class that hold it.
+            (
+                "users.Refs",
+                "{'borrowed': list[int], 'here': str, 'nowhere': str, 'texts': list[str], \
+                 'there': int, str: bytes}",
+            ),
+        ];
+        if Since(12).met(py) {
+            // `class Own[T]` lends its `T` to its own body and no other.
+            rows.push((
+                "users.Lent[str]",
+                "{'id': int, 'ids': list[int], 'name': str, str: anything}",
+            ));
+        }
+        for (name, wanted) in rows {
+            let class = py
+                .eval(
+                    &CString::new(name).expect("no interior nul"),
+                    Some(&namespace),
+                    None,
+                )
+                .expect("the class is there");
+            let (mut pool, mut defs) = (Pool::default(), Vec::new());
+            let schema = build_schema(&class, &mut pool, &mut defs)
+                .unwrap_or_else(|error| panic!("{name} did not build: {error}"));
+            assert_eq!(
+                render(py, &schema, pool.items(), &defs).expect("it renders"),
+                wanted,
+                "{name}"
+            );
+        }
+        // The parameter nothing binds is refused in the item that names it.
+        let bag = py
+            .eval(c"rows.Bag", Some(&namespace), None)
+            .expect("the class is there");
+        let refusal = build_schema(&bag, &mut Pool::default(), &mut Vec::new())
+            .expect_err("a class written bare names no one type")
+            .to_string();
+        assert!(
+            refusal.contains("and its extra_items is declared with it"),
+            "{refusal}"
+        );
+    });
+}
+
+/// A class's own annotations are the ones its `__annotate__` is closed over,
+/// where the runtime makes one, and else the ones no base holds.
+///
+/// `Said` says it writes `id` again; `Unsaid` holds the base's object, and
+/// `Other` an object of its own.
+#[test]
+fn a_class_writes_the_annotations_the_runtime_says_it_does() {
+    Python::attach(|py| {
+        let namespace = PyDict::new(py);
+        let source = CString::new(format!(
+            "{DECLARED_ELSEWHERE}\n{}",
+            r"
+class Meta(type):
+    pass
+
+def record(name, held, annotate=None):
+    made = Meta(name, (), {'__required_keys__': frozenset(held), '__annotations__': held})
+    made.__module__ = users.__name__
+    made.__orig_bases__ = (rows.Row,)
+    made.__annotate__ = annotate or (lambda format: held)
+    return made
+
+def closed_over(own_checked_annotations, other):
+    return lambda format: (other, own_checked_annotations) and held
+
+row = rows.Row.__annotations__
+held = {'ids': row['ids']}
+Said = record('Said', held, closed_over(dict(held), {}))
+Says = record('Says', {'ids': list['Id']}, closed_over({}, dict(held)))
+Unsaid = record('Unsaid', held)
+Other = record('Other', {'ids': list['Id'] | None})
+"
+        ))
+        .expect("no interior nul");
+        py.run(&source, Some(&namespace), None)
+            .expect("the classes are made");
+        for (name, wanted) in [
+            ("Said", "{'ids': list[str], str: anything}"),
+            ("Says", "{'ids': list[int], str: anything}"),
+            ("Unsaid", "{'ids': list[int], str: anything}"),
+            ("Other", "{'ids': None | list[str], str: anything}"),
+        ] {
+            let class = namespace
+                .get_item(name)
+                .expect("the namespace answers")
+                .expect("the class is in it");
+            let (mut pool, mut defs) = (Pool::default(), Vec::new());
+            let schema = build_schema(&class, &mut pool, &mut defs)
+                .unwrap_or_else(|error| panic!("{name} did not build: {error}"));
+            assert_eq!(
+                render(py, &schema, pool.items(), &defs).expect("it renders"),
+                wanted,
+                "{name}"
+            );
+        }
+    });
+}
+
+/// A generic class written bare is itself with its own defaults, whatever
+/// parameters the class or the alias naming it binds: a module's classes share
+/// one `TypeVar`, and each has it for its own.
+#[test]
+fn a_class_written_bare_takes_no_argument_of_the_class_that_names_it() {
+    Python::attach(|py| {
+        let namespace = namespace(py).expect("the corpus namespace builds");
+        py.run(
+            c"import typing\n\
+              T = typing.TypeVar('T')\n\
+              class Box(typing.TypedDict, typing.Generic[T]):\n\
+              \x20   a: T\n\
+              class Holds(typing.TypedDict, typing.Generic[T]):\n\
+              \x20   x: Box\n\
+              class Applies(typing.TypedDict, typing.Generic[T]):\n\
+              \x20   x: Box[T]\n",
+            Some(&namespace),
+            None,
+        )
+        .expect("the corpus classes define");
+        let read = |expression: &str| {
+            let class = py
+                .eval(
+                    &CString::new(expression).expect("no interior nul"),
+                    Some(&namespace),
+                    None,
+                )
+                .expect("the class is there");
+            let (mut pool, mut defs) = (Pool::default(), Vec::new());
+            build_schema(&class, &mut pool, &mut defs)
+                .map(|schema| render(py, &schema, pool.items(), &defs).expect("it renders"))
+                .map_err(|refusal| refusal.to_string())
+        };
+        assert_eq!(
+            read("Applies[int]").as_deref(),
+            Ok("{'x': {'a': int, str: anything}, str: anything}")
+        );
+        let refusal = read("Holds[int]").expect_err("a bare generic class names no one type");
+        assert!(refusal.contains("Box is generic in T"), "{refusal}");
+        // Unapplied, it is still `Box` that lacks its argument; and an argument
+        // naming a variable is one, though nothing says what it stands for.
+        for (expression, unsaid) in [("Holds", "Holds is"), ("Applies[list[T]]", "Applies is")] {
+            let refusal = read(expression).expect_err("a type variable names no one type");
+            assert!(!refusal.contains(unsaid), "{expression}: {refusal}");
+        }
+        if Since(13).met(py) {
+            py.run(
+                c"D = typing.TypeVar('D', default=str)\n\
+                  class Plain(typing.TypedDict, typing.Generic[D]):\n\
+                  \x20   a: D\n\
+                  class Defaults(typing.TypedDict, typing.Generic[D]):\n\
+                  \x20   x: Plain\n\
+                  Alias = typing.TypeAliasType('Alias', Plain, type_params=(D,))\n",
+                Some(&namespace),
+                None,
+            )
+            .expect("the defaults define");
+            assert_eq!(
+                read("Defaults[int]").as_deref(),
+                Ok("{'x': {'a': str, str: anything}, str: anything}")
+            );
+            assert_eq!(
+                read("Alias[int]").as_deref(),
+                Ok("{'a': str, str: anything}")
             );
         }
     });

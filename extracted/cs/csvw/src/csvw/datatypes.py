@@ -1,4 +1,3 @@
-# pylint: disable=C0302
 """
 We model the hierarchy of basic datatypes using a class hierarchy.
 
@@ -9,50 +8,49 @@ a basic datatype and additional behaviour.
 
 .. seealso:: http://w3c.github.io/csvw/metadata/#datatypes
 """
+import base64
+import binascii
+import collections
+import datetime
+import decimal as _decimal
 import functools
-import re
+import itertools
 import json as _json
 import math
-import base64
-from typing import Optional, TYPE_CHECKING, Any, Callable
-import decimal as _decimal
-import binascii
-import datetime
+import re
 import warnings
-import itertools
-import collections
+from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING, Any, ClassVar, NotRequired, TypedDict
 
-import isodate
-import rfc3986
-import babel.numbers
 import babel.dates
-from babel.dates import format_date
-import jsonschema
+import babel.numbers
 import dateutil.parser
-
-from ._compat import fromisoformat
+import isodate
+import jsonschema
+import rfc3986
+from babel.dates import format_date
 
 if TYPE_CHECKING:  # pragma: no cover
     import csvw
 
 __all__ = ['DATATYPES']
 
-DATATYPES = {}
+DATATYPES: dict[str, type] = {}
 
 
-def register(cls):  # pylint: disable=C0116
+def register(cls):
     DATATYPES[cls.name] = cls
     return cls
 
 
-def to_binary(s, encoding='utf-8'):  # pylint: disable=C0116
+def to_binary(s: bytes | str, encoding: str = 'utf-8') -> bytes:
     if not isinstance(s, bytes):
         return bytes(s, encoding=encoding)
     return s  # pragma: no cover
 
 
 @register
-class anyAtomicType:  # pylint: disable=invalid-name
+class anyAtomicType:  # noqa: N801
     """
     A basic datatype consists of
 
@@ -68,14 +66,14 @@ class anyAtomicType:  # pylint: disable=invalid-name
     example = 'x'
 
     @classmethod
-    def value_error(cls, v):  # pylint: disable=C0116
+    def value_error(cls, v: str):  # pylint: disable=C0116
         raise ValueError(f'invalid lexical value for {cls.name}: {v}')
 
     def __str__(self) -> str:
         return self.name
 
     @staticmethod
-    def derived_description(datatype: "csvw.Datatype") -> dict:  # pylint: disable=C0116,W0613
+    def derived_description(datatype: "csvw.Datatype") -> dict[str, Any]:
         return {}
 
     @staticmethod
@@ -83,12 +81,16 @@ class anyAtomicType:  # pylint: disable=invalid-name
         return v  # pragma: no cover
 
     @staticmethod
-    def to_string(v: object, **_) -> str:  # pylint: disable=C0116
+    def to_string(v: Any, **_) -> str:  # pylint: disable=C0116
         return f'{v}'
 
 
+class WithRegex(TypedDict):
+    regex: NotRequired[re.Pattern[str]]
+
+
 @register
-class string(anyAtomicType):  # pylint: disable=invalid-name
+class string(anyAtomicType):  # noqa: N801
     """
     Maps to `str`.
 
@@ -98,32 +100,31 @@ class string(anyAtomicType):  # pylint: disable=invalid-name
     name = 'string'
 
     @staticmethod
-    def derived_description(datatype: "csvw.Datatype") -> dict:  # pylint: disable=C0116
+    def derived_description(datatype: "csvw.Datatype") -> WithRegex:  # pylint: disable=C0116
         if datatype.format:
             # We wrap a regex specified as `format` property into a group and add `$` to
             # make sure the whole string is matched when validating.
             try:
-                return {
-                    'regex': re.compile(r'({})$'.format(datatype.format))}  # pylint: disable=C0209
+                return {'regex': re.compile(rf'({datatype.format})$')}
             except re.error:
                 warnings.warn('Invalid regex pattern as datatype format')
         return {}
 
     @staticmethod
-    def to_python(v, regex=None, **_):  # pylint: disable=C0116
+    def to_python(v, regex: re.Pattern[str] | None = None, **_):  # pylint: disable=C0116
         if regex and not regex.match(v):
             string.value_error(v)
         return v
 
 
 @register
-class anyURI(string):  # pylint: disable=invalid-name
+class anyURI(string):  # noqa: N801
     """
     Maps to `rfc3986.URIReference`.
 
         This datatype corresponds normatively to the XLink href attribute. Its value space includes
         the URIs defined by the RFCs `2396 <https://datatracker.ietf.org/doc/html/rfc2396>`_ and
-        `2732 <https://datatracker.ietf.org/doc/html/rfc2732>`_, but its lexical space doesn’t
+        `2732 <https://datatracker.ietf.org/doc/html/rfc2732>`_, but its lexical space doesn't
         require the character escapes needed to include non-ASCII characters in URIs.
 
     .. note::
@@ -178,7 +179,7 @@ class NMTOKEN(string):  # pylint: disable=invalid-name
 
 
 @register
-class base64Binary(anyAtomicType):  # pylint: disable=invalid-name
+class base64Binary(anyAtomicType):  # noqa: N801
     """
     Maps to `bytes`
     """
@@ -192,10 +193,10 @@ class base64Binary(anyAtomicType):  # pylint: disable=invalid-name
         except UnicodeEncodeError:
             base64Binary.value_error(v[:10])
         try:
-            res = base64.decodebytes(res)
-        except Exception as e:
+            # Allow whitespace (including line wrapping from encodebytes), not arbitrary bytes.
+            return base64.b64decode(res.translate(None, b' \t\r\n'), validate=True)
+        except binascii.Error as e:
             raise ValueError('invalid base64 encoding') from e
-        return res
 
     @staticmethod
     def to_string(v, **_):  # pylint: disable=C0116
@@ -203,7 +204,7 @@ class base64Binary(anyAtomicType):  # pylint: disable=invalid-name
 
 
 @register
-class _binary(base64Binary):  # pylint: disable=invalid-name
+class _binary(base64Binary):  # noqa: N801
     """
     Maps to `bytes`. Alias for :class:`base64Binary`
     """
@@ -211,7 +212,7 @@ class _binary(base64Binary):  # pylint: disable=invalid-name
 
 
 @register
-class hexBinary(anyAtomicType):  # pylint: disable=invalid-name
+class hexBinary(anyAtomicType):  # noqa: N801
     """
     Maps to `bytes`.
 
@@ -224,7 +225,7 @@ class hexBinary(anyAtomicType):  # pylint: disable=invalid-name
     example = 'ab'
 
     @staticmethod
-    def to_python(v, **_):  # pylint: disable=C0116
+    def to_python(v: str | bytes, **_) -> bytes:  # pylint: disable=C0116
         try:
             res = to_binary(v, encoding='ascii')
         except UnicodeEncodeError:
@@ -236,12 +237,17 @@ class hexBinary(anyAtomicType):  # pylint: disable=invalid-name
         return res
 
     @staticmethod
-    def to_string(v, **_):  # pylint: disable=C0116
+    def to_string(v: bytes, **_) -> str:  # pylint: disable=C0116
         return binascii.hexlify(v).decode().upper()
 
 
+class WithTrueFalse(TypedDict):
+    true: Sequence[str]
+    false: Sequence[str]
+
+
 @register
-class boolean(anyAtomicType):  # pylint: disable=invalid-name
+class boolean(anyAtomicType):  # noqa: N801
     """
     Maps to `bool`.
 
@@ -259,20 +265,30 @@ class boolean(anyAtomicType):  # pylint: disable=invalid-name
 
     name = 'boolean'
     example = 'false'
+    _default_true = ('true', '1')
+    _default_false = ('false', '0')
 
     @staticmethod
-    def derived_description(datatype: "csvw.Datatype") -> dict:  # pylint: disable=C0116
+    def derived_description(datatype: "csvw.Datatype") -> WithTrueFalse:  # pylint: disable=C0116
         if datatype.format and isinstance(datatype.format, str) and datatype.format.count('|') == 1:
             true, false = [[v] for v in datatype.format.split('|')]
         else:
             if datatype.format and (
                     (not isinstance(datatype.format, str)) or (datatype.format.count('|') != 1)):
                 warnings.warn('Invalid format spec for boolean')
-            true, false = ['true', '1'], ['false', '0']
+            true, false = boolean._default_true, boolean._default_false
         return {'true': true, 'false': false}
 
     @staticmethod
-    def to_python(v, true=('true', '1'), false=('false', '0'), **_):  # pylint: disable=C0116
+    def to_python(
+            v: str | bool,
+            true: Sequence[str] | None = None,
+            false: Sequence[str] | None = None,
+            **_,
+    ) -> bool | None:
+        true = true or boolean._default_true
+        false = false or boolean._default_false
+
         if isinstance(v, bool) or v is None:
             return v
         if v in true:
@@ -282,7 +298,13 @@ class boolean(anyAtomicType):  # pylint: disable=invalid-name
         raise boolean.value_error(v)
 
     @staticmethod
-    def to_string(v, true=('true', '1'), false=('false', '0'), **_):  # pylint: disable=C0116
+    def to_string(
+            v: bool,
+            true: Sequence[str] | None = None,
+            false: Sequence[str] | None = None, **_,
+    ) -> str:
+        true = true or list(boolean._default_true)
+        false = false or list(boolean._default_false)
         return (true if v else false)[0]
 
 
@@ -302,8 +324,15 @@ def with_tz(v, func: Callable[..., datetime.datetime], args: tuple, kw: dict) ->
     return res
 
 
+class WithDatetimeFormat(TypedDict):
+    fmt: str | None
+    tz_marker: str | None
+    regex: re.Pattern[str] | None
+    pattern: str | None
+
+
 @register
-class dateTime(anyAtomicType):  # pylint: disable=invalid-name
+class dateTime(anyAtomicType):  # noqa: N801
     """
     Maps to `datetime.datetime`.
     """
@@ -312,7 +341,7 @@ class dateTime(anyAtomicType):  # pylint: disable=invalid-name
     example = '2018-12-10T20:20:20'
 
     @staticmethod
-    def derived_description(datatype: "csvw.Datatype") -> dict:  # pylint: disable=C0116
+    def derived_description(datatype: "csvw.Datatype") -> WithDatetimeFormat:
         return dt_format_and_regex(datatype.format)
 
     @staticmethod
@@ -346,19 +375,20 @@ class dateTime(anyAtomicType):  # pylint: disable=invalid-name
             if not match:
                 raise ValueError(f'{pattern} -- {v} -- {regex}')  # pragma:
         try:
-            return fromisoformat(v)
+            return datetime.datetime.fromisoformat(v)
         except ValueError:
             return dateTime._parse(v, datetime.datetime, regex, tz_marker=tz_marker)
 
     @staticmethod
     def to_string(v, pattern=None, **_):  # pylint: disable=C0116
         if pattern:
-            return babel.dates.format_datetime(v, tzinfo=v.tzinfo, format=pattern)
+            return babel.dates.format_datetime(
+                v, tzinfo=v.tzinfo, format=pattern, locale='en')
         return v.isoformat()
 
 
 @register
-class _dateTime(dateTime):  # pylint: disable=invalid-name
+class _dateTime(dateTime):  # noqa: N801
     """
     Maps to `datetime.datetime`. Alias for :class:`dateTime`
     """
@@ -366,7 +396,7 @@ class _dateTime(dateTime):  # pylint: disable=invalid-name
 
 
 @register
-class date(dateTime):  # pylint: disable=invalid-name
+class date(dateTime):  # noqa: N801
     """
     Maps to `datetime.datetime` (in order to be able to preserve timezone information).
     """
@@ -374,7 +404,7 @@ class date(dateTime):  # pylint: disable=invalid-name
     example = '2018-12-10'
 
     @staticmethod
-    def derived_description(datatype: "csvw.Datatype") -> dict:  # pylint: disable=C0116
+    def derived_description(datatype: "csvw.Datatype") -> WithDatetimeFormat:
         try:
             return dt_format_and_regex(datatype.format or 'yyyy-MM-dd')
         except ValueError:
@@ -384,8 +414,15 @@ class date(dateTime):  # pylint: disable=invalid-name
     @staticmethod
     def to_python(v,  # pylint: disable=C0116
                   regex=None, tz_marker=None, pattern=None, fmt=None, **_):
+        v = v.strip()
+        if tz_marker:
+            # Offsets may be written as +hh or +hhmm, too, but with_tz only knows +hh:mm.
+            match = regex.match(v)
+            offset = match and re.fullmatch(r' ?([+-][0-9]{2})([0-9]{2})?', v[match.end():])
+            if offset:
+                v = f'{v[:match.end()]}{offset.group(1)}:{offset.group(2) or "00"}'
         return with_tz(
-            v.strip(), dateTime.to_python, [], {'regex': regex, 'fmt': fmt, 'pattern': pattern})
+            v, dateTime.to_python, (), {'regex': regex, 'fmt': fmt, 'pattern': pattern})
 
     @staticmethod
     def to_string(v,   # pylint: disable=C0116,W0221
@@ -395,20 +432,31 @@ class date(dateTime):  # pylint: disable=invalid-name
                   fmt=None,
                   **_):
         if pattern:
+            if getattr(v, 'tzinfo', None):  # format_date would drop the timezone.
+                return babel.dates.format_datetime(
+                    v, tzinfo=v.tzinfo, format=pattern, locale='en')
             return format_date(v, format=pattern, locale='en')
         return dateTime.to_string(v, regex=regex, fmt=fmt, tz_marker=tz_marker, pattern=pattern)
 
 
 @register
-class dateTimeStamp(dateTime):  # pylint: disable=invalid-name
+class dateTimeStamp(dateTime):  # noqa: N801
     """
     Maps to `datetime.datetime`.
     """
     name = 'dateTimeStamp'
-    example = '2018-12-10T20:20:20'
+    example = '2018-12-10T20:20:20Z'
 
     @staticmethod
-    def derived_description(datatype: "csvw.Datatype") -> dict:  # pylint: disable=C0116
+    def to_python(v, regex=None, tz_marker=None, pattern=None, **kw):
+        """Require a timezone on the value as well as in the format."""
+        result = dateTime.to_python(v, regex, tz_marker, pattern, **kw)
+        if result.utcoffset() is None:
+            dateTimeStamp.value_error(v)
+        return result
+
+    @staticmethod
+    def derived_description(datatype: "csvw.Datatype") -> WithDatetimeFormat:
         res = dt_format_and_regex(datatype.format or 'yyyy-MM-ddTHH:mm:ss.SSSSSSXXX')
         if not res['tz_marker']:
             raise ValueError('dateTimeStamp must have timezone marker')
@@ -416,7 +464,7 @@ class dateTimeStamp(dateTime):  # pylint: disable=invalid-name
 
 
 @register
-class _time(dateTime):  # pylint: disable=invalid-name
+class _time(dateTime):  # noqa: N801
     """
     Maps to `datetime.datetime` (in order to be able to preserve timezone information).
     """
@@ -424,27 +472,27 @@ class _time(dateTime):  # pylint: disable=invalid-name
     example = '20:20:20'
 
     @staticmethod
-    def derived_description(datatype: "csvw.Datatype") -> dict:  # pylint: disable=C0116
+    def derived_description(datatype: "csvw.Datatype") -> WithDatetimeFormat:
         return dt_format_and_regex(datatype.format or 'HH:mm:ss', no_date=True)
 
     @staticmethod
-    def to_python(v, regex=None, tz_marker=None, pattern=None, **_):  # pylint: disable=C0116
+    def to_python(v, regex=None, tz_marker=None, pattern=None, **_):
         if pattern and 'x' in pattern.lower():
             return dateutil.parser.parse(f'{datetime.date.today().isoformat()}T{v}')
         assert regex is not None
-        return with_tz(v, dateTime._parse, [datetime.datetime, regex], {'tz_marker': tz_marker})
+        return with_tz(v, dateTime._parse, (datetime.datetime, regex), {'tz_marker': tz_marker})
 
     @staticmethod
     def to_string(v, pattern=None, **_):  # pylint: disable=C0116
-        return babel.dates.format_time(v, tzinfo=v.tzinfo, format=pattern)
+        return babel.dates.format_time(v, tzinfo=v.tzinfo, format=pattern, locale='en')
 
 
 @register
-class duration(anyAtomicType):  # pylint: disable=invalid-name
+class duration(anyAtomicType):  # noqa: N801
     """
     Maps to `datetime.timedelta`.
 
-    .. code-block: python
+    .. code-block:: python
 
         >>> from csvw import Datatype
         >>> dt = Datatype.fromvalue("datetime")
@@ -472,7 +520,7 @@ class duration(anyAtomicType):  # pylint: disable=invalid-name
 
 
 @register
-class dayTimeDuration(duration):  # pylint: disable=invalid-name
+class dayTimeDuration(duration):  # noqa: N801
     """
     Maps to `datetime.timedelta`.
     """
@@ -480,15 +528,57 @@ class dayTimeDuration(duration):  # pylint: disable=invalid-name
 
 
 @register
-class yearMonthDuration(duration):  # pylint: disable=invalid-name
+class yearMonthDuration(duration):  # noqa: N801
     """
     Maps to `datetime.timedelta`.
     """
     name = 'yearMonthDuration'
 
 
+def _validate_number_pattern(
+        name: str,
+        v: str,
+        pattern: str,
+        decimalChar: str | None,  # noqa: N803
+        groupChar: str | None):  # noqa: N803
+    # Translate both at once: a decimal comma must not replace a new group comma.
+    separators = str.maketrans({groupChar or ',': ',', decimalChar or '.': '.'})
+    if not NumberPattern(pattern).is_valid(v.translate(separators)):
+        raise ValueError(f'Invalid value "{v}" for {name} with pattern "{pattern}"')
+
+
+def _strip_number_format(
+        v: str,
+        pattern: str | None,
+        decimalChar: str | None,  # noqa: N803
+        groupChar: str | None,  # noqa: N803
+) -> tuple[str, _decimal.Decimal | int]:
+    """
+    Remove group separators and percent or per-mille signs, and turn the decimal separator into ".".
+
+    :return: The plain number as `str` and the factor to multiply it with.
+    """
+    if groupChar is None and pattern and ',' in pattern:
+        groupChar = ','  # noqa: N806
+    if groupChar:
+        v = v.replace(groupChar, '')
+    if decimalChar and decimalChar != '.':
+        v = v.replace(decimalChar, '.')
+    for c, factor in [('%', _decimal.Decimal('0.01')), ('‰', _decimal.Decimal('0.001'))]:
+        if c in v:
+            return v.replace(c, ''), factor
+    return v, 1
+
+
+def _format_number_pattern(v, pattern, decimalChar, groupChar) -> str:  # noqa: N803
+    # Babel rounds with the current context, the default precision is too low for large floats.
+    with _decimal.localcontext(_decimal.Context(prec=400)):
+        v = babel.numbers.format_decimal(v, pattern, 'en')
+    return v.translate(str.maketrans({',': groupChar or ',', '.': decimalChar or '.'}))
+
+
 @register
-class decimal(anyAtomicType):  # pylint: disable=invalid-name
+class decimal(anyAtomicType):  # noqa: N801
     """
     Maps to `decimal.Decimal`.
 
@@ -524,12 +614,12 @@ class decimal(anyAtomicType):  # pylint: disable=invalid-name
     minmax = True
     example = '5'
 
-    _special = {
+    _special: ClassVar[dict[str, str]] = {
         'INF': 'Infinity',
         '-INF': '-Infinity',
         'NaN': 'NaN',
     }
-    _reverse_special = {v: k for k, v in _special.items()}
+    _reverse_special: ClassVar[dict[str, str]] = {v: k for k, v in _special.items()}
 
     @staticmethod
     def derived_description(datatype: "csvw.Datatype") -> dict:  # pylint: disable=C0116
@@ -539,37 +629,28 @@ class decimal(anyAtomicType):  # pylint: disable=invalid-name
         return {}
 
     @staticmethod
-    def to_python(v, pattern=None, decimalChar=None, groupChar=None):  # pylint: disable=C0116,W0221
+    def _get_pattern_decimal_group(kw):
+        return (kw.get(n) for n in ('pattern', 'decimalChar', 'groupChar'))
+
+    @staticmethod
+    def to_python(v: str, **kw):
+        pattern, decimalChar, groupChar = decimal._get_pattern_decimal_group(kw)  # noqa: N806
         if any((
             isinstance(v, str) and 'e' in v.lower(),
-            isinstance(v, str) and  # noqa: W504
+            isinstance(v, str) and
             re.search(f"{re.escape(groupChar or ',')}{re.escape(groupChar or ',')}+", v),
         )):
             raise ValueError('Invalid value for decimal')
 
-        if groupChar is None and pattern and ',' in pattern:
-            groupChar = ','
-        if decimalChar is None and pattern and '.' in pattern:
-            decimalChar = '.'
-        if pattern and not NumberPattern(pattern).is_valid(
-                v.replace(groupChar or ',', ',').replace(decimalChar or '.', '.')):
-            raise ValueError(f'Invalid value "{v}" for decimal with pattern "{pattern}"')
+        if pattern:
+            _validate_number_pattern('decimal', v, pattern, decimalChar, groupChar)
 
         factor = 1
         if isinstance(v, str):
             if v in decimal._special:
                 warnings.warn('Invalid special value for decimal')
                 return _decimal.Decimal(decimal._special[v])
-            if groupChar:
-                v = v.replace(groupChar, '')
-            if decimalChar and decimalChar != '.':
-                v = v.replace(decimalChar, '.')
-            for c, factor in [('%', _decimal.Decimal('0.01')), ('‰', _decimal.Decimal('0.001'))]:
-                if c in v:
-                    v = v.replace(c, '')
-                    break
-            else:
-                factor = 1
+            v, factor = _strip_number_format(v, pattern, decimalChar, groupChar)
         try:
             return _decimal.Decimal(v) * factor
         except (TypeError, _decimal.InvalidOperation):
@@ -577,41 +658,37 @@ class decimal(anyAtomicType):  # pylint: disable=invalid-name
         return None  # pragma: no cover
 
     @staticmethod
-    def to_string(v, pattern=None, decimalChar=None, groupChar=None):  # pylint: disable=C0116,W0221
+    def to_string(v: Any, **kw):
+        pattern, decimalChar, groupChar = decimal._get_pattern_decimal_group(kw)  # noqa: N806
         if f'{v}' in decimal._reverse_special:
             return decimal._reverse_special[f'{v}']
 
         if pattern:
-            v = babel.numbers.format_decimal(v, pattern, 'en')
-            if decimalChar:
-                v = v.replace('.', decimalChar)
-            if groupChar:
-                v = v.replace(',', groupChar)
-            return v
+            return _format_number_pattern(v, pattern, decimalChar, groupChar)
 
         fmt = '{}' if groupChar is None else '{:,}'
         v = fmt.format(v)
         if 'e' in v.lower():  # detect scientific notation
-            return format(_decimal.Decimal(v), 'f')
+            v = format(_decimal.Decimal(v), 'f' if groupChar is None else ',f')
 
         if groupChar or decimalChar:
             def repl(m):
                 if m.group('c') == ',':
                     return groupChar
                 if m.group('c') == '.':
-                    return decimalChar
+                    return decimalChar or '.'
                 raise ValueError(m.group('c'))  # pragma: no cover
             v = re.sub(r"(?P<c>[,.])", repl, v)
         return v
 
 
 @register
-class integer(decimal):  # pylint: disable=invalid-name
+class integer(decimal):  # noqa: N801
     """
     Maps to `int`.
     """
     name = 'integer'
-    range: Optional[tuple[int, int]] = None
+    range: tuple[int | float, int | float] | None = None
 
     @classmethod
     def to_python(cls, v, **kw):  # pylint: disable=C0116,W0221
@@ -627,7 +704,7 @@ class integer(decimal):  # pylint: disable=invalid-name
 
 
 @register
-class _int(integer):  # pylint: disable=invalid-name
+class _int(integer):  # noqa: N801
     """
     Maps to `int`. Alias for :class:`integer`.
     """
@@ -635,7 +712,7 @@ class _int(integer):  # pylint: disable=invalid-name
 
 
 @register
-class unsignedInt(integer):  # pylint: disable=invalid-name
+class unsignedInt(integer):  # noqa: N801
     """
     Maps to `int`.
 
@@ -654,7 +731,7 @@ class unsignedInt(integer):  # pylint: disable=invalid-name
 
 
 @register
-class unsignedShort(integer):  # pylint: disable=invalid-name
+class unsignedShort(integer):  # noqa: N801
     """
     Maps to `int`.
 
@@ -673,7 +750,7 @@ class unsignedShort(integer):  # pylint: disable=invalid-name
 
 
 @register
-class unsignedLong(integer):  # pylint: disable=invalid-name
+class unsignedLong(integer):  # noqa: N801
     """
     Maps to `int`.
 
@@ -692,7 +769,7 @@ class unsignedLong(integer):  # pylint: disable=invalid-name
 
 
 @register
-class unsignedByte(integer):  # pylint: disable=invalid-name
+class unsignedByte(integer):  # noqa: N801
     """
     Maps to `int`.
 
@@ -714,7 +791,7 @@ class unsignedByte(integer):  # pylint: disable=invalid-name
 
 
 @register
-class short(integer):  # pylint: disable=invalid-name
+class short(integer):  # noqa: N801
     """
     Maps to `int`.
 
@@ -733,7 +810,7 @@ class short(integer):  # pylint: disable=invalid-name
 
 
 @register
-class long(integer):  # pylint: disable=invalid-name
+class long(integer):  # noqa: N801
     """
     Maps to `int`.
 
@@ -753,7 +830,7 @@ class long(integer):  # pylint: disable=invalid-name
 
 
 @register
-class byte(integer):  # pylint: disable=invalid-name
+class byte(integer):  # noqa: N801
     """
     Maps to `int`.
 
@@ -773,7 +850,7 @@ class byte(integer):  # pylint: disable=invalid-name
 
 
 @register
-class nonNegativeInteger(integer):  # pylint: disable=invalid-name
+class nonNegativeInteger(integer):  # noqa: N801
     """
     Maps to `int`.
     """
@@ -782,7 +859,7 @@ class nonNegativeInteger(integer):  # pylint: disable=invalid-name
 
 
 @register
-class positiveInteger(integer):  # pylint: disable=invalid-name
+class positiveInteger(integer):  # noqa: N801
     """
     Maps to `int`.
     """
@@ -791,7 +868,7 @@ class positiveInteger(integer):  # pylint: disable=invalid-name
 
 
 @register
-class nonPositiveInteger(integer):  # pylint: disable=invalid-name
+class nonPositiveInteger(integer):  # noqa: N801
     """
     Maps to `int`.
     """
@@ -801,7 +878,7 @@ class nonPositiveInteger(integer):  # pylint: disable=invalid-name
 
 
 @register
-class negativeInteger(integer):  # pylint: disable=invalid-name
+class negativeInteger(integer):  # noqa: N801
     """
     Maps to `int`.
     """
@@ -811,7 +888,7 @@ class negativeInteger(integer):  # pylint: disable=invalid-name
 
 
 @register
-class _float(anyAtomicType):  # pylint: disable=invalid-name
+class _float(anyAtomicType):  # noqa: N801
     """
     Maps to `float`.
 
@@ -834,22 +911,34 @@ class _float(anyAtomicType):  # pylint: disable=invalid-name
         return {}
 
     @staticmethod
-    def to_python(v, pattern=None, **_):  # pylint: disable=R1710
-        if pattern and not NumberPattern(pattern).is_valid(v):
-            raise ValueError(f'Invalid value "{v}" for number with pattern "{pattern}"')
+    def to_python(  # pylint: disable=R1710,W0221
+            v, pattern=None, decimalChar=None, groupChar=None, **_):  # noqa: N803
+        if pattern:
+            _validate_number_pattern('number', v, pattern, decimalChar, groupChar)
 
         try:
+            if isinstance(v, str):
+                v, factor = _strip_number_format(v, pattern, decimalChar, groupChar)
+                if factor != 1:
+                    v = _decimal.Decimal(v) * factor
             return float(v)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, _decimal.InvalidOperation):
             _float.value_error(v)
 
     @staticmethod
-    def to_string(v, **_):  # pylint: disable=C0116
-        return f'{v}'
+    def to_string(  # pylint: disable=C0116,W0221
+            v, pattern=None, decimalChar=None, groupChar=None, **_):  # noqa: N803
+        if not (pattern or decimalChar or groupChar) or not math.isfinite(float(v)):
+            return f'{v}'
+        if isinstance(v, str):
+            v = float(v)  # pragma: no cover
+        if pattern:
+            return _format_number_pattern(v, pattern, decimalChar, groupChar)
+        return f'{v:,}'.translate(str.maketrans({',': groupChar or '', '.': decimalChar or '.'}))
 
 
 @register
-class number(_float):  # pylint: disable=invalid-name
+class number(_float):  # noqa: N801
     """
     Maps to `float`.
     """
@@ -857,7 +946,7 @@ class number(_float):  # pylint: disable=invalid-name
 
 
 @register
-class double(_float):  # pylint: disable=invalid-name
+class double(_float):  # noqa: N801
     """
     Maps to `float`.
     """
@@ -865,7 +954,7 @@ class double(_float):  # pylint: disable=invalid-name
 
 
 @register
-class normalizedString(string):  # pylint: disable=invalid-name
+class normalizedString(string):  # noqa: N801
     """
     Maps to `str`.
 
@@ -888,7 +977,7 @@ class normalizedString(string):  # pylint: disable=invalid-name
             for c in '\r\n\t':
                 v = v.replace(c, ' ')
             v = v.strip()
-        return string.to_python(v, '')
+        return string.to_python(v)
 
 
 @register
@@ -900,7 +989,7 @@ class QName(string):
 
 
 @register
-class gDay(string):  # pylint: disable=invalid-name
+class gDay(string):  # noqa: N801
     """
     Maps to `str`.
     """
@@ -908,7 +997,7 @@ class gDay(string):  # pylint: disable=invalid-name
 
 
 @register
-class gMonth(string):  # pylint: disable=invalid-name
+class gMonth(string):  # noqa: N801
     """
     Maps to `str`.
     """
@@ -916,7 +1005,7 @@ class gMonth(string):  # pylint: disable=invalid-name
 
 
 @register
-class gMonthDay(string):  # pylint: disable=invalid-name
+class gMonthDay(string):  # noqa: N801
     """
     Maps to `str`.
     """
@@ -924,7 +1013,7 @@ class gMonthDay(string):  # pylint: disable=invalid-name
 
 
 @register
-class gYear(string):  # pylint: disable=invalid-name
+class gYear(string):  # noqa: N801
     """
     Maps to `str`.
     """
@@ -932,7 +1021,7 @@ class gYear(string):  # pylint: disable=invalid-name
 
 
 @register
-class gYearMonth(string):  # pylint: disable=invalid-name
+class gYearMonth(string):  # noqa: N801
     """
     Maps to `str`.
     """
@@ -940,7 +1029,7 @@ class gYearMonth(string):  # pylint: disable=invalid-name
 
 
 @register
-class xml(string):  # pylint: disable=invalid-name
+class xml(string):  # noqa: N801
     """
     Maps to `str`.
     """
@@ -948,15 +1037,19 @@ class xml(string):  # pylint: disable=invalid-name
 
 
 @register
-class html(string):  # pylint: disable=invalid-name
+class html(string):  # noqa: N801
     """
     Maps to `str`.
     """
     name = 'html'
 
 
+class WithSchema(TypedDict):
+    schema: NotRequired[dict]
+
+
 @register
-class json(string):  # pylint: disable=invalid-name
+class json(string):  # noqa: N801
     """
     Maps to `str`, `list` or `dict`, i.e. to the result of `json.loads`.
 
@@ -993,7 +1086,7 @@ class json(string):  # pylint: disable=invalid-name
     example = '{"a": [1,2]}'
 
     @staticmethod
-    def derived_description(datatype: "csvw.Datatype") -> dict:
+    def derived_description(datatype: "csvw.Datatype") -> WithSchema:
         if datatype.format:
             try:
                 schema = _json.loads(datatype.format)
@@ -1020,7 +1113,7 @@ class json(string):  # pylint: disable=invalid-name
         return res
 
     @staticmethod
-    def to_string(v, **_):
+    def to_string(v, **_) -> str:
         return _json.dumps(v)
 
 
@@ -1031,7 +1124,10 @@ def _get_sep(dfmt, options):
     return None
 
 
-def dt_format_and_regex(fmt, no_date=False):
+def dt_format_and_regex(
+        fmt: str | dict[str, str] | None,
+        no_date: bool = False,
+) -> WithDatetimeFormat:
     """
 
     .. seealso:: http://w3c.github.io/csvw/syntax/#formats-for-dates-and-times
@@ -1042,11 +1138,11 @@ def dt_format_and_regex(fmt, no_date=False):
     if isinstance(fmt, dict) and list(fmt.keys()) == ['pattern']:
         fmt = fmt['pattern']
 
-    pattern = fmt
+    pattern: str = fmt
 
     # First, we strip off an optional timezone marker:
     tz_marker = None
-    match = re.search('(?P<marker> ?[xX]{1,3})$', fmt)
+    match = re.search('(?P<marker> ?[xX]{1,3})$', pattern)
     if match:
         tz_marker = match.group('marker')
         if len(set(tz_marker.strip())) != 1:  # mixing x and X is not allowed!
@@ -1141,9 +1237,9 @@ def _get_regex_and_format(dfmt, tfmt, dt_sep, msecs):
     # Fractions of seconds are a bit of a problem, because datetime objects only offer
     # microseconds.
     if msecs:
-        format += '.{microsecond:.%s}' % msecs
-        regex += r'(\.(?P<microsecond>[0-9]{1,%s})(?![0-9]))?' % msecs
-        regex += r'(\.(?P<extramicroseconds>[0-9]{%s,})(?![0-9]))?' % (msecs + 1,)
+        format += f'.{{microsecond:.{msecs}}}'
+        regex += rf'(\.(?P<microsecond>[0-9]{{1,{msecs}}})(?![0-9]))?'
+        regex += rf'(\.(?P<extramicroseconds>[0-9]{{{msecs + 1},}})(?![0-9]))?'
     return regex, format
 
 
@@ -1161,7 +1257,7 @@ class NumberPattern:
 
     .. seealso:: `<https://www.unicode.org/reports/tr35/tr35-numbers.html#Number_Format_Patterns>`_
     """
-    def __init__(self, pattern):
+    def __init__(self, pattern: str):
         assert pattern.count(';') <= 1
         self.positive, _, self.negative = pattern.partition(';')
         if not self.negative:
@@ -1185,7 +1281,7 @@ class NumberPattern:
         secondary grouping characters.
         """
         comps = self.positive.split('.')[0].split(',')
-        if len(comps) > 2:
+        if len(comps) > 2:  # noqa: PLR2004
             return comps[1].count('#') + comps[1].count('0')
         return self.primary_grouping_size
 
@@ -1236,24 +1332,6 @@ class NumberPattern:
                 break
         return i
 
-    @staticmethod
-    def _get_significant(groups):
-        significant, leadingzero, skip = [], False, True
-
-        for c in ''.join(groups):
-            if c in ['+', '-', '%',  # fixme: permil  # pylint: disable=fixme
-                     ]:
-                continue
-            if c == '0' and skip:
-                leadingzero = True
-                continue
-            if c != '0':
-                skip = False
-            significant.append(c)
-        if not significant and leadingzero:
-            significant = ['0']
-        return significant
-
     def is_valid(self, s: str) -> bool:
         """Validates a string representing a number against the pattern."""
         def digits(ss):
@@ -1262,12 +1340,13 @@ class NumberPattern:
         integral_part, _, decimal_part = s.partition('.')
         decimal_part, _, _ = decimal_part.lower().partition('e')
         groups = integral_part.split(',')
-        significant = self._get_significant(groups)
+        # Leading zeros count: "005" has the three digits required by the pattern "000".
+        integral_digits = [c for c in ''.join(groups) if c not in '+-%‰']
 
         if any((
             all((
                 self.min_digits_before_decimal_point,
-                len(significant) < self.min_digits_before_decimal_point)),
+                len(integral_digits) < self.min_digits_before_decimal_point)),
             all((
                 self.primary_grouping_size,
                 groups,
@@ -1298,8 +1377,7 @@ class NumberPattern:
                 if i == 0:
                     if len(digits(group)) > self.secondary_grouping_size:
                         return False
-                else:
-                    if len(digits(group)) != self.secondary_grouping_size:
-                        return False
+                elif len(digits(group)) != self.secondary_grouping_size:
+                      return False
 
         return True

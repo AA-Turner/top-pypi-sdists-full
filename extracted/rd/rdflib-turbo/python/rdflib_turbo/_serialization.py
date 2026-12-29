@@ -4,10 +4,10 @@ from rdflib import plugin
 from rdflib.plugins.serializers.nt import NT11Serializer, NTSerializer
 from rdflib.serializer import Serializer
 
-from . import _rdfxml, _turtle
+from . import _jsonld, _rdfxml, _turtle
 from ._reads import encode_graph
 
-_PERMITTED = {**_turtle.PERMITTED, **_rdfxml.PERMITTED}
+_PERMITTED = {**_turtle.PERMITTED, **_rdfxml.PERMITTED, **_jsonld.PERMITTED}
 
 
 def permitted_format(graph, destination, format):
@@ -29,10 +29,12 @@ def permitted_format(graph, destination, format):
 class GraphSerialization:
     def serialize(self, destination=None, format="turtle", base=None, encoding=None, **args):
         # Import after graph construction to keep its facade/mixin dependency acyclic.
+        from ._formulas import holds_formulas
         from .graph import Graph
 
         if (
             type(self) is Graph
+            and not holds_formulas(self)
             and destination is None
             and format in ("nt", "nt11", "ntriples")
             and base is None

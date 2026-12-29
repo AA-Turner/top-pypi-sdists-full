@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: httpxthrottlecache
-Version: 0.7.0
+Version: 0.7.1
 Summary: Rate Limiting and Caching HTTPX Client
 Project-URL: Homepage, https://github.com/paultiq/httpxthrottlecache
 Project-URL: Repository, https://github.com/paultiq/httpxthrottlecache
@@ -20,7 +20,7 @@ Requires-Dist: aiofiles>=24.1.0
 Requires-Dist: filelock>=3.18.0
 Requires-Dist: pyrate-limiter>=4.0.0
 Provides-Extra: httpx
-Requires-Dist: httpx==0.28.1; extra == 'httpx'
+Requires-Dist: httpx>=0.28.1; extra == 'httpx'
 Provides-Extra: httpx2
 Requires-Dist: httpx2>=2.3.0; extra == 'httpx2'
 Provides-Extra: primp

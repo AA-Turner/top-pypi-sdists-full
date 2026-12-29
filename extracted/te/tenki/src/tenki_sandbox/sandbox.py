@@ -13,6 +13,7 @@ from typing import Sequence
 from . import _storage, constants
 from ._convert import exposed_port, sandbox_info
 from ._pb import pb
+from .constants import DEFAULT_UPLOAD_IDLE_TIMEOUT, DEFAULT_UPLOAD_RETRIES
 from ._time import duration, seconds
 from .data_plane import (
     DataPlaneCredentialManager,
@@ -30,6 +31,7 @@ from .errors import (
     ResumeFailedError,
     ResumeWaitCancelledError,
     ResumeWaitTimeoutError,
+    VolumeDetachWaitTimeoutError,
     SessionNotFoundError,
     UnavailableError,
     WaitReadyFailedError,
@@ -122,7 +124,7 @@ class Sandbox:
         self._apply_data_plane_response(
             data_plane_endpoint, data_plane_credential, data_plane_route_status
         )
-        self.fs = SandboxFS(_SessionRPC(self), info.id, self._require_file_user)
+        self.fs = SandboxFS(_SessionRPC(self), info.id, self._require_file_user, sandbox=self)
         self.git = SandboxGit(self)
 
     @property
@@ -383,6 +385,8 @@ class Sandbox:
         base_url: str | None = None,
         gateway_url: str | None = None,
         timeout: float | None = None,
+        upload_idle_timeout: float = DEFAULT_UPLOAD_IDLE_TIMEOUT,
+        upload_retries: int = DEFAULT_UPLOAD_RETRIES,
         warning_handler: WarningHandler | None = default_warning_handler,
         workspace_id: str | None = None,
         name: str | None = None,
@@ -446,6 +450,8 @@ class Sandbox:
             base_url=base_url,
             gateway_url=gateway_url,
             timeout=timeout,
+            upload_idle_timeout=upload_idle_timeout,
+            upload_retries=upload_retries,
             warning_handler=warning_handler,
         )
         try:
@@ -1128,7 +1134,10 @@ class Sandbox:
     ) -> None:
         """``force`` unplugs an attached volume the guest cannot unmount (writes the guest has
         not flushed are lost). It never releases a ``SYNC_PENDING`` attachment; wait for sync
-        back to finish or request operator recovery."""
+        back to finish or request operator recovery.
+
+        Raises ``VolumeDetachWaitTimeoutError``, a ``TimeoutError``, when the detach has not
+        finished after ``wait`` seconds. ``wait=0`` returns as soon as the detach is accepted."""
         try:
             self._client._rpc.detach_volume(
                 pb.DetachVolumeRequest(
@@ -1139,11 +1148,17 @@ class Sandbox:
             raise map_rpc_error(err) from err
 
         deadline = time.monotonic() + wait
-        while wait > 0 and time.monotonic() < deadline:
+        while wait > 0:
             self.refresh()
             if self._is_volume_detached(volume_id):
                 return
-            time.sleep(0.5)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise VolumeDetachWaitTimeoutError(
+                    f"timeout waiting for volume {volume_id} to detach from sandbox {self.id}; "
+                    "the detach is still in progress, call refresh() to see when it finishes"
+                )
+            time.sleep(min(0.5, remaining))
         mounts = tuple(
             mount for mount in self._info.volume_mounts if mount.volume_id != volume_id
         )

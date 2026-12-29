@@ -387,6 +387,37 @@ def convert(
     licence_confirmed: Confirmation = False,
     confirmed_by: str | None = None,
 ) -> ConversionOutcome:
+    """:func:`convert_here`, in a new Python process where it runs the peer's code
+    (:func:`~tracebloc.convert.isolated.runs_code`)."""
+    from tracebloc.convert import isolated
+
+    if families is None and isolated.runs_code(model):
+        return isolated.convert_path(
+            model,
+            task=task,
+            out_dir=out_dir,
+            licence_confirmed=licence_confirmed,
+            confirmed_by=confirmed_by,
+        )
+    return convert_here(
+        model,
+        task=task,
+        out_dir=out_dir,
+        families=families,
+        licence_confirmed=licence_confirmed,
+        confirmed_by=confirmed_by,
+    )
+
+
+def convert_here(
+    model: Any,
+    *,
+    task: UseCaseTask | None = None,
+    out_dir: str | os.PathLike[str] | None = None,
+    families: Sequence[Family] | None = None,
+    licence_confirmed: Confirmation = False,
+    confirmed_by: str | None = None,
+) -> ConversionOutcome:
     """Run the conversion order on ``model``: a path (``str`` or ``Path``) or a live object.
 
     ``task`` is the use case's; without it the head the model declares is the

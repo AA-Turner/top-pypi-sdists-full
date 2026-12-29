@@ -13,10 +13,9 @@ from shipmill import cli
 from shipmill.commands import MOVED, items_show
 from shipmill.commands.item_read import ReadSettings
 from shipmill.domain.errors import ShipmillError
-from shipmill.domain.reference import ItemRef
+from shipmill.domain.gate.launchd_job import label
 from shipmill.forge.repo_gh import RepoGh
 from shipmill.host import checkout as checkout_store
-from shipmill.launchd import label
 from shipmill.ops.item_answer import Limits
 from shipmill.policy import Invalid
 from shipmill.policy.triage_settings import TriageSettings
@@ -83,7 +82,7 @@ from shipmill.store.gates import app_login
 home = Path({str(home)!r})
 assert app_login({REPO!r}, {APP_ID}, home, "darwin", lambda app_id, key: key.name) == "app-7.pem"
 gate_record(home, {REPO!r}, True)
-old = ("shipmill.commands.gate", "shipmill.reconcile.walk", "shipmill.status", "shipmill.cli")
+old = ("shipmill.commands.gate", "shipmill.reconcile.walk", "shipmill.commands.status", "shipmill.cli")
 print(*(m for m in old if m in sys.modules))
 """
     found = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
@@ -159,15 +158,6 @@ def test_a_checkout_that_cant_be_read_is_refused(tmp_path_factory: pytest.TempPa
         checkout_store.top(bare / "none")
     with pytest.raises(ShipmillError, match="is not a git checkout"):
         checkout_store.top(bare)
-
-
-def test_an_old_reads_own_exit_is_a_refusal() -> None:
-    """The triage read and intake say a failed read on stderr and exit; the command still answers"""
-    with (
-        pytest.raises(ShipmillError, match=r"acme/widget#4 can't be read"),
-        items_show.old_failures(ItemRef(REPO, ISSUE)),
-    ):
-        raise SystemExit(2)
 
 
 @pytest.mark.parametrize(

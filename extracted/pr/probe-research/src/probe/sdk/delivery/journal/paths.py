@@ -564,9 +564,10 @@ class QueueDiscoveryMixin:
         import tempfile
 
         probe_dir = self.ops_dir
-        while not probe_dir.exists() and probe_dir.parent != probe_dir:
-            probe_dir = probe_dir.parent
         try:
+            # Inside: `exists` raises for a folder this process may not look into (EACCES, ESTALE; before Python 3.14).
+            while not probe_dir.exists() and probe_dir.parent != probe_dir:
+                probe_dir = probe_dir.parent
             with tempfile.TemporaryFile(dir=probe_dir, prefix=".probe-usable-") as handle:
                 try:
                     oscompat.flock(handle.fileno(), oscompat.LOCK_EX | oscompat.LOCK_NB)

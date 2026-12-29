@@ -19,8 +19,8 @@ REWRITES = {
         "from ...compat import StrEnum\n": "from probe.foundation.compat.compat import StrEnum\n",
         "from ..command import CommandKind\n": "from probe.generated.records import CommandKind\n",
         "from ..artifact import Artifact\n": "from probe.generated.records import Artifact\n",
-        "from ...text import keep_text_end, measure_text_bytes\n":
-            "from probe.generated.text import keep_text_end, measure_text_bytes\n",
+        "from ...text import keep_text_end, measure_text_bytes, to_valid_text\n":
+            "from probe.generated.text import keep_text_end, measure_text_bytes, to_valid_text\n",
         "from ...text import keep_text_end\n": "from probe.generated.text import keep_text_end\n",
     },
     1: {

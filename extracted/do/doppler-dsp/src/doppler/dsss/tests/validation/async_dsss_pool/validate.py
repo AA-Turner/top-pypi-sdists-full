@@ -36,6 +36,7 @@ its C test.
 from __future__ import annotations
 
 import csv
+import math
 import os
 import statistics
 import subprocess
@@ -45,8 +46,8 @@ from typing import Union
 
 import numpy as np
 
-from doppler.ccsds import ccsds415_chip_rate
-from doppler.dsss import Ccsds415Pool
+from doppler.ccsds import ccsds415_chip_rate, ccsds415_point
+from doppler.dsss import AsyncDsssPool, Ccsds415Pool
 from doppler.tests._repo import build_dir, exe, repo_root
 from doppler.tests._validation_common import (
     Report,
@@ -79,7 +80,8 @@ RECORD = ("forced", "second", "alone")
 #: a property of the pool (doppler#3409: another architecture flips some
 #: FORCED endings, and every limit holds on both).
 RECORD_BOX = (
-    "x86_64 (AMD Ryzen AI 9 465), GCC 16.2.1, Release, DOPPLER_NATIVE off"
+    "x86_64 (Intel Core Ultra X7 358H), GCC 15.2.0, Release, "
+    "DOPPLER_NATIVE off"
 )
 
 #: The harness's image tolerance, Hz (`GH_IMAGE_TOL_HZ`): the ghost rule's
@@ -99,7 +101,7 @@ EPS_MIN_N = 299
 DRAWS = 20
 CARRIERS_GHZ = (2.2, 2.8)
 FORCED_K = (-2, -1, 0, 1, 2)
-SECOND_DBHZ = (38.8, 42.0, 44.0, 46.0, 50.0)
+SECOND_DBHZ = (38.8, 42.0, 44.0, 46.0, 50.0, 56.0, 60.0, 64.0, 70.0)
 #: --check's SECOND levels (2.8 GHz, one draw each).
 CHECK_DBHZ = (38.8, 50.0)
 
@@ -278,8 +280,9 @@ CLAIMS = [
         "—",
     ),
     (
-        "the lost are reset to idle; with `reacquire` a receiver releases "
-        "itself and is never lost",
+        "a receiver whose release rule fired is idle and counted in "
+        "`released_lost`, whether it let go by itself (`reacquire`) or the "
+        "controller reset a lost one",
         "`_test_lost_is_released`, `_test_reacquire_releases_itself`",
         "—",
     ),
@@ -361,6 +364,19 @@ CLAIMS = [
         "2.4",
     ),
     (
+        "Ccsds415Pool's receivers settle the half turn of the carrier lock "
+        "from the frame's code-only window; status().polarity_known says "
+        "from when",
+        "`_test_the_ccsds415_pool_finds_the_sign`",
+        "2.4",
+    ),
+    (
+        "Ccsds415Pool's receivers let go on the symbol lock alone, whatever "
+        "the code flag says",
+        "`_test_a_415_pool_lets_go_with_the_code_flag_up`",
+        "2.4",
+    ),
+    (
         "reset(): receivers idle, exclusions, clock, counts, search "
         "periods and ghost history to 0",
         "`_test_reset_and_threads`, `_test_reset_and_restore_edges`",
@@ -394,6 +410,13 @@ CLAIMS = [
         "producer, whole or nothing, names survive a controller reset",
         "`_test_reset_and_threads`, `_test_telemetry_one_producer`, "
         "`_test_search_restarts_and_names_survive`",
+        "—",
+    ),
+    (
+        "a telemetry record is on the pushed sample its event closed on, "
+        "however the input is cut, with the pushes numbered by "
+        "dp_tlm_set_now() too, and through a restore",
+        "`_test_telemetry_a_record_keeps_its_sample`",
         "—",
     ),
     (
@@ -459,7 +482,7 @@ def section_forced(rows: Rows) -> None:
         "A 60 dB-Hz emitter A; once receiver 0 tracks it with code lock, "
         "receiver 1 is seeded by hand on A's 167-chip Gold sidelobe and on "
         "A's carrier plus k image spacings, then run 10 s with "
-        "`lost_confirm_s` 2.0. Each draw ends released by the ghost rule, "
+        "`fade_hold_s` 2.0. Each draw ends released by the ghost rule, "
         "freed by the loss release, or held. `on an image` counts the "
         "draws whose ghost ended a whole nonzero number of spacings off A "
         "(within the harness's 40 Hz), where the rule can act; the fine "
@@ -514,6 +537,32 @@ def section_forced(rows: Rows) -> None:
     R.md()
 
 
+def _found_by_the_pool(rows: Rows) -> str:
+    """Say which of the SECOND arm's weak emitters the pool's own search
+    took, and which were given to a receiver by hand."""
+    by_db: dict[float, Rows] = {}
+    for r in _scored(rows):
+        by_db.setdefault(70.0 - float(r["b_dbhz"]), []).append(r)
+    found = {db: sum(int(r["by_pool"]) for r in c) for db, c in by_db.items()}
+    every = max(
+        (
+            db
+            for db in by_db
+            if all(found[d] == len(c) for d, c in by_db.items() if d <= db)
+        ),
+        default=None,
+    )
+    twenty = f"{found[20.0]} of {len(by_db[20.0])}"
+    out = (
+        f"at 20 dB below the strong one the pool's own search found "
+        f"{twenty}, and the other receivers were seeded on the weak one by "
+        f"hand"
+    )
+    if every is not None:
+        out += f"; up to {every:.0f} dB below, the pool found every one itself"
+    return out
+
+
 def section_second(rows: Rows) -> None:
     R.md(
         "### 2.2 A distinct emitter on a strong one's carrier (harness "
@@ -529,20 +578,33 @@ def section_second(rows: Rows) -> None:
         "the stronger B is. `if k = 0 were admitted` runs the ghost rule's "
         "same tests on the same rings with k = 0 allowed "
         "(`dp__async_dsss_pool_ghost_of_any_k()`): the cost of the choice "
-        "the header declares. B's error rate is against its own payload "
-        "while both tracked, read by the harness's own best-lag meter (one "
-        "lag and one sign over the run, a declared deviation from the "
-        "shipped `dp_ber_sync()`, #3396): a run with a slip reads high, so "
+        "the header declares. B's error rate is against its own payload, "
+        "over the symbols a caller may use: receiver 1's `locked` and "
+        "`polarity_known` both 1, with the sign they came with. `before` is "
+        "the median count of symbols that came sooner. The two frames start "
+        "together, so A's code-only opening covers B's. The harness's own "
+        "best-lag meter reads it (one lag over the run, a declared deviation "
+        "from the shipped `dp_ber_sync()`, #3396): a run with a slip reads "
+        "high, so "
         "a count near the line may move under the shipped meter, not "
         "re-measured here. `decodes` counts "
         "the draws under "
-        f"{DECODES:.0e}. Held is not decoding: A shares B's code and "
+        f"{DECODES:.0e}. `with a rate` counts the draws with symbols enough "
+        "to have one; the median is over all of them, a draw with no rate "
+        "counted as the worst, and `none` where that is the middle. Held is "
+        "not decoding: A shares B's code and "
         "carrier, and A's data flips inside most code periods, so A leaks "
         "into B's despread at about 1/1023 of its power at any lag. At 31 "
         "dB below A, B is held and decodes nothing; with A at 48.8 dB-Hz "
         "instead, 10 dB above, the same seed-1 draw at 38.8 dB-Hz decodes "
         "at 0.019 with code lock throughout (a one-off build, not this "
         "record)."
+    )
+    R.md()
+    found = _found_by_the_pool(rows)
+    R.md(
+        f"**`decodes` is not `found`:** {found}. A decoding count says what "
+        f"a receiver does once it has been given the weak emitter."
     )
     R.md()
     out = []
@@ -555,7 +617,17 @@ def section_second(rows: Rows) -> None:
             ]
             sc = _scored(cell)
             n = len(sc)
-            ber = [float(r["b_ber"]) for r in sc if r["b_ber"] == r["b_ber"]]
+            ber = [float(r["b_ber"]) for r in sc]
+            rated = sum(math.isfinite(v) for v in ber)
+            # A draw with too few usable symbols has no rate: a failed one.
+            mid = (
+                statistics.median(
+                    v if math.isfinite(v) else math.inf for v in ber
+                )
+                if ber
+                else math.inf
+            )
+            before = [float(r["b_before"]) for r in sc]
             out.append(
                 [
                     f"{fc:.1f}",
@@ -565,7 +637,9 @@ def section_second(rows: Rows) -> None:
                     _rate(sum(int(r["any_k"]) for r in sc), n),
                     _rate(sum(int(r["by_pool"]) for r in sc), n),
                     _rate(sum(_decodes(r) for r in sc), n),
-                    f"{statistics.median(ber):.1e}" if ber else "—",
+                    f"{rated} of {n}",
+                    f"{mid:.1e}" if math.isfinite(mid) else "none",
+                    f"{statistics.median(before):.0f}" if before else "—",
                 ]
             )
     R.table(
@@ -577,7 +651,9 @@ def section_second(rows: Rows) -> None:
             "if k = 0 were admitted",
             "seeded by the pool",
             "decodes",
+            "with a rate",
             "B's median BER",
+            "before",
         ],
         out,
     )
@@ -653,6 +729,44 @@ def section_alone(rows: Rows) -> None:
     R.md()
 
 
+def _opening_then_noise(code: np.ndarray, sign: int) -> tuple[bool, bool]:
+    """A default 415 pool hears 0.6 s of a frame's opening, code alone, at
+    50 dB-Hz, sent with `sign`, then noise. Returns whether every symbol after
+    the push that found the sign reads +1, and whether the receiver was
+    freed once, 0.3 s after its symbol lock fell, to a group."""
+    pool = Ccsds415Pool(code, n_receivers=1, threads=1)
+    point = ccsds415_point(2.2e9)
+    fs = point.sample_rate
+    group = 16 * round(fs * 1023 / point.chip_rate)
+    rng = np.random.default_rng(4041)
+    ends = 0.6 * fs
+    down: int | None = None
+    freed: int | None = None
+    seen: list[np.ndarray] = []
+    for at in range(0, int(1.2 * fs), group):
+        x = rng.normal(size=(group, 2)) @ np.array([1, 1j]) / 2**0.5
+        if at < ends:
+            i = np.arange(at, at + group)
+            chip = (i * point.chip_rate / fs).astype(np.int64) % 1023
+            x += sign * (1e5 / fs) ** 0.5 * (1 - 2.0 * code[chip])
+        pool.push(x.astype(np.complex64))
+        st = pool.status(0)
+        if at < ends and st.polarity_known:
+            seen.append(pool.symbols(0).real)
+        if at >= ends and down is None and not st.symbol_locked:
+            down = at
+        if freed is None and pool.released_lost:
+            freed = at
+    upright = len(seen) > 1 and bool((np.concatenate(seen[1:]) > 0).all())
+    let_go = (
+        down is not None
+        and freed is not None
+        and abs((freed - down) / fs - 0.3) <= 1.01 * group / fs
+        and pool.released_lost == 1
+    )
+    return upright, let_go
+
+
 def _python_face() -> dict[str, bool]:
     """The binding's reach, one claim a key: each driven and its control."""
     code = np.asarray(Gold().generate(1023), np.uint8)
@@ -679,6 +793,34 @@ def _python_face() -> dict[str, bool]:
         refuses({"threads": -1}, "threads must be >= 0")
         and Ccsds415Pool(code, threads=0).threads >= 1
     )
+    point = {"chip_rate": 3.069e6, "symbol_rate": 2700.0}
+
+    def names(m: int) -> bool:
+        try:
+            AsyncDsssPool(code, m=m, sample_rate=6.138e6, **point)
+        except ValueError as e:
+            return str(e).startswith(f"m = {m} is not supported yet")
+        return False
+
+    # The m = 2 build is the control: the point itself is a good one.
+    AsyncDsssPool(code, m=2, sample_rate=6.138e6, **point)
+    got["bpsk_only"] = names(4) and names(8)
+
+    def steep(rate: float) -> bool:
+        try:
+            AsyncDsssPool(
+                code,
+                chip_rate=3.069e6,
+                symbol_rate=2000.0,
+                cn0_dbhz=37.0,
+                carrier_freq_hz=2.2e9,
+                doppler_rate=rate,
+            )
+        except ValueError as e:
+            return "at most" in str(e) and "for each" in str(e)
+        return False
+
+    got["rate_refused"] = steep(1335.0) and not steep(11.0)
     st = p.status(2)
     got["past_the_pool"] = st.state == -1 and st.doppler_hz == 0.0
     got["max_out_zero"] = p.symbols_max_out() == 0 and not len(p.symbols(0))
@@ -703,6 +845,9 @@ def _python_face() -> dict[str, bool]:
     except ValueError:
         got["refuses_blob"] = True
     got["refuses_blob"] &= q.get_state() == p.get_state()
+    runs = [_opening_then_noise(code, sign) for sign in (1, -1)]
+    got["sign_found"] = all(upright for upright, _ in runs)
+    got["lets_go"] = all(let_go for _, let_go in runs)
     return got
 
 
@@ -716,8 +861,10 @@ def section_python(face: dict[str, bool]) -> None:
         "with a zeroed record; `symbols_max_out()` is 0 before the first "
         "push; a pool restored from another's blob mid-stream, at four "
         "threads instead of one, ends on the same bytes; a blob with its "
-        "magic clobbered is refused and leaves the pool as it was. The "
-        "rows are section 4's."
+        "magic clobbered is refused and leaves the pool as it was; a frame's "
+        "opening sent either way up comes out upright once `polarity_known` "
+        "is 1, and its receiver is freed 0.3 s after its symbol lock falls. "
+        "The rows are section 4's."
     )
     R.md()
 
@@ -755,8 +902,8 @@ def review(forced: Rows, second: Rows, alone: Rows) -> None:
         "CONFIRMED",
         f"A sidelobe ghost the fine hand-over carries onto its parent's own "
         f"carrier is left by the ghost rule, as the header declares, and "
-        f"leaves only by the loss release, once both its flags have been "
-        f"down for `lost_confirm_s`. To every flag but the code lock it "
+        f"leaves only by the loss release, once its symbol lock has been "
+        f"down for `fade_hold_s`. To every flag but the code lock it "
         f"looks like a weak emitter, so it is held while its parent is on "
         f"the air: {held} of {len(forced)} forced ghosts were still held at "
         f"10 s, {held0} of {len(k0)} at k = 0 (section 2.1). When the parent "
@@ -811,13 +958,14 @@ def review(forced: Rows, second: Rows, alone: Rows) -> None:
         "CONFIRMED",
         f"The near-far range falls short of the specification's 20 dB. On "
         f"a strong emitter's carrier, a distinct one decodes in "
-        f"{dec(lv[-1])} draws at {70.0 - lv[-1]:.0f} dB below it, "
-        f"{dec(lv[-2])} at {70.0 - lv[-2]:.0f} dB and {dec(lv[0])} at "
+        f"{dec(56.0)} draws at 14 dB below it, {dec(50.0)} at 20 dB, "
+        f"{dec(46.0)} at 24 dB and {dec(lv[0])} at "
         f"{70.0 - lv[0]:.0f} dB (section 2.2), nearly all of them held. The "
         f"deep search, which the pool shares, takes a weaker emitter only "
         f"to about 14 dB below, at the 3.069 Mcps point (the table in "
         f"async-dsss-receiver.md, section 7.2). #3067 carries the search's "
-        f"side and #3263 the pool's.",
+        f"side and #3263 the pool's. These counts are of receivers already on "
+        f"the weak emitter: {_found_by_the_pool(second)}.",
     )
     R.find(
         "group_size_one_host",
@@ -1009,6 +1157,16 @@ def limits(
         ),
         ("refuses_threads", "-1 threads is refused; 0 builds"),
         (
+            "bpsk_only",
+            "`AsyncDsssPool` refuses m = 4 and m = 8, each named in the "
+            "ValueError; m = 2 builds",
+        ),
+        (
+            "rate_refused",
+            "a pool refuses a Doppler rate its loops cannot hold, 1,335 "
+            "Hz/s, and says how much they can; 11 Hz/s builds",
+        ),
+        (
             "past_the_pool",
             "a receiver past the pool reads NO_RECEIVER, a zeroed record",
         ),
@@ -1024,6 +1182,17 @@ def limits(
         (
             "refuses_blob",
             "a blob with its magic clobbered is refused, the pool unchanged",
+        ),
+        (
+            "sign_found",
+            "`Ccsds415Pool` finds the sign of its symbols: a frame's opening "
+            "sent upright and half a turn round both read +1 once "
+            "polarity_known is 1",
+        ),
+        (
+            "lets_go",
+            "`Ccsds415Pool` frees a receiver 0.3 s after its symbol lock "
+            "falls, to a group, and counts it once in released_lost",
         ),
     ):
         R.limit(face[key], f"[python] {claim}", by="section 2.4")
@@ -1042,8 +1211,10 @@ def _takeaways(forced: Rows, second: Rows, alone: Rows) -> list[str]:
         f"every one of {len(sc)} draws (2.2, section 4).",
         f"**Held is not decoding near a strong emitter:** 20 dB under a "
         f"70 dB-Hz neighbour, {sum(map(_decodes, top))} of {len(top)} "
-        f"decode; at the floor, 31 dB under, {sum(map(_decodes, low))} of "
-        f"{len(low)} ({R.ref('near_far_short_of_spec')}, #3067).",
+        f"decode once a receiver is on it, and the pool's own search found "
+        f"{sum(int(r['by_pool']) for r in top)} of {len(top)}; at the floor, "
+        f"31 dB under, {sum(map(_decodes, low))} of {len(low)} decode "
+        f"({R.ref('near_far_short_of_spec')}, #3067).",
         f"**A ghost the hand-over puts on its parent's carrier is held "
         f"until its parent ends:** {held} of {len(forced)} forced ghosts at "
         f"10 s. Left to its own search, a pool took one in "

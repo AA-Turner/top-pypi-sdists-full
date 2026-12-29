@@ -180,6 +180,7 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "no-empty-before-validator-return": RulePrefilter("prod", ((False, ("model_validator",)),)),
         "no-empty-nominal-id": RulePrefilter("prod"),
         "no-empty-string-default": RulePrefilter("prod"),
+        "no-empty-update-model": RulePrefilter("prod", ((False, ("MISSING", "model_fields_set", "exclude_unset")),)),
         "no-erased-enum-argument": RulePrefilter("prod"),
         "no-erased-literal-argument": RulePrefilter("prod"),
         "no-erased-nominal-argument": RulePrefilter("prod"),
@@ -278,6 +279,7 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         ),
         "no-pydantic-validation-opt-out": RulePrefilter("prod"),
         "no-pydantic-validator-decorator": RulePrefilter(None, ((False, ("pydantic",)),)),
+        "no-raise-in-result-function": RulePrefilter("prod", ((False, ("raise",)),)),
         "no-raising-protocol-method": RulePrefilter(
             None, ((False, ("class",)), (False, ("Protocol",)), (False, ("raise",)))
         ),
@@ -352,6 +354,9 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "prefer-application-model-joins": RulePrefilter("prod", ((True, ("join",)),)),
         "prefer-autospec-for-callable-mock": RulePrefilter("test", ((False, ("Mock",)),)),
         "prefer-aware-datetime-input": RulePrefilter("prod"),
+        "prefer-callback-protocol": RulePrefilter(
+            "prod", ((False, ("Callable",)), (False, ("Awaitable", "Coroutine")))
+        ),
         "prefer-class-row": RulePrefilter("prod", ((False, ("psycopg",)),)),
         "prefer-configured-cloud-scope": RulePrefilter("prod"),
         "prefer-connection-execute": RulePrefilter(None, ((False, ("psycopg",)), (False, ("cursor",)))),
@@ -493,8 +498,11 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "service-singleton-delegates-to-bulk": RulePrefilter("prod"),
         "shared-mutable-pydantic-factory": RulePrefilter(None, ((False, ("default_factory",)),)),
         "stable-retry-idempotency-key": RulePrefilter("prod"),
+        "stale-docstring-parameter": RulePrefilter(None, ((False, (":param", ":arg", ":kw", ":keyword")),)),
         "stepdown": RulePrefilter("prod"),
-        "store-field-update-reuses-upsert": RulePrefilter(None, ((False, ("upsert",)), (False, ("class",)))),
+        "store-field-update-reuses-upsert": RulePrefilter(
+            None, ((False, ("upsert", "def set_", "def update_")), (False, ("class",)))
+        ),
         "store-get-delegates-to-bulk-read": RulePrefilter(None, ((False, ("class",)), (False, ("def",)))),
         "store-insert-requires-explicit-conflict-policy": RulePrefilter(None, ((True, ("insert",)),)),
         "store-method-repeats-entity": RulePrefilter("prod"),

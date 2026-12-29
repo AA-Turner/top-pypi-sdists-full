@@ -11,7 +11,9 @@ from typing import TYPE_CHECKING, Any
 from ..errors import RemoteException
 from ..hooks import CallInfo
 from ..markers import is_ipc_cancellable
+from ..call_options import IpcCallOptions
 from ..message import INFINITE_REQUEST_TIMEOUT, Message
+from ..trace_context import TelemetryPropagationPolicy, outgoing_headers
 from ..wire import Request, Response, from_wire, to_wire
 from ..wire.serialization import resolve_hints
 
@@ -114,12 +116,18 @@ class _IpcProxy:
         # .NET it dictates how long THIS client waits, not how long the SERVER
         # spends processing. Sending it as TimeoutInSeconds would silently
         # impose the caller's local SLA as the server's cancellation deadline.
+        wire_timeout: float | None = None
         client_timeout = self._client.request_timeout
+        # Ambient options sit between the client default and an explicit Message argument,
+        # which the arg scan below still lets win.
+        ambient = IpcCallOptions.current()
+        if ambient.request_timeout is not None and ambient.request_timeout != 0:
+            wire_timeout = ambient.request_timeout
+            client_timeout = ambient.request_timeout
         # Only forward a local cancel/timeout to the peer when the contract
         # method is @ipc_cancellable (its .NET counterpart has a CancellationToken
         # to observe it). Otherwise cancellation stays local.
         cancellable = is_ipc_cancellable(self._contract, method_name)
-        wire_timeout: float | None = None
         params: list[str] = []
         for a in args:
             if isinstance(a, Message):
@@ -143,6 +151,11 @@ class _IpcProxy:
         # value as unbounded.
         if wire_timeout is not None and wire_timeout < 0:
             wire_timeout = INFINITE_REQUEST_TIMEOUT
+        headers = (
+            outgoing_headers()
+            if TelemetryPropagationPolicy.OUTGOING in self._client.telemetry_propagation
+            else None
+        )
         async def _connect_and_send() -> Response:
             # The dial shares the call deadline (see below) — a black-holed or
             # unreachable host no longer escapes `request_timeout` via an
@@ -167,6 +180,7 @@ class _IpcProxy:
                 parameters=params,
                 id=conn.next_id(),
                 timeout_in_seconds=wire_timeout,
+                headers=headers,
             )
             return await conn.send_request(req, propagate_cancellation=cancellable)
 

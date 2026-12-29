@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: python-dep-tree
-Version: 0.28.0
+Version: 0.29.0
 Summary: Python wrapper for Dep Tree https://github.com/gabotechs/dep-tree
 Author: gabotechs
 Author-email: gb.mt.me@gmail.com

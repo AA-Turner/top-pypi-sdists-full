@@ -2,10 +2,10 @@
 
 import datetime as dt
 
-from memberaudit.models import Character
-
 from django.contrib.auth.models import User
 from django.db.models import Case, F, Q, QuerySet, Value, When
+
+from memberaudit.models import Character
 
 
 def check_user_active(user: User, threshold_date: dt.date) -> bool:

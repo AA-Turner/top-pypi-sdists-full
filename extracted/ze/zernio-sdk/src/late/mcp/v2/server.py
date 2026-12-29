@@ -25,6 +25,7 @@ from late.mcp.middleware import (
     WellFormedOutputTransform,
 )
 from late.mcp.middleware.feedback_source import with_feedback_source_in_body
+from late.mcp.requested_tools import closest_names
 from late.mcp.token_access import (
     HideUnreachableToolsMiddleware,
     allows_any_group,
@@ -36,6 +37,9 @@ from late.mcp.v2.help_tools import HELP_TOOLS, register_help_tools
 from late.mcp.v2.hubspot import HUBSPOT_INSTRUCTIONS, hubspot_surface, hubspot_tools
 from late.mcp.v2.input_schema import (
     InputSchemas,
+    errors_without_input,
+    problems_of,
+    required_arguments,
     tool_name,
     top_level_arguments,
     with_body_fields_folded,
@@ -57,6 +61,7 @@ from late.mcp.v2.structured import (
     StructuredErrorsMiddleware,
     structured_answer,
 )
+from late.mcp.v2.upload_fields import with_upload_fields
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Container, Sequence
@@ -234,7 +239,13 @@ def oauth_meta(operation: Operation) -> JsonObject | None:
 
 
 class InvalidArgumentsError(EnvelopeError):
-    pass
+    def __init__(self, envelope: JsonObject, *, invalid_arguments: str) -> None:
+        super().__init__(envelope)
+        self.invalid_arguments = invalid_arguments
+
+
+def _folded(name: str) -> str:
+    return name.replace("_", "").lower()
 
 
 class Executor:
@@ -242,10 +253,28 @@ class Executor:
         self.spec = spec
         self.schemas = InputSchemas(spec)
         self._by_name = {tool_name(op_id): op_id for op_id in spec.operations}
+        self._by_folded: dict[str, str | None] = {}
+        for op_id in spec.operations:
+            folded = _folded(op_id)
+            self._by_folded[folded] = None if folded in self._by_folded else op_id
 
     def resolve(self, name: str) -> Operation | None:
-        operation_id = name if name in self.spec.operations else self._by_name.get(name)
+        """The operation by its id or tool name, ignoring case and underscores
+        when that leaves only one."""
+        operation_id = (
+            name
+            if name in self.spec.operations
+            else self._by_name.get(name) or self._by_folded.get(_folded(name))
+        )
         return self.spec.operations.get(operation_id) if operation_id else None
+
+    def closest(self, name: str) -> list[str]:
+        """Operations spelled like ``name`` that start with the same verb, so a
+        read never suggests a delete."""
+        guess = tool_name(name)
+        verb = guess.split("_")[0]
+        same_verb = [known for known in self._by_name if known.split("_")[0] == verb]
+        return [self._by_name[found] for found in closest_names(guess, same_verb)]
 
     async def run(
         self,
@@ -255,19 +284,24 @@ class Executor:
         shape: Shape | None = None,
     ) -> object:
         arguments = with_body_fields_folded(operation, arguments)
+        arguments = with_upload_fields(operation, arguments)
         self.check(operation, arguments)
         request, response = await self._send(operation, arguments)
         return answer_of(response, request, shape=shape)
 
+    def required_arguments(self, operation_id: str) -> list[str]:
+        return required_arguments(self.schemas.schema(operation_id))
+
     def check(self, operation: Operation, arguments: JsonObject) -> None:
-        problems = self.schemas.problems(operation.operation_id, arguments)
-        if problems:
+        errors = self.schemas.errors(operation.operation_id, arguments)
+        if errors:
             raise InvalidArgumentsError(
                 {
                     "code": "invalid_arguments",
                     "message": f"The arguments do not match {operation.operation_id}; nothing was sent.",
-                    "issues": problems,
-                }
+                    "issues": problems_of(errors),
+                },
+                invalid_arguments=errors_without_input(errors),
             )
 
     async def read(self, operation: Operation, arguments: JsonObject) -> object:
@@ -314,13 +348,14 @@ def search_rows(
     body: object,
     *,
     known: Container[str],
+    required: Callable[[str], list[str]],
     reachable: Callable[[object], bool] = lambda _operation_id: True,
 ) -> JsonObject:
     rows = body.get("data") if isinstance(body, dict) else None
     if not isinstance(rows, list):
         return {"data": []}
     compact = [
-        _search_row(row, known=known)
+        _search_row(row, known=known, required=required)
         for row in rows
         if isinstance(row, dict) and reachable(row.get("operationId"))
     ]
@@ -331,10 +366,15 @@ def search_rows(
     return answer
 
 
-def _search_row(row: JsonObject, *, known: Container[str]) -> JsonObject:
+def _search_row(
+    row: JsonObject, *, known: Container[str], required: Callable[[str], list[str]]
+) -> JsonObject:
     compact = {name: row.get(name) for name in _SEARCH_ROW_FIELDS}
-    if row.get("operationId") not in known:
+    operation_id = row.get("operationId")
+    if operation_id not in known:
         compact["callable"] = False
+    elif needed := required(str(operation_id)):
+        compact["required"] = needed
     return compact
 
 
@@ -492,7 +532,8 @@ def build_v2_server(spec: LoadedSpec) -> FastMCP:
         name=SEARCH_OPERATIONS_TOOL,
         description=(
             "Find any Zernio API v2 operation by words in its name, summary, path or tag. "
-            "Answers operationId, method, path, summary and costClass; run one with call_operation."
+            "Answers operationId, method, path, summary, costClass and the required arguments; "
+            "run one with call_operation."
         ),
         annotations=ToolAnnotations(
             title="Search API operations",
@@ -520,6 +561,7 @@ def build_v2_server(spec: LoadedSpec) -> FastMCP:
             search_rows(
                 body_of(response),
                 known=spec.operations,
+                required=executor.required_arguments,
                 reachable=caller_reaches_operation(spec),
             )
         )
@@ -553,13 +595,15 @@ def build_v2_server(spec: LoadedSpec) -> FastMCP:
     ) -> ToolResult:
         operation = executor.resolve(operation_id)
         if operation is None:
+            closest = executor.closest(operation_id)
+            suggestion = f"Closest: {', '.join(closest)}. " if closest else ""
             raise EnvelopeError(
                 {
                     "code": "unknown_operation",
                     "message": f"Unknown operation {operation_id!r}: this server's copy "
                     "of the v2 spec does not have it.",
                     "param": "operationId",
-                    "next": "Find operations with search_operations; rows marked "
+                    "next": f"{suggestion}Find operations with search_operations; rows marked "
                     "callable: false are newer than this copy.",
                 }
             )
@@ -568,7 +612,8 @@ def build_v2_server(spec: LoadedSpec) -> FastMCP:
         except InvalidArgumentsError as exc:
             schema = executor.schemas.schema(operation.operation_id)
             raise InvalidArgumentsError(
-                {**exc.envelope, "arguments": top_level_arguments(schema)}
+                {**exc.envelope, "arguments": top_level_arguments(schema)},
+                invalid_arguments=exc.invalid_arguments,
             ) from exc
 
     register_help_tools(server, spec=spec, bearer=lambda: caller_bearer())

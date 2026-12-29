@@ -12,8 +12,8 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{
-    PyBool, PyBytes, PyComplex, PyDict, PyFloat, PyFrozenSet, PyInt, PyList, PySet, PyString,
-    PyTuple, PyType,
+    PyBool, PyBytes, PyComplex, PyDict, PyFloat, PyFrozenSet, PyFunction, PyInt, PyList, PySet,
+    PyString, PyTuple, PyType,
 };
 use valgebra_core::{
     Carries, Constraint, Kind, LONGEST, OperandIx, OrderGroup, Schema, StepGroup, carries_division,
@@ -52,7 +52,7 @@ fn is_a_number(operand: &Bound<'_, PyAny>) -> PyResult<bool> {
     let number = NUMBER.import(operand.py(), "numbers", "Number")?;
     operand.is_instance(number)
 }
-use crate::errors::{is_fatal, summarize, unless_fatal};
+use crate::errors::{is_fatal, name_of, summarize, unless_fatal};
 use crate::oracle::kind_of;
 
 /// `numbers.Complex` and `numbers.Real`, the two registers that tell a complex
@@ -124,19 +124,25 @@ fn equal_to_a_real(
 /// Only those two are refused, not every empty bound: `Gt(inf)` is also empty,
 /// but it is empty because the order says so, which is an answer. `nan` and a
 /// complex number are the absence of an order.
-pub(super) fn refuse_unordered_bound(attr: &str, bound: &Bound<'_, PyAny>) -> PyResult<()> {
+///
+/// An `int` is ordered, which its type says; the name the refusal opens with is
+/// read where there is one to write.
+fn refuse_unordered_bound(probe: Probe, bound: &Bound<'_, PyAny>) -> PyResult<()> {
+    if bound.is_exact_instance_of::<PyInt>() {
+        return Ok(());
+    }
     let py = bound.py();
     if unless_fatal(bound.extract::<f64>().map(f64::is_nan), py, false)? {
-        return Err(nan_bound(attr));
+        return Err(nan_bound(&probe.name(py).to_string_lossy()));
     }
     // A builtin number is ordered once it is not `nan`; the two questions
     // below are a `Decimal`'s and a complex number's.
     if !is_a_builtin_number(bound) {
         if unless_fatal(is_a_decimal_nan(bound), py, false)? {
-            return Err(nan_bound(attr));
+            return Err(nan_bound(&probe.name(py).to_string_lossy()));
         }
         if unless_fatal(is_complex(bound), py, false)? {
-            return Err(complex_bound(attr, bound)?);
+            return Err(complex_bound(&probe.name(py).to_string_lossy(), bound)?);
         }
     }
     Ok(())
@@ -479,9 +485,16 @@ pub(super) fn with_inline_flags(
 /// allocation and a free per class for an answer that is a byte compare. The
 /// names are interned, so the `getattr` builds no `str`.
 fn names(ty: &Bound<'_, PyType>, attr: &Bound<'_, PyString>, want: &str) -> PyResult<bool> {
+    Ok(text_of(ty, attr)?.is_some_and(|text| text.to_str().is_ok_and(|text| text == want)))
+}
+
+/// The string `ty` holds under `attr`, and `None` where it holds none.
+fn text_of<'py>(
+    ty: &Bound<'py, PyType>,
+    attr: &Bound<'py, PyString>,
+) -> PyResult<Option<Bound<'py, PyString>>> {
     Ok(unless_fatal(ty.getattr(attr).map(Some), ty.py(), None)?
-        .and_then(|value| value.cast_into::<PyString>().ok())
-        .is_some_and(|text| text.to_str().is_ok_and(|text| text == want)))
+        .and_then(|value| value.cast_into::<PyString>().ok()))
 }
 
 /// Whether `ty` derives from a class of `annotated_types`, the one constraint
@@ -508,6 +521,39 @@ fn derives_from_vocabulary(ty: &Bound<'_, PyType>) -> PyResult<bool> {
         };
         if names(&class, intern!(py, "__module__"), "annotated_types")? {
             return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether `obj` is metadata this frontend knows by its class: a marker of the
+/// constraint vocabulary, one of the two that narrow nothing among them, or a
+/// pattern marker.
+///
+/// None is a schema, whatever it says of the values of one: the grammar of
+/// refined types writes a type as a base with its refinement, and has no
+/// production for a refinement alone [JV20, Fig. 3.1, p. 10].
+///
+/// One pass over the names of the modules its classes were written in, which a
+/// constant of any other type answers in one read: `object`, the last class of
+/// every one, was written in none of them.
+pub(super) fn is_marker(obj: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let py = obj.py();
+    let ty = obj.get_type();
+    for class in ty.mro().iter() {
+        let Ok(class) = class.cast_into::<PyType>() else {
+            continue;
+        };
+        if class.is(py.get_type::<PyAny>()) {
+            continue;
+        }
+        let Some(module) = text_of(&class, intern!(py, "__module__"))? else {
+            continue;
+        };
+        match module.to_str() {
+            Ok("annotated_types") => return Ok(true),
+            Ok("re" | "valgebra._markers") => return is_pattern_marker(&ty),
+            _ => {}
         }
     }
     Ok(false)
@@ -585,7 +631,7 @@ fn read_a_class(class: &Bound<'_, PyType>) -> PyResult<()> {
     if !is_a_marker_class(class)? {
         return Ok(());
     }
-    let name = class.name()?;
+    let name = name_of(class)?;
     Err(not_implemented(format!(
         "{name} is a marker class, not a marker: an instance carries the \
          constraint, so write {name}(...)"
@@ -627,6 +673,10 @@ fn is_a_marker_class(class: &Bound<'_, PyType>) -> PyResult<bool> {
 /// predicate: `dataclasses.dataclass`, `abc.abstractmethod` and `typing.final`
 /// are each a `builtins.function`, as a predicate is, and are called.
 fn is_typing_form(marker: &Bound<'_, PyAny>) -> PyResult<bool> {
+    // What most predicates are, and a class of the interpreter's own.
+    if marker.is_exact_instance_of::<PyFunction>() {
+        return Ok(false);
+    }
     let ty = marker.get_type();
     let py = ty.py();
     let forms = super::forms(py)?;
@@ -900,9 +950,20 @@ impl<'py> Probes<'py> {
     /// The type is a string-pattern marker.
     const PATTERN: u16 = 1 << 13;
 
+    /// What the mask of `annotated_types.Predicate` holds: a constraint class that
+    /// carries a callable and no bound, and whose instances keep no dictionary, where
+    /// a bound could stand.
+    const CALLS_ALONE: u16 = Probe::Func.bit() + Self::VOCABULARY + Self::CONSTRAINT_CLASS;
+
     /// Whether the marker is of the constraint vocabulary.
     fn of_vocabulary(&self) -> bool {
         self.mask & Self::VOCABULARY != 0
+    }
+
+    /// Whether the type carries a callable and nothing else a marker is read for, so
+    /// that no bound is asked of the marker.
+    pub(super) fn calls_alone(&self) -> bool {
+        self.mask == Self::CALLS_ALONE
     }
 
     /// Read how this marker answers, from its type and its own dictionary.
@@ -972,12 +1033,11 @@ impl<'py> Probes<'py> {
 
     /// Read one of the marker's attributes, asking only where an answer can be.
     fn get(&self, marker: &Bound<'py, PyAny>, probe: Probe) -> PyResult<Option<Bound<'py, PyAny>>> {
-        let name = probe.name(marker.py());
         if self.mask & (probe.bit() | Self::HAS_HOOK) != 0 {
-            return marker.getattr_opt(name);
+            return marker.getattr_opt(probe.name(marker.py()));
         }
         match &self.own {
-            Some(own) => own.get_item(name),
+            Some(own) => own.get_item(probe.name(marker.py())),
             None => Ok(None),
         }
     }
@@ -1265,7 +1325,7 @@ fn parse_constraint_within<'py>(
         out.push(Constraint::Regex(pattern));
         return Ok(());
     }
-    if probes.of_vocabulary() {
+    if probes.of_vocabulary() && !probes.calls_alone() {
         read_vocabulary(marker, &probes, out, lits)?;
     }
     // Predicate escape hatch: a callable marker, or `annotated_types.Predicate`,
@@ -1283,12 +1343,20 @@ fn parse_constraint_within<'py>(
         if is_typing_form(marker)? {
             return read_a_typing_form(marker);
         }
-        out.push(Constraint::Predicate(lits.intern_predicate(marker)));
+        // `Not` negates the callable it carries, so its answer is that one's.
+        let negated = if probes.of_vocabulary() {
+            probes.get(marker, Probe::Func)?
+        } else {
+            None
+        };
+        answers_when_called(negated.as_ref().unwrap_or(marker))?;
+        out.push(Constraint::Predicate(lits.intern_predicate(marker)?));
     } else if probes.of_vocabulary()
         && let Some(func) = probes.get(marker, Probe::Func)?
-        && func.is_callable()
+        && (func.is_exact_instance_of::<PyFunction>() || func.is_callable())
     {
-        out.push(Constraint::Predicate(lits.intern_predicate(&func)));
+        answers_when_called(&func)?;
+        out.push(Constraint::Predicate(lits.intern_predicate(&func)?));
     } else if !probes.of_vocabulary() && super::is_type_alias(marker)? {
         // `typing`'s alias is not callable, where `typing_extensions`' is and
         // an applied one is, so it reaches the typing-form reading here.
@@ -1309,6 +1377,70 @@ fn parse_constraint_within<'py>(
     Ok(())
 }
 
+/// `functools.partial` and `types.MethodType`, resolved once per process.
+static PARTIAL: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+static METHOD: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+
+/// Refuse a predicate whose call starts a computation and runs none of it: a
+/// function written `async def`, or holding a `yield`.
+///
+/// What such a call returns is true whatever the value is, so the refinement
+/// would be its base in silence. A refinement is well formed where its predicate
+/// is a proposition [JV20, Fig. 3.3], and this one is none. The function is read
+/// through a `functools.partial`, a method, and the `__call__` of a class. One
+/// reached any other way, through a lambda or a cache, is told by what it returns
+/// (`has_still_to_run` in `check/walk/scalar.rs`).
+fn answers_when_called(predicate: &Bound<'_, PyAny>) -> PyResult<()> {
+    let py = predicate.py();
+    let code = intern!(py, "__code__");
+    // A function always holds its code, and the read that expects one is a
+    // quarter of the read that may find none.
+    let code = if predicate.is_exact_instance_of::<PyFunction>() {
+        predicate.getattr(code)?
+    } else if let Some(code) = function_called(predicate)?.getattr_opt(code)? {
+        code
+    } else {
+        return Ok(());
+    };
+    let flags: i64 = code.getattr(intern!(py, "co_flags"))?.extract()?;
+    // `CO_COROUTINE`, 0x80, `CO_ASYNC_GENERATOR`, 0x200, and `CO_GENERATOR`, 0x20:
+    // the bits `inspect` documents for a call that returns before its body runs.
+    // One at most is set.
+    let (written, returned) = match flags & 0x2a0 {
+        0 => return Ok(()),
+        0x80 => ("async def", "a coroutine"),
+        0x200 => ("async def with a yield", "an async generator"),
+        _ => ("a def with a yield", "a generator"),
+    };
+    Err(not_implemented(format!(
+        "{} is written as {written}, so calling it returns {returned} and asks \
+         nothing of the value: every value would pass. Write the predicate as a \
+         plain def that returns whether the value passes",
+        summarize(predicate)?
+    )))
+}
+
+/// The function a call of `predicate` runs first: itself, or the one a
+/// `functools.partial`, a method or the class of an instance holds.
+fn function_called<'py>(predicate: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    let mut called = predicate.clone();
+    let py = predicate.py();
+    let partial = PARTIAL.import(py, "functools", "partial")?;
+    if called.get_type().is(partial) {
+        called = called.getattr(intern!(py, "func"))?;
+    }
+    let method = METHOD.import(py, "types", "MethodType")?;
+    if called.get_type().is(method) {
+        called = called.getattr(intern!(py, "__func__"))?;
+    }
+    if called.is_exact_instance_of::<PyFunction>() {
+        return Ok(called);
+    }
+    // Asked of the class, as the call asks it, so no `__getattr__` runs.
+    let call = called.get_type().getattr_opt(intern!(py, "__call__"))?;
+    Ok(call.unwrap_or(called))
+}
+
 /// Read the constraints a marker of the vocabulary carries as attributes: the
 /// order bounds, the length bounds and the step.
 fn read_vocabulary<'py>(
@@ -1324,7 +1456,6 @@ fn read_vocabulary<'py>(
     // *handle* rather than Rust text, because text is decoded into a fresh
     // `PyString` and hashed before the lookup can begin, once per name per
     // marker.
-    let py = marker.py();
     for (probe, make) in [
         (Probe::Ge, Constraint::Ge as fn(OperandIx) -> Constraint),
         (Probe::Gt, Constraint::Gt),
@@ -1334,8 +1465,8 @@ fn read_vocabulary<'py>(
         if let Some(bound) = probes.get(marker, probe)?
             && !bound.is_none()
         {
-            refuse_unordered_bound(&probe.name(py).to_string_lossy(), &bound)?;
-            out.push(make(lits.intern_operand(&bound)));
+            refuse_unordered_bound(probe, &bound)?;
+            out.push(make(lits.intern_operand(&bound)?));
         }
     }
     // Length bounds. A bound no length can be compared against -- negative, or
@@ -1387,7 +1518,7 @@ fn read_vocabulary<'py>(
         }
         refuse_unnumbered_step(&multiple)?;
         refuse_complex_step(&multiple)?;
-        out.push(Constraint::MultipleOf(lits.intern_operand(&multiple)));
+        out.push(Constraint::MultipleOf(lits.intern_operand(&multiple)?));
     }
     Ok(())
 }

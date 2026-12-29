@@ -20,8 +20,10 @@ use pyo3::basic::CompareOp;
 use pyo3::exceptions::PyBaseException;
 use pyo3::intern;
 use pyo3::prelude::*;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::{
-    PyBool, PyBytes, PyDict, PyFloat, PyFrozenSet, PyInt, PyList, PySet, PyString, PyTuple,
+    PyBool, PyBytes, PyDict, PyFloat, PyFrozenSet, PyInt, PyIterator, PyList, PySet, PyString,
+    PyTuple, PyType,
 };
 use valgebra_core::{
     CollKind, ConstIx, Constraint, Kind, OperandIx, PredIx, Schema, SeqKind, Violation, quoted,
@@ -35,7 +37,7 @@ use super::{
 };
 use crate::check::ctx::{Ctx, MAX_RECURSION_DEPTH, MAX_WALK_DEPTH, WalkState};
 use crate::check::index::{
-    BoundOperand, Exact, LeafPlan, Number, UnionPlan, is_the_constant, matches_unindexed, ordered,
+    BoundOperand, LeafPlan, Number, UnionPlan, is_the_constant, matches_unindexed, ordered,
 };
 use crate::check::pattern::Regex;
 use crate::check::violation::{mismatch, summarize_in, summarize_value};
@@ -43,8 +45,8 @@ use crate::codes::{
     Code, GREATER_THAN, GREATER_THAN_EQUAL, LESS_THAN, LESS_THAN_EQUAL, LITERAL_ERROR, MULTIPLE_OF,
     PREDICATE_ERROR, PREDICATE_FAILED, STRING_PATTERN_MISMATCH, TOO_LONG, TOO_SHORT,
 };
-use crate::errors::stored;
-use crate::input::Value;
+use crate::errors::{qualname_of, stored};
+use crate::input::{Exact, Value};
 use crate::oracle::{is_the_decimal_class, kind_beneath, writes};
 
 /// A schema whose membership is decided by the value alone.
@@ -696,19 +698,74 @@ fn multiple_as_held(value: &Bound<'_, PyAny>, operand: &Bound<'_, PyAny>) -> PyR
     held.as_ref().unwrap_or(value).rem(operand)?.eq(0)
 }
 
-/// Run a user predicate and report whether it returned a truthy result,
+/// What a predicate says of a value.
+enum Said<'py> {
+    /// Whether what it returned is true.
+    Passes(bool),
+    /// Nothing yet: it returned a computation that has still to run, which is
+    /// carried here ([`has_still_to_run`]).
+    Unfinished(Bound<'py, PyAny>),
+}
+
+/// Run a user predicate and read what it says off the truth of what it returned,
 /// where the thread's stack has room for the Python it runs: before 3.14, off
 /// musl, `WalkState::room_for_python` asks.
-fn predicate_passes(
-    value: &Bound<'_, PyAny>,
-    predicate: &Bound<'_, PyAny>,
+fn ask<'py>(
+    value: &Bound<'py, PyAny>,
+    predicate: &Bound<'py, PyAny>,
     state: &WalkState,
-) -> PyResult<bool> {
+) -> PyResult<Said<'py>> {
     #[cfg(all(not(PyPy), not(Py_3_14), not(target_env = "musl")))]
     state.room_for_python()?;
     #[cfg(any(PyPy, Py_3_14, target_env = "musl"))]
     let _ = state;
-    predicate.call1((value,))?.is_truthy()
+    let returned = predicate.call1((value,))?;
+    if let Ok(answer) = returned.cast_exact::<PyBool>() {
+        return Ok(Said::Passes(answer.is_true()));
+    }
+    let passes = returned.is_truthy()?;
+    if passes && has_still_to_run(&returned)? {
+        return Ok(Said::Unfinished(returned));
+    }
+    Ok(Said::Passes(passes))
+}
+
+/// `types.AsyncGeneratorType`, resolved once per process.
+static ASYNC_GENERATOR: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+
+/// Whether `returned`, a true value, is a computation that has still to run: a
+/// generator, an async generator, or an awaitable with no truth of its own, as a
+/// coroutine and a `Future` are. Each is true whatever it goes on to say, so its
+/// truth is no answer, and a refinement is well formed where its predicate is a
+/// proposition [JV20, Fig. 3.3].
+///
+/// A number, a text and a container each have a truth of their own, and are told
+/// by a flag of their type before any name is looked up: asking a type for a name
+/// it has not is a tenth of the call. A generator is told by its frame, the
+/// attribute `inspect` documents, so one a compiled module makes is told too, and
+/// only an iterator is asked for it. An iterator that is no generator, a file or a
+/// `map`, is what the call computed, and its truth is read as any object's is.
+#[inline(never)]
+fn has_still_to_run(returned: &Bound<'_, PyAny>) -> PyResult<bool> {
+    if returned.is_instance_of::<PyInt>()
+        || returned.is_instance_of::<PyString>()
+        || returned.is_instance_of::<PyList>()
+        || returned.is_instance_of::<PyTuple>()
+        || returned.is_instance_of::<PyDict>()
+    {
+        return Ok(false);
+    }
+    let py = returned.py();
+    let ty = returned.get_type();
+    if returned.cast::<PyIterator>().is_ok() {
+        return ty.hasattr(intern!(py, "gi_frame"));
+    }
+    if ty.is(ASYNC_GENERATOR.import(py, "types", "AsyncGeneratorType")?) {
+        return Ok(true);
+    }
+    Ok(ty.hasattr(intern!(py, "__await__"))?
+        && !ty.hasattr(intern!(py, "__bool__"))?
+        && !ty.hasattr(intern!(py, "__len__"))?)
 }
 
 /// Membership for a refinement: the base, and every constraint on a member of
@@ -813,9 +870,31 @@ pub(super) fn constraints_hold(
 /// first predicate.
 #[cold]
 fn before_the_predicates(sorted: &[Constraint]) -> &[Constraint] {
+    at_the_predicates(sorted).0
+}
+
+/// The constraints of `sorted` that run no caller's code, and the predicates after them.
+pub(super) fn at_the_predicates(sorted: &[Constraint]) -> (&[Constraint], &[Constraint]) {
     let predicates =
         sorted.partition_point(|constraint| !matches!(constraint, Constraint::Predicate(_)));
-    sorted.get(..predicates).unwrap_or(sorted)
+    sorted.split_at_checked(predicates).unwrap_or((sorted, &[]))
+}
+
+/// Whether `value` passes every one of `predicates`, asked in turn, or a break with the
+/// first that refuses it.
+pub(super) fn predicates_hold(
+    predicates: &[Constraint],
+    value: &Bound<'_, PyAny>,
+    frame: &mut Frame<'_, '_>,
+) -> ControlFlow<PredIx, bool> {
+    for constraint in predicates {
+        if let Constraint::Predicate(index) = constraint
+            && !check_predicate(*index, value, frame)
+        {
+            return ControlFlow::Break(*index);
+        }
+    }
+    ControlFlow::Continue(true)
 }
 
 /// The machine integers every one of `constraints` admits, as an inclusive range,
@@ -1510,6 +1589,9 @@ enum Expected<'py> {
     /// violation is recorded: its text is the exception's own `__str__`, code
     /// the deciding walk has no reason to run.
     Raised(&'py Bound<'py, PyAny>, Bound<'py, PyBaseException>),
+    /// A predicate that returned a computation still to run
+    /// ([`has_still_to_run`]), carrying the callable and what it returned.
+    Unfinished(&'py Bound<'py, PyAny>, Bound<'py, PyAny>),
 }
 
 impl Expected<'_> {
@@ -1526,6 +1608,13 @@ impl Expected<'_> {
                     "a passing {} (raised {})",
                     predicate_name(predicate, ctx),
                     raised_text(error, ctx)
+                )
+            }
+            Self::Unfinished(predicate, returned) => {
+                format!(
+                    "a passing {} (returned an unfinished {}, which is no answer)",
+                    predicate_name(predicate, ctx),
+                    type_name(returned, ctx)
                 )
             }
         }
@@ -1942,8 +2031,13 @@ fn refused(err: PyErr, py: Python<'_>, ctx: &Ctx<'_>) -> bool {
 
 /// A predicate constraint: the user's callable, run at the boundary -- the
 /// slow path, out of line so the constraints the walk decides in Rust keep
-/// the loop they share small. A raising predicate is surfaced as a distinct
-/// `predicate_error` rather than masked as an ordinary failed match.
+/// the loop they share small. A predicate that raises, or returns a computation
+/// still to run, is surfaced as a distinct `predicate_error` rather than masked
+/// as an ordinary failed match.
+///
+/// What it returned is dropped as it is, neither run nor closed: a coroutine no
+/// one awaited says so in the interpreter's own warning, which is the one account
+/// `is_valid` leaves of it, and a `Future` is the caller's.
 #[inline(never)]
 fn check_predicate(index: PredIx, value: &Bound<'_, PyAny>, frame: &mut Frame<'_, '_>) -> bool {
     let ctx = frame.ctx;
@@ -1951,8 +2045,13 @@ fn check_predicate(index: PredIx, value: &Bound<'_, PyAny>, frame: &mut Frame<'_
     let Some(predicate) = predicate_at(ctx, index, py) else {
         return false;
     };
-    let (ok, code, expected) = match predicate_passes(value, predicate, ctx.state) {
-        Ok(passed) => (passed, PREDICATE_FAILED, Expected::Passing(predicate)),
+    let (ok, code, expected) = match ask(value, predicate, ctx.state) {
+        Ok(Said::Passes(passes)) => (passes, PREDICATE_FAILED, Expected::Passing(predicate)),
+        Ok(Said::Unfinished(returned)) => {
+            record_stop(PREDICATE_ERROR, ctx);
+            let expected = Expected::Unfinished(predicate, returned);
+            (stopped(ctx.mode), PREDICATE_ERROR, expected)
+        }
         Err(err) => match predicate_raised(predicate, err, py, ctx) {
             Some(expected) => {
                 record_stop(PREDICATE_ERROR, ctx);
@@ -1962,6 +2061,21 @@ fn check_predicate(index: PredIx, value: &Bound<'_, PyAny>, frame: &mut Frame<'_
         },
     };
     explained(ok, code, || expected, value, frame)
+}
+
+/// Record that the predicate at `index` refused `value`, as [`check_predicate`] records it,
+/// of a refusal it has made and is not asked for again.
+pub(super) fn refused_by_predicate(
+    index: PredIx,
+    value: &Value<'_, '_>,
+    frame: &mut Frame<'_, '_>,
+) {
+    if let Value::Py(object) = value
+        && let Some(predicate) = predicate_at(frame.ctx, index, object.py())
+    {
+        let expected = || Expected::Passing(predicate);
+        explained(false, PREDICATE_FAILED, expected, object, frame);
+    }
 }
 
 /// What a predicate that raised `err` reports: the exception, or `None` where
@@ -2004,11 +2118,17 @@ fn predicate_name(predicate: &Bound<'_, PyAny>, ctx: Ctx<'_>) -> String {
         }
         Err(err) => record_if_fatal(err, py, ctx),
     }
-    match predicate.get_type().qualname() {
+    type_name(predicate, ctx)
+}
+
+/// The `__qualname__` of the class of `object`, a signal the read raises recorded
+/// as [`raised_text`] records one.
+fn type_name(object: &Bound<'_, PyAny>, ctx: Ctx<'_>) -> String {
+    match qualname_of(&object.get_type()) {
         Ok(name) => stored(&name),
         Err(err) => {
-            record_if_fatal(err, py, ctx);
-            "predicate".to_owned()
+            record_if_fatal(err, object.py(), ctx);
+            "object".to_owned()
         }
     }
 }
@@ -2023,10 +2143,10 @@ fn predicate_name(predicate: &Bound<'_, PyAny>, ctx: Ctx<'_>) -> String {
 /// ordinary exception keeps the placeholder. The text is kept whole: it is the
 /// predicate's author's own message, written to say which numbers disagree,
 /// where a value's `repr` is the caller's data and is cut at
-/// [`SUMMARY_CHARS`](crate::errors::SUMMARY_CHARS).
+/// [`SUMMARY_CHARS`](valgebra_core::SUMMARY_CHARS).
 fn raised_text(error: &Bound<'_, PyBaseException>, ctx: Ctx<'_>) -> String {
     let py = error.py();
-    let name = match error.get_type().qualname() {
+    let name = match qualname_of(&error.get_type()) {
         Ok(name) => stored(&name),
         Err(err) => {
             record_if_fatal(err, py, ctx);

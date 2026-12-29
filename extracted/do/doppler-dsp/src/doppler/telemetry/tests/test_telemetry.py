@@ -8,11 +8,18 @@ the producer/consumer split across real Python threads.
 """
 
 import threading
+from pathlib import Path
 
 import numpy as np
 import pytest
 
-from doppler.telemetry import Telemetry
+from doppler.telemetry import (
+    Capture,
+    MemoryCapture,
+    Telemetry,
+    read_capture,
+)
+from doppler.wfm import SampleClock
 
 REC_DTYPE = np.dtype(
     [("n", "<u8"), ("value", "<f4"), ("probe", "<u2"), ("flags", "<u2")]
@@ -426,3 +433,280 @@ class TestReadDict:
         tlm.destroy()
         with pytest.raises(RuntimeError, match="destroyed"):
             tlm.read_dict()
+
+
+class TestTimestamps:
+    """An event's timestamp is its own block's, not the start of the run's."""
+
+    FS = 11e6
+    BLOCK = 4096
+
+    def _capture(self, events, fs=FS):
+        tlm = Telemetry(1 << 8)
+        p = tlm.probe("rx.x")
+        clock = None if fs is None else SampleClock(fs)
+        cap = MemoryCapture(tlm, 64, clock)
+        for n in events:
+            tlm.set_now(int(n))
+            tlm.emit(p, 0.0)
+        cap.close()
+        return cap
+
+    def _stamps(self, cap, rows):
+        return cap.read_dict(blocks=rows)["rx.x"][0]
+
+    def test_a_clock_off_nominal_is_held_within_a_sample(self):
+        # 10 s of a clock 10 ppm fast, from an index above 2**37, stamped
+        # with Unix nanoseconds a block.
+        base, t0 = 2**37 + 5, 1_790_000_000_000_000_000
+        true_ns = 1e9 / (self.FS * (1 + 10e-6))
+        n_blk = int(10 * self.FS / self.BLOCK)
+        blocks = [
+            (base + k * self.BLOCK, t0 + round(k * self.BLOCK * true_ns))
+            for k in range(n_blk)
+        ]
+        off = np.random.default_rng(1).integers(0, n_blk * self.BLOCK, 5000)
+        cap = self._capture(base + off)
+        truth = np.rint(off * true_ns).astype(np.int64)
+
+        def worst(rows):
+            got = self._stamps(cap, rows).astype(np.int64) - t0
+            return np.abs(got - truth).max() / true_ns
+
+        assert worst(blocks) < 0.1
+        # The case it rejects: one timestamp, at the start of the run.
+        assert worst(blocks[:1]) > 1000
+
+    def test_before_the_first_block_is_no_time(self):
+        t = self._stamps(self._capture([5, 10], 1e9), [(10, 7)])
+        assert t.dtype == np.dtype("M8[ns]")
+        assert np.isnat(t).tolist() == [True, False]
+        assert int(t[1].astype("int64")) == 7
+
+    def test_a_block_without_a_time_gives_none(self):
+        # Samples lost before 200, and no timestamp for what follows: not
+        # the time the block at 0 would run on to.
+        cap = self._capture([50, 210], 1e9)
+        t = self._stamps(cap, [(0, 0), (200, None)])
+        assert int(t[0].astype("int64")) == 50
+        assert np.isnat(t[1])
+        run_on = self._stamps(cap, [(0, 0)])
+        assert int(run_on[1].astype("int64")) == 210
+
+    def test_the_rows_can_be_numpy(self):
+        rows = np.array([[0, 100], [64, 200]])
+        t = self._stamps(self._capture([0, 64], 1e6), rows)
+        assert t.astype("int64").tolist() == [100, 200]
+
+    @pytest.mark.parametrize("rows", [[], [(5, 0), (5, 9)], [(9, 0), (5, 1)]])
+    def test_blocks_that_do_not_rise_are_refused(self, rows):
+        with pytest.raises(ValueError, match="rising"):
+            self._capture([5]).read_dict(blocks=rows)
+
+    @pytest.mark.parametrize("rows", [5, [5], [(1,)], [("a", 0)], [(-1, 0)]])
+    def test_rows_of_another_shape_are_refused(self, rows):
+        with pytest.raises((TypeError, OverflowError)):
+            self._capture([5]).read_dict(blocks=rows)
+
+    def test_no_sample_rate_is_refused(self):
+        with pytest.raises(ValueError, match="no sample rate"):
+            self._capture([5], None).read_dict(blocks=[(0, 0)])
+
+
+class TestReadingAFileBack:
+    def _file(self, tmp_path):
+        path = tmp_path / "rx.tlm"
+        tlm = Telemetry(1 << 8)
+        p = tlm.probe("rx.x")
+        tlm.probe("rx.silent")
+        with Capture(tlm, 64, path, SampleClock(1e6)):
+            for k in range(3):
+                tlm.set_now(64 * k)
+                tlm.emit(p, float(k))
+        return path
+
+    def test_read_capture(self, tmp_path):
+        path = self._file(tmp_path)
+        assert read_capture(path)["rx.x"].tolist() == [0.0, 1.0, 2.0]
+        assert read_capture(str(path))["rx.silent"].size == 0
+        t, v = read_capture(path, index=True)["rx.x"]
+        assert t.dtype == np.uint64
+        assert t.tolist() == [0, 64, 128]
+        rows = [(0, 100), (128, 200_000)]
+        t, v = read_capture(path, blocks=rows)["rx.x"]
+        assert t.astype("int64").tolist() == [100, 64_100, 200_000]
+        assert v.tolist() == [0.0, 1.0, 2.0]
+
+    def test_what_is_loaded_is_what_was_written(self, tmp_path):
+        path = self._file(tmp_path)
+        cap = MemoryCapture.load(path)
+        assert cap.records().tobytes() == path.read_bytes()
+        assert cap.count == 3
+        assert cap.dropped == 0
+        cap.close()
+
+    def test_refusals(self, tmp_path):
+        with pytest.raises(FileNotFoundError):
+            MemoryCapture.load(tmp_path / "none.tlm")
+        path = self._file(tmp_path)
+        path.write_bytes(path.read_bytes()[:-16])
+        with pytest.raises(ValueError, match="not all of one"):
+            read_capture(path)
+
+
+class TestCadenceAndCsv:
+    def _run(self, cap_of, tlm):
+        a, b = tlm.probe("rx.a"), tlm.probe("rx.b")
+        tlm.set_cadence("rx.a", 100, "last,max")
+        with cap_of(tlm) as cap:
+            for n in range(0, 500, 50):
+                tlm.set_now(n)
+                if n < 250:
+                    tlm.emit(a, n / 7)
+                if n % 100 == 0:
+                    tlm.emit(b, n)
+        return cap
+
+    def test_a_table_reads_back_to_the_records(self, tmp_path):
+        tlm = Telemetry(1 << 8)
+        cap = self._run(lambda t: MemoryCapture(t, 50, None), tlm)
+        out = tmp_path / "rx.csv"
+        cap.write_csv(out)
+        got = np.genfromtxt(out, delimiter=",", names=True, dtype=np.float32)
+        assert (
+            out.read_text("utf-8").splitlines()[0]
+            == "sample,rx.a,rx.b,rx.a.max"
+        )
+        assert got["sample"].tolist() == [0, 100, 200, 300, 400]
+        d = cap.read_dict()
+        # The register holds on to the end; the greatest value does not.
+        assert got["rxa"][:3].tolist() == d["rx.a"].tolist()
+        assert got["rxa"][3:].tolist() == [d["rx.a"][-1]] * 2
+        assert got["rxamax"][:3].tolist() == d["rx.a.max"].tolist()
+        assert np.isnan(got["rxamax"][3:]).all()
+
+    def test_a_file_writes_the_same_table(self, tmp_path):
+        out = [tmp_path / "m.csv", tmp_path / "f.csv"]
+        path = tmp_path / "rx.tlm"
+        for f, make in zip(
+            out,
+            (
+                lambda t: MemoryCapture(t, 50, None),
+                lambda t: Capture(t, 50, path, None),
+            ),
+        ):
+            self._run(make, Telemetry(1 << 8)).write_csv(f)
+        assert out[0].read_bytes() == out[1].read_bytes()
+        MemoryCapture.load(path).write_csv(out[0], "rx.b")
+        assert out[0].read_text("utf-8").splitlines()[:2] == [
+            "sample,rx.b",
+            "0,0",
+        ]
+
+    def test_seconds_are_the_sample_again(self, tmp_path):
+        """For a day at 12 MSa/s, in the arrays, in the table and from a file;
+        a rate comes from the clock or from the caller. Sabotage: the column
+        in 9 digits, as a value is, is red."""
+        fs = 12e6
+        day = int(86400 * fs)
+        at = [0, 1, 7, 12_000_001, day - 12_345, day - 1, day]
+        path = tmp_path / "day.tlm"
+        tlm = Telemetry(1 << 8)
+        a = tlm.probe("rx.a")
+        with Capture(tlm, 1, path, SampleClock(fs)):
+            for n in at:
+                tlm.set_now(n)
+                tlm.emit(a, 1.0)
+        cap = MemoryCapture.load(path)
+        for t in (
+            cap.read_dict(seconds=True)["rx.a"][0],
+            read_capture(path, seconds=True)["rx.a"][0],
+        ):
+            assert t.dtype == np.float64
+            assert np.round(t * fs).astype(np.uint64).tolist() == at
+        out = tmp_path / "day.csv"
+        cap.write_csv(out, seconds=True)
+        rows = [r.split(",") for r in out.read_text("utf-8").splitlines()]
+        assert rows[0] == ["sample", "seconds", "rx.a"]
+        assert [int(r[0]) for r in rows[1:]] == at
+        assert [round(float(r[1]) * fs) for r in rows[1:]] == at
+        # The caller's rate, over the clock's.
+        t, _ = cap.read_dict(seconds=True, fs=1.0)["rx.a"]
+        assert t.tolist() == at
+
+    @pytest.mark.parametrize("load", [False, True])
+    def test_a_filed_table_takes_the_callers_rate(self, tmp_path, load):
+        """Over the clock's, and the clock's without one: from the capture
+        that wrote the file, which reads it back, and from the file loaded.
+        Sabotage: the capture's reload not given fs, or the clock's rate
+        first, is red."""
+        path = tmp_path / "x.tlm"
+        tlm = Telemetry(1 << 8)
+        a = tlm.probe("rx.a")
+        cap = Capture(tlm, 1, path, SampleClock(1e3))
+        for n in (0, 500):
+            tlm.set_now(n)
+            tlm.emit(a, 1.0)
+        cap.close()
+        table = MemoryCapture.load(path) if load else cap
+        out = tmp_path / "x.csv"
+        for more, last in (({}, 0.5), ({"fs": 250.0}, 2.0)):
+            table.write_csv(out, seconds=True, **more)
+            rows = out.read_text("utf-8").splitlines()
+            assert [float(r.split(",")[1]) for r in rows[1:]] == [0.0, last]
+
+    def test_seconds_ask_for_a_rate(self, tmp_path):
+        tlm = Telemetry(1 << 8)
+        a = tlm.probe("rx.a")
+        with MemoryCapture(tlm, 50, None) as cap:
+            tlm.set_now(50)
+            tlm.emit(a, 1.0)
+        with pytest.raises(ValueError, match="give fs"):
+            cap.read_dict(seconds=True)
+        with pytest.raises(ValueError, match="fs"):
+            cap.write_csv(tmp_path / "x.csv", seconds=True)
+        for bad in (-1.0, float("nan"), float("inf")):
+            with pytest.raises(ValueError):
+                cap.read_dict(seconds=True, fs=bad)
+            with pytest.raises(ValueError):
+                cap.write_csv(tmp_path / "x.csv", seconds=True, fs=bad)
+        with pytest.raises(ValueError, match="ask for one"):
+            cap.read_dict(index=True, seconds=True, fs=1.0)
+        assert cap.read_dict(seconds=True, fs=100.0)["rx.a"][0].tolist() == [
+            0.5
+        ]
+        # Off the ring nothing knows the rate.
+        tlm.emit(a, 2.0)
+        with pytest.raises(ValueError, match="give fs"):
+            tlm.read_dict(seconds=True)
+        t, v = tlm.read_dict(seconds=True, fs=100.0)["rx.a"]
+        assert (t.tolist(), v.tolist()) == ([0.5], [2.0])
+
+    def test_a_capture_is_not_replaced_by_its_table(self, tmp_path):
+        """By the one that wrote it, or one loaded from it, and by any name:
+        the table would take the place of the records."""
+        path = tmp_path / "rx.tlm"
+        wrote = self._run(lambda t: Capture(t, 50, path, None), Telemetry(256))
+        side = Path(f"{path}-meta")
+        before = path.read_bytes(), side.read_bytes()
+        (tmp_path / "sub").mkdir()
+        other = tmp_path / "sub" / ".." / "rx.tlm"
+        for cap in (wrote, MemoryCapture.load(path)):
+            for own in (path, side, other):
+                with pytest.raises(ValueError):
+                    cap.write_csv(own)
+        assert (path.read_bytes(), side.read_bytes()) == before
+        MemoryCapture.load(path).write_csv(tmp_path / "rx.csv")
+
+    def test_refusals(self, tmp_path):
+        tlm = Telemetry(1 << 8)
+        tlm.probe("rx.a")
+        for bad in ("median", "", "last,"):
+            with pytest.raises(ValueError):
+                tlm.set_cadence("rx.a", 100, bad)
+        cap = MemoryCapture(tlm, 50, None)
+        with pytest.raises(ValueError, match="close the capture"):
+            cap.write_csv(tmp_path / "x.csv")
+        cap.close()
+        with pytest.raises(ValueError):
+            cap.write_csv(tmp_path / "x.csv", "rx.b")

@@ -100,6 +100,9 @@ def sync_detailed(
 
     `manual` is text you type — opening hours, a returns policy, an FAQ.
 
+    `qa` is one question and the answer you want given. It wins over page text when a visitor asks the
+    same thing.
+
     Indexing runs immediately and the response says how many pages were read and whether it stopped at a
     ceiling. `truncated` is present when it did.
 
@@ -148,6 +151,9 @@ def sync(
 
     `manual` is text you type — opening hours, a returns policy, an FAQ.
 
+    `qa` is one question and the answer you want given. It wins over page text when a visitor asks the
+    same thing.
+
     Indexing runs immediately and the response says how many pages were read and whether it stopped at a
     ceiling. `truncated` is present when it did.
 
@@ -190,6 +196,9 @@ async def asyncio_detailed(
     anywhere, including sites we do not host.
 
     `manual` is text you type — opening hours, a returns policy, an FAQ.
+
+    `qa` is one question and the answer you want given. It wins over page text when a visitor asks the
+    same thing.
 
     Indexing runs immediately and the response says how many pages were read and whether it stopped at a
     ceiling. `truncated` is present when it did.
@@ -236,6 +245,9 @@ async def asyncio(
     anywhere, including sites we do not host.
 
     `manual` is text you type — opening hours, a returns policy, an FAQ.
+
+    `qa` is one question and the answer you want given. It wins over page text when a visitor asks the
+    same thing.
 
     Indexing runs immediately and the response says how many pages were read and whether it stopped at a
     ceiling. `truncated` is present when it did.

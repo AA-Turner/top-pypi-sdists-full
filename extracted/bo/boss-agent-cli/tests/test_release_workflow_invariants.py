@@ -83,6 +83,24 @@ def test_verified_dist_artifact_overwrites_on_rerun():
 	assert upload["with"]["overwrite"] is True
 
 
+def test_preflight_fresh_installs_the_accepted_wheel_before_final_receipt_check():
+	preflight = _workflow()["jobs"]["preflight"]
+	steps = preflight["steps"]
+	build_index = next(i for i, step in enumerate(steps) if step.get("name") == "Build from tracked release inputs")
+	fresh_index = next(i for i, step in enumerate(steps) if step.get("name") == "Fresh install accepted wheel")
+	final_index = next(i for i, step in enumerate(steps) if step.get("name") == "Verify release artifacts")
+	handoff_index = next(i for i, step in enumerate(steps) if step.get("id") == "handoff")
+	fresh = steps[fresh_index]
+
+	assert build_index < fresh_index < final_index < handoff_index
+	assert fresh["timeout-minutes"] == 10
+	assert "--artifacts dist --fresh-install" in fresh["run"]
+	assert "--python \"$RELEASE_PYTHON\" --timeout 180" in fresh["run"]
+	assert "${{" not in fresh["run"]
+	assert not fresh.get("env")
+	assert preflight.get("permissions", _workflow()["permissions"]) == {"contents": "read"}
+
+
 def test_github_release_runs_only_after_pypi_and_ghcr():
 	jobs = _workflow()["jobs"]
 	release = jobs["release"]
@@ -244,6 +262,15 @@ def test_docs_index_covers_every_release_note():
 		)
 
 
+def test_unpublished_release_candidates_are_not_install_instructions():
+	for version in ("4.2.15", "4.2.16", "4.2.17"):
+		path = ROOT / "docs" / "release-candidates" / f"{version}.md"
+		content = path.read_text(encoding="utf-8").lower()
+		assert "未发布" in content
+		assert "not a published release" in content
+		assert "uv tool install" not in content
+
+
 def _publish_blocks() -> tuple[str, str]:
 	checklist = (ROOT / "docs/maintainer/release-checklist.md").read_text(encoding="utf-8")
 	section = checklist.split("## 5. Publish\n", 1)[1].split("\n## ", 1)[0]
@@ -266,6 +293,7 @@ def test_checklist_verifies_the_accepted_batch_before_and_after_tagging():
 		'test -z "$remote_tag"',
 		'bash scripts/build_accepted_dist.sh "$tag" "$accepted_dir"',
 		f"{verify} {gates}",
+		'uv run python scripts/release_receipt.py "$tag" --artifacts "$accepted_dir"',
 		'git tag -a "$tag" -m "$tag" "$head"',
 		'test "$(git rev-parse --verify "refs/tags/$tag^{commit}")" = "$head"',
 		f'{verify} --tag "$tag" {gates}',
@@ -284,9 +312,10 @@ def test_checklist_verifies_the_accepted_batch_before_and_after_tagging():
 		("exists", "lookup"),
 		("build", "lookup build"),
 		("preflight", "lookup build preflight"),
-		("target", "lookup build preflight tag"),
-		("tag-check", "lookup build preflight tag tag-check"),
-		("none", "lookup build preflight tag tag-check push"),
+		("receipt", "lookup build preflight receipt"),
+		("target", "lookup build preflight receipt tag"),
+		("tag-check", "lookup build preflight receipt tag tag-check"),
+		("none", "lookup build preflight receipt tag tag-check push"),
 	],
 )
 def test_checklist_stops_before_push_on_failure(tmp_path, fault, expected):
@@ -300,7 +329,9 @@ step() { echo "$1" >&2; test "$fault" != "$1"; }
 mkdir() { :; }
 bash() { step build; }
 uv() {
-	if [[ "$*" == *" --tag "* ]]; then step tag-check; else step preflight; fi
+	if [[ "$*" == *"release_receipt.py"* ]]; then step receipt
+	elif [[ "$*" == *" --tag "* ]]; then step tag-check
+	else step preflight; fi
 }
 git() {
 	case "$1" in

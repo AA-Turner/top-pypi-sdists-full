@@ -67,6 +67,7 @@ __all__ = (
     "DedicatedTenancySupportEnumType",
     "DedicatedTenancySupportResultEnumType",
     "DeletableCertificateBasedAuthPropertyType",
+    "DeletableIamPropertyType",
     "DeletableSamlPropertyType",
     "DescribeAccountModificationsPaginatorName",
     "DescribeIpGroupsPaginatorName",
@@ -301,6 +302,7 @@ DedicatedTenancySupportResultEnumType = Literal["DISABLED", "ENABLED"]
 DeletableCertificateBasedAuthPropertyType = Literal[
     "CERTIFICATE_BASED_AUTH_PROPERTIES_CERTIFICATE_AUTHORITY_ARN"
 ]
+DeletableIamPropertyType = Literal["WORKSPACE_IAM_ROLE_ARN"]
 DeletableSamlPropertyType = Literal[
     "SAML_PROPERTIES_RELAY_STATE_PARAMETER_NAME", "SAML_PROPERTIES_USER_ACCESS_URL"
 ]
@@ -770,6 +772,7 @@ ServiceName = Literal[
     "kinesisanalytics",
     "kinesisanalyticsv2",
     "kinesisvideo",
+    "kiro-admin",
     "kms",
     "lakeformation",
     "lambda",
@@ -787,7 +790,6 @@ ServiceName = Literal[
     "lightsail",
     "location",
     "logs",
-    "lookoutequipment",
     "m2",
     "machinelearning",
     "macie2",
@@ -870,7 +872,6 @@ ServiceName = Literal[
     "polly",
     "pricing",
     "pricing-plan-manager",
-    "proton",
     "qapps",
     "qbusiness",
     "qconnect",

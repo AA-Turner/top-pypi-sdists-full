@@ -21,6 +21,8 @@ class ResellerSupportDesk:
         instructions (str):
         knowledge (str):
         connected_providers (list[str]): The providers you have a live AI key of your own for.
+        receives_tickets (bool): Whether your clients' tickets reach this desk while it is on. False during a trial
+            until you save your own brand; their tickets go to platform support until then.
     """
 
     enabled: bool
@@ -30,6 +32,7 @@ class ResellerSupportDesk:
     instructions: str
     knowledge: str
     connected_providers: list[str]
+    receives_tickets: bool
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -47,6 +50,8 @@ class ResellerSupportDesk:
 
         connected_providers = self.connected_providers
 
+        receives_tickets = self.receives_tickets
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -58,6 +63,7 @@ class ResellerSupportDesk:
                 "instructions": instructions,
                 "knowledge": knowledge,
                 "connected_providers": connected_providers,
+                "receives_tickets": receives_tickets,
             }
         )
 
@@ -80,6 +86,8 @@ class ResellerSupportDesk:
 
         connected_providers = cast(list[str], d.pop("connected_providers"))
 
+        receives_tickets = d.pop("receives_tickets")
+
         reseller_support_desk = cls(
             enabled=enabled,
             ai_enabled=ai_enabled,
@@ -88,6 +96,7 @@ class ResellerSupportDesk:
             instructions=instructions,
             knowledge=knowledge,
             connected_providers=connected_providers,
+            receives_tickets=receives_tickets,
         )
 
         reseller_support_desk.additional_properties = d

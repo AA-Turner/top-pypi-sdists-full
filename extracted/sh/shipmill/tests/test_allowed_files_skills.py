@@ -3,7 +3,7 @@ checks over the files that say so"""
 
 import re
 
-from shipmill.bundle import skills_dir
+from shipmill.host.skills import skills_dir
 
 TRIAGE = skills_dir() / "github-issue-triage" / "references"
 RESOLVE = skills_dir() / "github-issue-resolve" / "SKILL.md"
@@ -35,7 +35,7 @@ def test_s085_11_a_proposed_plan_writes_its_files_paths_in_backticks() -> None:
     text = (TRIAGE / "autonomy.md").read_text(encoding="utf-8")
     [line] = [line for line in text.splitlines() if 'fix = "propose":' in line]
     assert "Its `Files:` line writes each path in backticks" in line
-    assert "``Files: `src/shipmill/gate.py`, `tests/test_gate*.py` ``" in line
+    assert "``Files: `src/shipmill/commands/gate.py`, `tests/test_gate*.py` ``" in line
 
 
 def test_s085_12_the_implementer_brief_passes_the_allowed_files_and_a_file_outside_is_a_decision() -> None:

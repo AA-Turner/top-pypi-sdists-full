@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from json.decoder import JSONDecodeError
 from types import NoneType
 from typing import Any, ClassVar, Literal
+from uuid import UUID
 
 import backoff
 from aiohttp import ClientConnectionError, ClientResponse, ClientTimeout
@@ -2574,6 +2575,26 @@ class AlexaAPI:
         return None
 
     @staticmethod
+    @_catch_all_exceptions
+    async def set_automation_enabled(
+        login: AlexaLogin, automation_id: str, enabled: bool
+    ) -> bool:
+        """Enable or disable a routine by automation ID."""
+        if not automation_id.strip() or automation_id in (".", ".."):
+            return False
+        status = "ENABLED" if enabled else "DISABLED"
+        routine = urllib.parse.quote(automation_id, safe="")
+        response = await AlexaAPI._static_request(
+            "put",
+            login,
+            f"/api/routines/routine/{routine}/status",
+            query={"value": status},
+            data={"automationId": automation_id},
+        )
+        result, valid = await get_json_value(response, None, dict)
+        return valid and result.get("status") == status
+
+    @staticmethod
     def _is_usable_history_activity(activity: dict[str, Any]) -> bool:
         """Identify voice history suitable for last_called."""
         serial = activity.get("deviceSerialNumber")
@@ -4971,6 +4992,45 @@ class AlexaAPI:
         return events
 
     @staticmethod
+    async def _alerts_api_origin(login: AlexaLogin) -> str | None:
+        """Discover and validate the account's alerts API origin."""
+        api_url = getattr(login, "_alexa_alarms_api_url", None)
+        # Going through _static_request again also refreshes an expired token.
+        if not api_url or (login.expires_in and login.expires_in - time.time() < 0):
+            response = await AlexaAPI._static_request("get", login, "/api/endpoints")
+            try:
+                api_url, valid = await get_json_value(response, "alexaApiUrl", str)
+            finally:
+                if response is not None:
+                    response.release()
+            if not valid:
+                return None
+        if not isinstance(api_url, str):
+            return None
+        try:
+            origin = urllib.parse.urlsplit(api_url)
+            host = origin.hostname or ""
+            if (
+                origin.scheme != "https" or origin.username is not None
+                or origin.password is not None
+                or origin.port not in (None, 443) or origin.path not in ("", "/")
+                or origin.query or origin.fragment
+                or not any(
+                    host == domain or host.endswith("." + domain)
+                    for domain in ("amazon.com", "amazonalexa.com", login.url.lower())
+                )
+            ):
+                return None
+            canonical = URL(api_url).origin()
+            if canonical.raw_host != host:
+                return None
+            api_url = str(canonical)
+        except ValueError:
+            return None
+        login._alexa_alarms_api_url = api_url
+        return api_url
+
+    @staticmethod
     async def _alarm_request(
         method: str,
         login: AlexaLogin,
@@ -4990,18 +5050,15 @@ class AlexaAPI:
         Returns the response, or None on failure
 
         """
-        api_url = getattr(login, "_alexa_alarms_api_url", None)
-        # Going through _static_request again also refreshes an expired token.
-        if not api_url or (login.expires_in and login.expires_in - time.time() < 0):
-            response = await AlexaAPI._static_request("get", login, "/api/endpoints")
-            api_url, valid = await get_json_value(response, "alexaApiUrl", str)
-            if not valid:
-                return None
-            api_url = api_url.rstrip("/")
-            login._alexa_alarms_api_url = api_url
-        url = URL(f"{api_url}/v1/alerts/alarms{uri}")
-        if not login.access_token:
+        api_url = await AlexaAPI._alerts_api_origin(login)
+        if not api_url or not login.access_token:
             return None
+        url = URL(f"{api_url}/v1/alerts/alarms{uri}")
+        if method == "get":
+            return await send_request(
+                login.session, method, url,
+                login, RequestProfile.ALARMS, allow_redirects=False,
+            )
         response = await send_request(
             login.session, method, url, login, RequestProfile.ALARMS, data=data
         )
@@ -5017,6 +5074,138 @@ class AlexaAPI:
 
     @staticmethod
     @_catch_all_exceptions
+    async def get_alarms(  # noqa: PLR0911
+        login: AlexaLogin,
+    ) -> list[dict[str, Any]] | None:
+        """Read a complete alarms-v1 snapshot, or None on incomplete retrieval.
+
+        This is independent of the legacy notifications API. Continuations are
+        accepted only for the same HTTPS alarms collection, never arbitrary URLs.
+        Authentication and throttling errors propagate to the caller.
+        """
+        path = "/v1/alerts/alarms"
+        alarms: list[dict[str, Any]] = []
+        uri = ""
+        seen: set[str] = set()
+        total: int | None = None
+        for _ in range(10):
+            response = await AlexaAPI._alarm_request("get", login, uri)
+            if response is None:
+                return None
+            try:
+                if response.status in (401, 429):
+                    await AlexaAPI._process_response(response, login)
+                if response.status != 200:
+                    return None
+                payload = await response.json(content_type=None)
+            except (ValueError, ClientConnectionError):
+                return None
+            finally:
+                response.release()
+            if not isinstance(payload, dict):
+                return None
+            rows = payload.get("alarms")
+            if not isinstance(rows, list) or any(
+                not isinstance(row, dict) for row in rows
+            ):
+                return None
+            alarms.extend(rows)
+            count = payload.get("totalCount")
+            if type(count) is int:
+                if total is not None and count != total:
+                    return None
+                total = count
+            links = payload.get("links", {})
+            if not isinstance(links, dict):
+                return None
+            next_link = links.get("next")
+            if isinstance(next_link, dict):
+                next_link = next_link.get("href") or next_link.get("url")
+                if not next_link and total != len(alarms):
+                    return None
+            if next_link is None or next_link == "":
+                if total is not None and len(alarms) != total:
+                    return None
+                return alarms
+            if not isinstance(next_link, str) or not next_link.startswith(
+                ("https://", "/", "?")
+            ):
+                return None
+            try:
+                base = urllib.parse.urlsplit(login._alexa_alarms_api_url)
+                target = urllib.parse.urlsplit(
+                    urllib.parse.urljoin(
+                        login._alexa_alarms_api_url + path + uri, next_link
+                    )
+                )
+                if (
+                    base.scheme != "https" or target.scheme != "https"
+                    or target.hostname != base.hostname or target.port != base.port
+                    or target.username or target.password or target.fragment
+                    or target.path != path or not target.query
+                ):
+                    return None
+            except (AttributeError, ValueError):
+                return None
+            uri = "?" + target.query
+            if uri in seen:
+                return None
+            seen.add(uri)
+        return None
+
+    @staticmethod
+    async def get_timer(  # noqa: PLR0911
+        login: AlexaLogin, timer_id: str
+    ) -> tuple[int | None, dict[str, Any] | None]:
+        """Read one full timer ID (including _TIMER).
+
+        Return the individual timer's HTTP status without changing login state
+        based on that response. Host discovery uses normal authenticated request
+        handling, which may refresh or invalidate login state and propagate
+        authentication or throttling errors.
+        """
+        if not isinstance(timer_id, str) or not timer_id.endswith("_TIMER"):
+            return None, None
+        try:
+            if str(UUID(timer_id[:-6])) != timer_id[:-6].lower():
+                return None, None
+        except ValueError:
+            return None, None
+        if login.close_requested or login.session.closed or not login.access_token:
+            return None, None
+        try:
+            base = await AlexaAPI._alerts_api_origin(login)
+            if not base:
+                return None, None
+            async with asyncio.timeout(3):
+                response = await send_request(
+                    login.session, "get",
+                    URL(base.rstrip("/") + "/v1/alerts/timers/" + timer_id),
+                    login, RequestProfile.ALARMS, allow_redirects=False,
+                )
+                try:
+                    status = response.status
+                    _LOGGER.debug("Timer read returned HTTP %s", status)
+                    if status != 200:
+                        return status, None
+                    payload = await response.json(content_type=None)
+                finally:
+                    response.release()
+        except (
+            AlexapyLoginError,
+            AlexapyTooManyRequestsError,
+            AlexapyLoginCloseRequested,
+        ):
+            raise
+        except Exception as exc:
+            _LOGGER.debug("Mobile timer read failed: %s", type(exc).__name__)
+            return None, None
+        if not isinstance(payload, dict) or payload.get("id") != timer_id:
+            return None, None
+        return status, payload
+
+    @staticmethod
+    @_catch_all_exceptions
     async def create_alarm(
         login: AlexaLogin,
         serial: str,
@@ -5024,6 +5213,7 @@ class AlexaAPI:
         scheduled_time: str,
         recurrence: dict[str, Any] | None = None,
         sound_id: str | None = None,
+        extensions: list[dict[str, Any]] | None = None,
     ) -> bool:
         """Create an alarm on a device.
 
@@ -5034,6 +5224,7 @@ class AlexaAPI:
         scheduled_time (str): First ring in the device's time, as YYYY-MM-DDTHH:MM:SS
         recurrence (dict): Repeat rule, such as {"freq": "DAILY", "byDay": []}
         sound_id (str): Alarm tone id
+        extensions (list): Optional extensions, e.g. WAKE_UP_LIGHTS; defaults to none.
 
         Returns True if successful
 
@@ -5043,7 +5234,7 @@ class AlexaAPI:
             trigger["recurrence"] = recurrence
         data: dict[str, Any] = {
             "trigger": trigger,
-            "extensions": [],
+            "extensions": extensions if extensions is not None else [],
             "endpointId": f"{serial}@{device_type}",
         }
         if sound_id:
@@ -5058,6 +5249,7 @@ class AlexaAPI:
         notification_index: str,
         scheduled_time: str,
         sound_id: str | None = None,
+        extensions: list[dict[str, Any]] | None = None,
     ) -> bool:
         """Turn an alarm on.
 
@@ -5066,13 +5258,14 @@ class AlexaAPI:
         notification_index (str): The alarm's notificationIndex
         scheduled_time (str): Next ring in the device's time, as YYYY-MM-DDTHH:MM:SS
         sound_id (str): The alarm's tone id
+        extensions (list): Optional extensions, e.g. WAKE_UP_LIGHTS; defaults to none.
 
         Returns True if successful
 
         """
         data: dict[str, Any] = {
             "trigger": {"scheduledTime": scheduled_time},
-            "extensions": [],
+            "extensions": extensions if extensions is not None else [],
         }
         if sound_id:
             data["assets"] = [{"type": "TONE", "assetId": sound_id}]
@@ -5089,6 +5282,7 @@ class AlexaAPI:
         scheduled_time: str,
         recurrence: dict[str, Any] | None = None,
         sound_id: str | None = None,
+        extensions: list[dict[str, Any]] | None = None,
     ) -> bool:
         """Change the time of an alarm.
 
@@ -5101,6 +5295,7 @@ class AlexaAPI:
         scheduled_time (str): Next ring in the device's time, as YYYY-MM-DDTHH:MM:SS
         recurrence (dict): Repeat rule, such as {"freq": "DAILY", "byDay": []}
         sound_id (str): The alarm's tone id
+        extensions (list): Optional extensions, e.g. WAKE_UP_LIGHTS; defaults to none.
 
         Returns True if successful
 
@@ -5108,7 +5303,10 @@ class AlexaAPI:
         trigger: dict[str, Any] = {"scheduledTime": scheduled_time}
         if recurrence:
             trigger["recurrence"] = recurrence
-        data: dict[str, Any] = {"trigger": trigger, "extensions": []}
+        data: dict[str, Any] = {
+            "trigger": trigger,
+            "extensions": extensions if extensions is not None else [],
+        }
         if sound_id:
             data["assets"] = [{"type": "TONE", "assetId": sound_id}]
         response = await AlexaAPI._alarm_request(

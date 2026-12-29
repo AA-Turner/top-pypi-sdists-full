@@ -91,7 +91,7 @@ pub(crate) fn lower_validator(
             prefixes(graph, query.prefixes, namespaces)?,
             text.value()
         ))
-        .map_err(|e| Error::Invalid(format!("SPARQL parse error: {e}")))?;
+        .map_err(|e| Error::ValidationFailure(format!("SPARQL parse error: {e}")))?;
     let mut visitor = ConstraintQuery {
         path,
         shapes_graph: false,
@@ -344,7 +344,11 @@ impl ConstraintQuery<'_> {
             }
             G::Values { .. } => {
                 return Err(Error::ValidationFailure(
-                    "SPARQL constraints cannot use VALUES".into(),
+                    "SPARQL constraints cannot use VALUES (SHACL 1.0, appendix A). Use \
+                     FILTER (?x IN (...)) for a variable that has a value, or put the values in \
+                     the data. The draft of SHACL 1.2 allows VALUES for variables that SHACL \
+                     gives no value."
+                        .into(),
                 ));
             }
             G::Bgp { patterns } => {
@@ -430,7 +434,11 @@ impl ConstraintQuery<'_> {
             } => {
                 if !variables.iter().any(|v| v.as_str() == "this") {
                     return Err(Error::ValidationFailure(
-                        "Every SELECT in a SPARQL constraint must project ?this".into(),
+                        "Every SELECT in a SPARQL constraint must project $this, also that of a \
+                         subquery (SHACL 1.0, appendix A). Add $this to the SELECT, and to a \
+                         GROUP BY if there are aggregates. The draft of SHACL 1.2 asks it only \
+                         of the outermost SELECT."
+                            .into(),
                     ));
                 }
                 for v in variables.iter() {
@@ -551,11 +559,17 @@ impl SparqlConstraint {
                     result_messages.insert(interpolate(message, &bindings, None).into());
                 }
             }
-            for message in &self.messages {
-                // pySHACL keeps a component message's language tag and emits
-                // other interpolated messages as untagged string literals.
-                let language = self.component.is_some().then(|| message_language(message));
-                result_messages.insert(interpolate(message, &bindings, language.flatten()).into());
+            if let Some(message) = self.query_message(solution.get("message")) {
+                let language = message_language(message);
+                result_messages.insert(interpolate(message, &bindings, language).into());
+            } else {
+                for message in &self.messages {
+                    // pySHACL keeps a component message's language tag and emits
+                    // other interpolated messages as untagged string literals.
+                    let language = self.component.is_some().then(|| message_language(message));
+                    result_messages
+                        .insert(interpolate(message, &bindings, language.flatten()).into());
+                }
             }
             rows.push(SparqlRow {
                 focus: solution
@@ -568,6 +582,18 @@ impl SparqlConstraint {
             });
         }
         Ok(rows)
+    }
+
+    /// The message that the query itself gives for a result. It replaces the declared ones
+    /// (SHACL 1.0, section 5.3.2). A parameter named `message` is input, not such a message.
+    fn query_message<'a>(&self, bound: Option<&'a Term>) -> Option<&'a Term> {
+        let is_parameter = || self.bindings.iter().any(|(v, _)| v.as_str() == "message");
+        bound.filter(|term| {
+            matches!(term, Term::Literal(literal)
+                if literal.language().is_some()
+                    || literal.datatype() == iri(XSD, "string").as_ref())
+                && !is_parameter()
+        })
     }
 
     /// pySHACL also fills in `{$path}` on property shapes, and `{$value}` with

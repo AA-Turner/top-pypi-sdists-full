@@ -36,12 +36,10 @@ from typing import TYPE_CHECKING
 from tomlrt._comma_ops import Gap
 from tomlrt._errors import TOMLError
 from tomlrt._scalar import _STRING_ESCAPES
-from tomlrt._slots import KVSlot, StructuralHeaderSlot, ensure_terminator
+from tomlrt._slots import KVSlot, StructuralHeaderSlot
 from tomlrt._trivia import (
     leading_ws,
-    retarget_newlines,
     separator_end,
-    split_line,
     split_lines,
     strip_trailing_ws,
 )
@@ -184,32 +182,31 @@ def _resolve_format_options(
 # ---------------------------------------------------------------------------
 
 
-def _canon_comment_text(text: str) -> str:
-    """Rewrite a comment lexeme to canonical ``# body`` / ``#`` form."""
-    assert text.startswith("#"), text
-    body = text[1:].rstrip().lstrip(" \t")
+def _canon_comment_text(line: str, options: FormatOptions) -> str:
+    """Keep the comment on a row, optionally normalising it to ``# body``."""
+    body = line.partition("#")[2]
+    if not options.normalize_comments:
+        return "#" + body.rstrip("\r\n")
+    body = body.rstrip().lstrip(" \t")
     return "# " + body if body else "#"
 
 
-def _canon_trivia_text(t: str, *, comments: bool, comment_indent: str = "") -> str:
-    """Return ``t`` with its lines normalised.
-
-    Strips trailing whitespace, collapses runs of blank lines, and restamps
-    comments with ``comment_indent``. Comment text is rewritten via
-    :func:`_canon_comment_text` when ``comments`` is true; newline
-    retargeting is left to the caller.
-    """
+def _canon_trivia_text(
+    t: str, nl: str, options: FormatOptions, comment_indent: str = ""
+) -> str:
+    """Reindent comment lines and collapse each run of blank lines to one."""
     out: list[str] = []
     previous_line_blank = False
     for line in split_lines(t):
-        pre, comment, term = split_line(line)
-        if comment:
+        blank = "#" not in line
+        if not blank:
             out.append(comment_indent)
-            out.append(_canon_comment_text(comment) if comments else comment)
-            out.append(term)
-        elif not previous_line_blank:
-            out.append(pre.strip(" \t") + term)
-        previous_line_blank = not comment
+            out.append(_canon_comment_text(line, options))
+        elif previous_line_blank:
+            continue
+        if line.endswith("\n"):
+            out.append(nl)
+        previous_line_blank = blank
     return "".join(out)
 
 
@@ -244,9 +241,7 @@ def _canon_leading(
     middle = strip_trailing_ws(leading[cut:])
 
     if middle:
-        middle = _canon_trivia_text(
-            retarget_newlines(middle, nl), comments=options.normalize_comments
-        )
+        middle = _canon_trivia_text(middle, nl, options)
 
     if target_blanks is None:
         n_blanks = head_count
@@ -264,15 +259,14 @@ def _canon_leading(
 # ---------------------------------------------------------------------------
 
 
-def _canon_eol(eol: str, *, nl: str, options: FormatOptions) -> str:
-    """Normalise an EOL run: retarget, canonicalise, respace."""
-    eol = retarget_newlines(eol, nl)
+def _canon_eol(
+    eol: str, term: str, options: FormatOptions, *, opening: bool = False
+) -> str:
+    """End a row, preserving authored comment spacing only after an opener."""
     if "#" not in eol:
-        return eol.lstrip(" \t")
-    _pre, comment, term = split_line(eol)
-    if options.normalize_comments:
-        comment = _canon_comment_text(comment)
-    return f"{' ' * options.eol_comment_spaces}{comment}{term}"
+        return term
+    pre = leading_ws(eol) if opening else " " * options.eol_comment_spaces
+    return pre + _canon_comment_text(eol, options) + term
 
 
 # ---------------------------------------------------------------------------
@@ -376,7 +370,9 @@ def _canon_slot(
         slot.inner_pre = ""
         slot.inner_post = ""
         slot.key_seps = (".",) * (len(slot.key_parts) - 1)
-    slot.eol = _canon_eol(slot.eol, nl=nl, options=options)
+    # Only the actual document tail may retain no final newline.
+    term = nl if slot._next is not None or "\n" in slot.eol else ""  # noqa: SLF001
+    slot.eol = _canon_eol(slot.eol, term, options)
     _canon_leading(
         slot,
         nl=nl,
@@ -416,13 +412,39 @@ def _canon_value(
             outer_indent=outer,
         )
     else:
-        _layout_without_comments(v)
+        _layout_single_line(v)
 
     for it in v.items:
         if isinstance(it, InlineTableEntry):
             _canon_key_equals(it, options=options)
         it.value = _canon_value(it.value, nl=nl, options=options, indent=indent)
     return v
+
+
+def _layout_single_line(v: ArrayValue | InlineTableValue) -> None:
+    for item in v.items:
+        item.gap = ", "
+    v.end_single_line()
+
+
+def _canon_gap(
+    text: str,
+    nl: str,
+    item_indent: str,
+    options: FormatOptions,
+    *,
+    opening: bool = False,
+) -> str:
+    """End the row and keep its comment lines, leaving the next row unindented."""
+    if "#" not in text:
+        return nl
+    gap = Gap(text)
+    eol, second = gap.comment_rows
+    above = second + gap.above
+    row = _canon_eol(eol, nl, options, opening=opening)
+    if "#" in above:
+        row += _canon_trivia_text(above, nl, options, item_indent)
+    return row
 
 
 def _canon_multiline_shape(
@@ -435,82 +457,24 @@ def _canon_multiline_shape(
 ) -> None:
     """Apply multi-line canonical shape to ``v``, leaving nested values alone."""
     items = v.items
-    if not v.has_own_comment():
-        _layout_without_comments(
-            v,
-            item_pad=nl + item_indent,
-            closing_pad=nl + outer_indent,
-            trailing_comma=options.multiline_trailing_comma,
-        )
+    opening = _canon_gap(v.opening, nl, item_indent, options, opening=True)
+    v.opening = opening + (item_indent if items else outer_indent)
+    if not items:
         return
-    count = len(items)
-    opening = Gap(v.opening)
-    pre, comment, _term = split_line(opening.head)
-    v.opening = _canon_gap(
-        opening,
-        pre + _canon_comment(comment, options) if comment else "",
-        nl=nl,
-        options=options,
-        comment_indent=item_indent,
-        indent=item_indent if items else outer_indent,
-    )
-    for k, item in enumerate(items, 1):
-        gap = Gap(item.gap)
-        row = "," if k < count or options.multiline_trailing_comma else ""
-        if comment := gap.take_comment(nl).lstrip():
-            row += " " * options.eol_comment_spaces + _canon_comment(comment, options)
-        item.gap = _canon_gap(
-            gap,
-            row,
-            nl=nl,
-            options=options,
-            comment_indent=item_indent,
-            indent=item_indent if k < count else outer_indent,
-        )
-
-
-def _canon_gap(
-    gap: Gap,
-    row: str,
-    *,
-    nl: str,
-    options: FormatOptions,
-    comment_indent: str,
-    indent: str,
-) -> str:
-    """Follow ``row`` with the gap's comment lines, if any, and an indent."""
-    above = ""
-    if "#" in gap.above:
-        above = _canon_trivia_text(
-            retarget_newlines(gap.above, nl),
-            comments=options.normalize_comments,
-            comment_indent=comment_indent,
-        )
-    return row + nl + above + indent
-
-
-def _canon_comment(comment: str, options: FormatOptions) -> str:
-    return _canon_comment_text(comment) if options.normalize_comments else comment
-
-
-def _layout_without_comments(
-    v: ArrayValue | InlineTableValue,
-    *,
-    item_pad: str | None = None,
-    closing_pad: str = "",
-    trailing_comma: bool = False,
-) -> None:
-    """Lay out one item per row when given row pads, otherwise use one line."""
-    n = len(v.items)
-    if item_pad is None:
-        v.opening = closing_pad = v._single_line_pad if n else ""  # noqa: SLF001
-        item_pad = " "
-    else:
-        v.opening = item_pad if n else closing_pad
-    for item in v.items:
-        item.gap = "," + item_pad
-    if n:
-        v.items[-1].gap = ("," if trailing_comma else "") + closing_pad
+    separator = "," + nl + item_indent
+    last = items[-1]
+    for item in items:
+        if item is last:
+            comma = "," if options.multiline_trailing_comma else ""
+            item.gap = (
+                comma + _canon_gap(item.gap, nl, item_indent, options) + outer_indent
+            )
+        elif "#" in item.gap:
+            item.gap = (
+                "," + _canon_gap(item.gap, nl, item_indent, options) + item_indent
+            )
+        else:
+            item.gap = separator
 
 
 def set_comma_value_multiline(
@@ -548,7 +512,7 @@ def set_comma_value_multiline(
                 "cannot collapse to single line: EOL or leading comments would be lost"
             )
             raise TOMLError(msg)
-        _layout_without_comments(value)
+        _layout_single_line(value)
     # The explicit single<->multi toggle is the one operation that can flip
     # shape without removing an item; drop the memo so it recomputes.
     value.reset_multiline_cache()
@@ -645,9 +609,6 @@ def format_slots(
             options=options,
             max_preserved_blanks=head_blank_cap if prev is None else None,
         )
-        # Only the actual document tail may retain no final newline.
-        if slot._next is not None:  # noqa: SLF001
-            ensure_terminator(slot, nl)
         prev = slot
 
 
@@ -663,9 +624,7 @@ def format_document_trailing(
     cleanup as :func:`_canon_trivia_text`. The preamble/epilogue split
     is unaffected.
     """
-    return _canon_trivia_text(
-        retarget_newlines(trailing, nl), comments=options.normalize_comments
-    )
+    return _canon_trivia_text(trailing, nl, options)
 
 
 __all__ = [

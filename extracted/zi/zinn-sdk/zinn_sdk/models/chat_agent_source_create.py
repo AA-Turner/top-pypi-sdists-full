@@ -18,13 +18,15 @@ class ChatAgentSourceCreate:
     Attributes:
         kind (ChatAgentSourceCreateKind):
         url (str | Unset): Required for `crawl` — the address to start from. Same-site links are followed.
-        text (str | Unset): Required for `manual`.
+        text (str | Unset): Required for `manual`, and for `qa`: the answer.
+        question (str | Unset): Required for `qa`.
         title (str | Unset): A label you will recognise on the screen.
     """
 
     kind: ChatAgentSourceCreateKind
     url: str | Unset = UNSET
     text: str | Unset = UNSET
+    question: str | Unset = UNSET
     title: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -34,6 +36,8 @@ class ChatAgentSourceCreate:
         url = self.url
 
         text = self.text
+
+        question = self.question
 
         title = self.title
 
@@ -48,6 +52,8 @@ class ChatAgentSourceCreate:
             field_dict["url"] = url
         if text is not UNSET:
             field_dict["text"] = text
+        if question is not UNSET:
+            field_dict["question"] = question
         if title is not UNSET:
             field_dict["title"] = title
 
@@ -62,12 +68,15 @@ class ChatAgentSourceCreate:
 
         text = d.pop("text", UNSET)
 
+        question = d.pop("question", UNSET)
+
         title = d.pop("title", UNSET)
 
         chat_agent_source_create = cls(
             kind=kind,
             url=url,
             text=text,
+            question=question,
             title=title,
         )
 

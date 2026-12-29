@@ -97,9 +97,8 @@ NO_ANSWER = "Probe's local service did not answer"
 #: Said after a cause that names no fix of its own.
 RELAUNCH_ADVICE = "launch it again, and if this repeats, run `probe repair`"
 #: Said when `probe exec` loses its service or its command: what still runs, and what still records it.
-SERVICE_RESTARTED = "Probe's local service stopped or restarted (an update does this)."
-STILL_RECORDING = (f"{SERVICE_RESTARTED} Your program keeps running and this command still records its run;"
-                   " this waits for it.")
+SERVICE_RESTARTED = "Probe's local service stopped or restarted, as it does for an update."
+STILL_RECORDING = f"{SERVICE_RESTARTED} Your program keeps running and is still recorded: nothing to do."
 STILL_LAUNCHING = f"{SERVICE_RESTARTED} This command carries on and starts your program."
 RECORDER_GONE = ("the Probe command recording this run ended early. Your program keeps running, and this waits"
                  " for it; probe run get <run> shows what was recorded.")

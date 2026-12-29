@@ -16,12 +16,7 @@ class PressureVessel(Problem):
 
         d1, d2, r, L = x[:, 0] * 0.0625, x[:, 1] * 0.0625, x[:, 2], x[:, 3]
 
-        out["F"] = (
-            0.6224 * d1 * r * L
-            + 1.7781 * d2 * r**2
-            + 3.1661 * d1**2 * L
-            + 19.84 * d1**2 * r
-        )
+        out["F"] = 0.6224 * d1 * r * L + 1.7781 * d2 * r**2 + 3.1661 * d1**2 * L + 19.84 * d1**2 * r
 
         g1 = (-d1 + 0.0193 * r) / 3
         g2 = (-d2 + 0.00954 * r) / 3
@@ -31,7 +26,8 @@ class PressureVessel(Problem):
         out["G"] = anp.column_stack([g1, g2, g3, g4])
 
     def _calc_pareto_front(self):
-        return 5.8853e03
+        return 5885.33277
 
     def _calc_pareto_set(self):
-        return [13, 7, 42.0984456, 176.6366]
+        # the thicknesses d1 and d2 are continuous here, not multiples of 0.0625
+        return [12.4506985, 6.1543868, 40.3196188, 200.0]

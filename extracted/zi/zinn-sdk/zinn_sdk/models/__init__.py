@@ -1503,6 +1503,10 @@ from .api_key import ApiKey
 from .api_key_create import ApiKeyCreate
 from .api_key_created import ApiKeyCreated
 from .api_key_page import ApiKeyPage
+from .app_ai_chat_completions_body import AppAiChatCompletionsBody
+from .app_ai_chat_completions_body_messages_item import AppAiChatCompletionsBodyMessagesItem
+from .app_ai_chat_completions_response_200 import AppAiChatCompletionsResponse200
+from .app_ai_models_response_200 import AppAiModelsResponse200
 from .app_release import AppRelease
 from .app_release_action import AppReleaseAction
 from .app_release_list import AppReleaseList
@@ -1991,6 +1995,8 @@ from .chat_agent_source_kind import ChatAgentSourceKind
 from .chat_agent_source_run import ChatAgentSourceRun
 from .chat_agent_source_state import ChatAgentSourceState
 from .chat_agent_status import ChatAgentStatus
+from .chat_agent_unanswered import ChatAgentUnanswered
+from .chat_agent_unanswered_questions_item import ChatAgentUnansweredQuestionsItem
 from .chat_agent_update import ChatAgentUpdate
 from .chat_agent_update_launcher_position import ChatAgentUpdateLauncherPosition
 from .chat_agent_update_status import ChatAgentUpdateStatus
@@ -2484,6 +2490,8 @@ from .confirm_order_card_payment_body import ConfirmOrderCardPaymentBody
 from .confirm_public_email_fix_body import ConfirmPublicEmailFixBody
 from .confirm_public_email_fix_response_200 import ConfirmPublicEmailFixResponse200
 from .confirm_public_email_fix_response_200_status import ConfirmPublicEmailFixResponse200Status
+from .confirm_seo_google_body import ConfirmSeoGoogleBody
+from .confirm_seo_google_body_answer import ConfirmSeoGoogleBodyAnswer
 from .confirm_zinn_news_body import ConfirmZinnNewsBody
 from .confirm_zinn_news_response_200 import ConfirmZinnNewsResponse200
 from .confirm_zinn_news_response_200_status import ConfirmZinnNewsResponse200Status
@@ -2494,11 +2502,14 @@ from .connect_ads_word_press_zaraz_response_201 import ConnectAdsWordPressZarazR
 from .connect_compute_server_managed_care_body import ConnectComputeServerManagedCareBody
 from .connect_compute_server_managed_care_body_access import ConnectComputeServerManagedCareBodyAccess
 from .connect_compute_server_managed_care_response_202 import ConnectComputeServerManagedCareResponse202
+from .connect_container_campaigns_body import ConnectContainerCampaignsBody
 from .connect_container_cloudflare_body import ConnectContainerCloudflareBody
 from .connect_container_cloudflare_response_200 import ConnectContainerCloudflareResponse200
 from .connect_email_marketing_whatsapp_body import ConnectEmailMarketingWhatsappBody
 from .connect_external_backup_request import ConnectExternalBackupRequest
 from .connect_external_site_body import ConnectExternalSiteBody
+from .connect_finish_request import ConnectFinishRequest
+from .connect_finish_result import ConnectFinishResult
 from .connect_lead_find_key_vendor import ConnectLeadFindKeyVendor
 from .connect_panel_request import ConnectPanelRequest
 from .connect_refusal import ConnectRefusal
@@ -2558,6 +2569,16 @@ from .contact_marketplace_freelancer_response_201 import ContactMarketplaceFreel
 from .container_abuse_state import ContainerAbuseState
 from .container_abuse_state_kind import ContainerAbuseStateKind
 from .container_abuse_state_state import ContainerAbuseStateState
+from .container_addons import ContainerAddons
+from .container_addons_addons_item import ContainerAddonsAddonsItem
+from .container_addons_addons_item_key import ContainerAddonsAddonsItemKey
+from .container_addons_addons_item_price_from_type_1 import ContainerAddonsAddonsItemPriceFromType1
+from .container_addons_addons_item_state import ContainerAddonsAddonsItemState
+from .container_addons_upgrade_to_type_1 import ContainerAddonsUpgradeToType1
+from .container_ai import ContainerAi
+from .container_ai_paused_by_type_1 import ContainerAiPausedByType1
+from .container_ai_paused_by_type_2_type_1 import ContainerAiPausedByType2Type1
+from .container_ai_paused_by_type_3_type_1 import ContainerAiPausedByType3Type1
 from .container_alert_routing import ContainerAlertRouting
 from .container_app import ContainerApp
 from .container_app_crash_type_0 import ContainerAppCrashType0
@@ -2567,6 +2588,7 @@ from .container_app_create_env import ContainerAppCreateEnv
 from .container_app_create_plan import ContainerAppCreatePlan
 from .container_app_create_source import ContainerAppCreateSource
 from .container_app_env import ContainerAppEnv
+from .container_app_flood_guard_limit import ContainerAppFloodGuardLimit
 from .container_app_list import ContainerAppList
 from .container_app_list_plans_item import ContainerAppListPlansItem
 from .container_app_preview_type_1 import ContainerAppPreviewType1
@@ -2582,9 +2604,22 @@ from .container_app_update_processes_item import ContainerAppUpdateProcessesItem
 from .container_app_update_processes_item_kind import ContainerAppUpdateProcessesItemKind
 from .container_app_update_runtime import ContainerAppUpdateRuntime
 from .container_app_upgrade_to_type_1 import ContainerAppUpgradeToType1
+from .container_backup import ContainerBackup
+from .container_backup_kind import ContainerBackupKind
+from .container_backup_policy import ContainerBackupPolicy
+from .container_backup_status import ContainerBackupStatus
 from .container_build import ContainerBuild
 from .container_build_failure_code import ContainerBuildFailureCode
+from .container_build_queue_state import ContainerBuildQueueState
 from .container_build_status import ContainerBuildStatus
+from .container_campaigns_addon import ContainerCampaignsAddon
+from .container_campaigns_addon_reason_type_1 import ContainerCampaignsAddonReasonType1
+from .container_campaigns_addon_reason_type_2_type_1 import ContainerCampaignsAddonReasonType2Type1
+from .container_campaigns_addon_reason_type_3_type_1 import ContainerCampaignsAddonReasonType3Type1
+from .container_campaigns_addon_source_type_1 import ContainerCampaignsAddonSourceType1
+from .container_campaigns_addon_source_type_2_type_1 import ContainerCampaignsAddonSourceType2Type1
+from .container_campaigns_addon_source_type_3_type_1 import ContainerCampaignsAddonSourceType3Type1
+from .container_campaigns_addon_state import ContainerCampaignsAddonState
 from .container_check import ContainerCheck
 from .container_check_finding import ContainerCheckFinding
 from .container_check_finding_advisories_item import ContainerCheckFindingAdvisoriesItem
@@ -2625,13 +2660,21 @@ from .container_import_request import ContainerImportRequest
 from .container_import_request_plan import ContainerImportRequestPlan
 from .container_import_result import ContainerImportResult
 from .container_import_token import ContainerImportToken
+from .container_live import ContainerLive
+from .container_live_message import ContainerLiveMessage
+from .container_live_reason import ContainerLiveReason
+from .container_live_sent import ContainerLiveSent
 from .container_location import ContainerLocation
 from .container_location_refused import ContainerLocationRefused
 from .container_location_refused_additional_property import ContainerLocationRefusedAdditionalProperty
 from .container_logs import ContainerLogs
 from .container_logs_cause import ContainerLogsCause
 from .container_logs_cause_cause import ContainerLogsCauseCause
+from .container_logs_part_type_1 import ContainerLogsPartType1
+from .container_logs_part_type_2_type_1 import ContainerLogsPartType2Type1
+from .container_logs_part_type_3_type_1 import ContainerLogsPartType3Type1
 from .container_logs_pods_item import ContainerLogsPodsItem
+from .container_logs_source import ContainerLogsSource
 from .container_mail import ContainerMail
 from .container_mail_mailboxes_item import ContainerMailMailboxesItem
 from .container_mail_reason import ContainerMailReason
@@ -2641,6 +2684,14 @@ from .container_malware_report import ContainerMalwareReport
 from .container_malware_report_findings_item import ContainerMalwareReportFindingsItem
 from .container_malware_report_status import ContainerMalwareReportStatus
 from .container_release import ContainerRelease
+from .container_release_outcome import ContainerReleaseOutcome
+from .container_release_outcome_cause import ContainerReleaseOutcomeCause
+from .container_release_outcome_crash_type_0 import ContainerReleaseOutcomeCrashType0
+from .container_release_outcome_crash_type_0_kind import ContainerReleaseOutcomeCrashType0Kind
+from .container_release_outcome_fix_item import ContainerReleaseOutcomeFixItem
+from .container_release_outcome_outcome import ContainerReleaseOutcomeOutcome
+from .container_release_outcome_pods_item import ContainerReleaseOutcomePodsItem
+from .container_release_outcome_status import ContainerReleaseOutcomeStatus
 from .container_release_status import ContainerReleaseStatus
 from .container_runtime_report import ContainerRuntimeReport
 from .container_runtime_report_worst import ContainerRuntimeReportWorst
@@ -2670,6 +2721,12 @@ from .container_starter_result import ContainerStarterResult
 from .container_usage import ContainerUsage
 from .container_usage_meter import ContainerUsageMeter
 from .container_usage_meters import ContainerUsageMeters
+from .container_visitor_day import ContainerVisitorDay
+from .container_visitor_day_crawlers import ContainerVisitorDayCrawlers
+from .container_visitor_day_state import ContainerVisitorDayState
+from .container_visitor_month import ContainerVisitorMonth
+from .container_visitor_month_state import ContainerVisitorMonthState
+from .container_visitors import ContainerVisitors
 from .container_vulnerabilities import ContainerVulnerabilities
 from .container_vulnerabilities_base_image import ContainerVulnerabilitiesBaseImage
 from .container_vulnerabilities_counts import ContainerVulnerabilitiesCounts
@@ -3136,6 +3193,7 @@ from .domain_watch_unregistrable_reason_type_2_type_1 import DomainWatchUnregist
 from .domain_watch_unregistrable_reason_type_3_type_1 import DomainWatchUnregistrableReasonType3Type1
 from .downgrade_site_quota_resource_resource import DowngradeSiteQuotaResourceResource
 from .download_app_sumo_pro_plugin_slug import DownloadAppSumoProPluginSlug
+from .download_container_backup_response_200 import DownloadContainerBackupResponse200
 from .download_partner_licensed_plugin_package_plugin import DownloadPartnerLicensedPluginPackagePlugin
 from .download_partner_plugin_package_plugin import DownloadPartnerPluginPackagePlugin
 from .draft_site_mode_page_body import DraftSiteModePageBody
@@ -3265,6 +3323,13 @@ from .email_marketing_cold_sequence_input import EmailMarketingColdSequenceInput
 from .email_marketing_cold_sequence_list import EmailMarketingColdSequenceList
 from .email_marketing_cold_sequence_report import EmailMarketingColdSequenceReport
 from .email_marketing_cold_sequence_report_enrolments import EmailMarketingColdSequenceReportEnrolments
+from .email_marketing_cold_sequence_report_rule_stopped import EmailMarketingColdSequenceReportRuleStopped
+from .email_marketing_cold_sequence_report_rule_stopped_leads_item import (
+    EmailMarketingColdSequenceReportRuleStoppedLeadsItem,
+)
+from .email_marketing_cold_sequence_report_rule_stopped_leads_item_verdict import (
+    EmailMarketingColdSequenceReportRuleStoppedLeadsItemVerdict,
+)
 from .email_marketing_cold_sequence_report_steps_item import EmailMarketingColdSequenceReportStepsItem
 from .email_marketing_cold_sequence_report_steps_item_variants_item import (
     EmailMarketingColdSequenceReportStepsItemVariantsItem,
@@ -3278,7 +3343,15 @@ from .email_marketing_cold_step_ai_draft_request import EmailMarketingColdStepAi
 from .email_marketing_cold_step_ai_draft_request_tone import EmailMarketingColdStepAiDraftRequestTone
 from .email_marketing_cold_step_ai_draft_variants_item import EmailMarketingColdStepAiDraftVariantsItem
 from .email_marketing_cold_step_ai_draft_variants_item_label import EmailMarketingColdStepAiDraftVariantsItemLabel
+from .email_marketing_cold_step_channel import EmailMarketingColdStepChannel
 from .email_marketing_cold_steps import EmailMarketingColdSteps
+from .email_marketing_cold_text_not_sent import EmailMarketingColdTextNotSent
+from .email_marketing_cold_text_not_sent_state import EmailMarketingColdTextNotSentState
+from .email_marketing_cold_texts import EmailMarketingColdTexts
+from .email_marketing_cold_texts_not_sent import EmailMarketingColdTextsNotSent
+from .email_marketing_cold_texts_refused import EmailMarketingColdTextsRefused
+from .email_marketing_cold_texts_results import EmailMarketingColdTextsResults
+from .email_marketing_cold_texts_retried import EmailMarketingColdTextsRetried
 from .email_marketing_cold_variant import EmailMarketingColdVariant
 from .email_marketing_cold_warmup import EmailMarketingColdWarmup
 from .email_marketing_cold_warmup_paused_code import EmailMarketingColdWarmupPausedCode
@@ -3498,6 +3571,7 @@ from .enable_compute_server_panel_login_body import EnableComputeServerPanelLogi
 from .enable_compute_server_panel_login_body_access import EnableComputeServerPanelLoginBodyAccess
 from .enable_compute_server_panel_login_response_202 import EnableComputeServerPanelLoginResponse202
 from .enable_container_mail_body import EnableContainerMailBody
+from .enable_container_uptime_body import EnableContainerUptimeBody
 from .end_impersonation_response_200 import EndImpersonationResponse200
 from .enrol_connected_server_body import EnrolConnectedServerBody
 from .enrol_connected_server_response_200 import EnrolConnectedServerResponse200
@@ -3802,6 +3876,7 @@ from .get_connector_status_response_200 import GetConnectorStatusResponse200
 from .get_connector_status_response_200_reason_key import GetConnectorStatusResponse200ReasonKey
 from .get_container_code_file_response_200 import GetContainerCodeFileResponse200
 from .get_container_file_content_response_200 import GetContainerFileContentResponse200
+from .get_container_logs_part import GetContainerLogsPart
 from .get_container_processes_response_200 import GetContainerProcessesResponse200
 from .get_container_processes_response_200_limits import GetContainerProcessesResponse200Limits
 from .get_container_processes_response_200_processes_item import GetContainerProcessesResponse200ProcessesItem
@@ -3888,6 +3963,7 @@ from .get_marketplace_listing_revenue_verification_response_200_status import (
     GetMarketplaceListingRevenueVerificationResponse200Status,
 )
 from .get_marketplace_listing_valuation_trend import GetMarketplaceListingValuationTrend
+from .get_marketplace_new_orders_response_200 import GetMarketplaceNewOrdersResponse200
 from .get_marketplace_project_response_200 import GetMarketplaceProjectResponse200
 from .get_marketplace_valuation_estimate_asset_class import GetMarketplaceValuationEstimateAssetClass
 from .get_marketplace_valuation_estimate_trend import GetMarketplaceValuationEstimateTrend
@@ -4369,6 +4445,7 @@ from .list_compute_server_images_response_200 import ListComputeServerImagesResp
 from .list_connected_servers_response_200 import ListConnectedServersResponse200
 from .list_connected_servers_response_200_offered_modes_item import ListConnectedServersResponse200OfferedModesItem
 from .list_connected_servers_response_200_offered_os_item import ListConnectedServersResponse200OfferedOsItem
+from .list_container_backups_response_200 import ListContainerBackupsResponse200
 from .list_container_builds_response_200 import ListContainerBuildsResponse200
 from .list_container_checks_response_200 import ListContainerChecksResponse200
 from .list_container_cloudflare_zones_body import ListContainerCloudflareZonesBody
@@ -4507,6 +4584,7 @@ from .list_seo_autopilot_mentions_state import ListSeoAutopilotMentionsState
 from .list_seo_checklist_response_200 import ListSeoChecklistResponse200
 from .list_seo_connections_status import ListSeoConnectionsStatus
 from .list_seo_directory_packs_response_200 import ListSeoDirectoryPacksResponse200
+from .list_seo_listing_packs_response_200 import ListSeoListingPacksResponse200
 from .list_seo_local_listings_response_200 import ListSeoLocalListingsResponse200
 from .list_seo_loyalty_bonus_response_200 import ListSeoLoyaltyBonusResponse200
 from .list_seo_press_releases_response_200 import ListSeoPressReleasesResponse200
@@ -5117,6 +5195,7 @@ from .moodle_upgrade_run_error_code import MoodleUpgradeRunErrorCode
 from .moodle_upgrade_run_kind import MoodleUpgradeRunKind
 from .moodle_upgrade_run_plugin_holds_item import MoodleUpgradeRunPluginHoldsItem
 from .moodle_upgrade_run_state import MoodleUpgradeRunState
+from .move_container_free_database_body import MoveContainerFreeDatabaseBody
 from .move_marketplace_order_zinn_asset_response_200 import MoveMarketplaceOrderZinnAssetResponse200
 from .move_marketplace_order_zinn_asset_response_200_outcome import MoveMarketplaceOrderZinnAssetResponse200Outcome
 from .move_site_exam_boost_body import MoveSiteExamBoostBody
@@ -5210,6 +5289,7 @@ from .open_pay_pal_local_method_response_200 import OpenPayPalLocalMethodRespons
 from .open_pay_pal_order_body import OpenPayPalOrderBody
 from .open_pay_pal_order_body_rail import OpenPayPalOrderBodyRail
 from .open_pay_pal_order_response_200 import OpenPayPalOrderResponse200
+from .open_pay_pal_order_subscription_body import OpenPayPalOrderSubscriptionBody
 from .open_pay_pal_order_subscription_response_200 import OpenPayPalOrderSubscriptionResponse200
 from .open_wallet_pay_pal_top_up_subscription_body import OpenWalletPayPalTopUpSubscriptionBody
 from .open_wallet_pay_pal_top_up_subscription_body_schedule import OpenWalletPayPalTopUpSubscriptionBodySchedule
@@ -6882,6 +6962,10 @@ from .seo_link_plan_month import SeoLinkPlanMonth
 from .seo_link_plan_month_anchor_plan import SeoLinkPlanMonthAnchorPlan
 from .seo_link_plan_month_page_split import SeoLinkPlanMonthPageSplit
 from .seo_link_plan_month_targets import SeoLinkPlanMonthTargets
+from .seo_listing_pack import SeoListingPack
+from .seo_listing_pack_directories_item import SeoListingPackDirectoriesItem
+from .seo_listing_pack_directories_item_status import SeoListingPackDirectoriesItemStatus
+from .seo_listing_pack_state import SeoListingPackState
 from .seo_lookup_pack_request import SeoLookupPackRequest
 from .seo_lookup_quota import SeoLookupQuota
 from .seo_lookup_quota_packs_item import SeoLookupQuotaPacksItem
@@ -8397,6 +8481,7 @@ from .start_seo_google_body import StartSeoGoogleBody
 from .start_seo_google_body_features_item import StartSeoGoogleBodyFeaturesItem
 from .start_seo_google_response_201 import StartSeoGoogleResponse201
 from .start_seo_google_response_201_status import StartSeoGoogleResponse201Status
+from .start_seo_listing_pack_body import StartSeoListingPackBody
 from .start_seo_tools_trial_response_201 import StartSeoToolsTrialResponse201
 from .start_site_database_import_body import StartSiteDatabaseImportBody
 from .start_site_line_move_body import StartSiteLineMoveBody
@@ -8898,6 +8983,8 @@ from .update_campaign_site_source_body_status import UpdateCampaignSiteSourceBod
 from .update_compute_server_daemon_body import UpdateComputeServerDaemonBody
 from .update_compute_server_daemon_body_action import UpdateComputeServerDaemonBodyAction
 from .update_compute_server_scheduled_task_body import UpdateComputeServerScheduledTaskBody
+from .update_container_ai_body import UpdateContainerAiBody
+from .update_container_live_body import UpdateContainerLiveBody
 from .update_container_signin_body import UpdateContainerSigninBody
 from .update_container_signin_body_mode import UpdateContainerSigninBodyMode
 from .update_container_signin_person_body import UpdateContainerSigninPersonBody
@@ -10723,6 +10810,10 @@ __all__ = (
     "ApiKeyCreate",
     "ApiKeyCreated",
     "ApiKeyPage",
+    "AppAiChatCompletionsBody",
+    "AppAiChatCompletionsBodyMessagesItem",
+    "AppAiChatCompletionsResponse200",
+    "AppAiModelsResponse200",
     "ApplicationAccess",
     "ApplicationCliConsole",
     "ApplicationCliRun",
@@ -11211,6 +11302,8 @@ __all__ = (
     "ChatAgentsOverview",
     "ChatAgentsOverviewSitesItem",
     "ChatAgentStatus",
+    "ChatAgentUnanswered",
+    "ChatAgentUnansweredQuestionsItem",
     "ChatAgentUpdate",
     "ChatAgentUpdateLauncherPosition",
     "ChatAgentUpdateStatus",
@@ -11694,6 +11787,8 @@ __all__ = (
     "ConfirmPublicEmailFixBody",
     "ConfirmPublicEmailFixResponse200",
     "ConfirmPublicEmailFixResponse200Status",
+    "ConfirmSeoGoogleBody",
+    "ConfirmSeoGoogleBodyAnswer",
     "ConfirmZinnNewsBody",
     "ConfirmZinnNewsResponse200",
     "ConfirmZinnNewsResponse200Status",
@@ -11704,6 +11799,7 @@ __all__ = (
     "ConnectComputeServerManagedCareBody",
     "ConnectComputeServerManagedCareBodyAccess",
     "ConnectComputeServerManagedCareResponse202",
+    "ConnectContainerCampaignsBody",
     "ConnectContainerCloudflareBody",
     "ConnectContainerCloudflareResponse200",
     "ConnectedDomain",
@@ -11732,6 +11828,8 @@ __all__ = (
     "ConnectEmailMarketingWhatsappBody",
     "ConnectExternalBackupRequest",
     "ConnectExternalSiteBody",
+    "ConnectFinishRequest",
+    "ConnectFinishResult",
     "Connection",
     "ConnectionDependants",
     "ConnectionDependantsBlockersItem",
@@ -11768,6 +11866,16 @@ __all__ = (
     "ContainerAbuseState",
     "ContainerAbuseStateKind",
     "ContainerAbuseStateState",
+    "ContainerAddons",
+    "ContainerAddonsAddonsItem",
+    "ContainerAddonsAddonsItemKey",
+    "ContainerAddonsAddonsItemPriceFromType1",
+    "ContainerAddonsAddonsItemState",
+    "ContainerAddonsUpgradeToType1",
+    "ContainerAi",
+    "ContainerAiPausedByType1",
+    "ContainerAiPausedByType2Type1",
+    "ContainerAiPausedByType3Type1",
     "ContainerAlertRouting",
     "ContainerApp",
     "ContainerAppCrashType0",
@@ -11777,6 +11885,7 @@ __all__ = (
     "ContainerAppCreatePlan",
     "ContainerAppCreateSource",
     "ContainerAppEnv",
+    "ContainerAppFloodGuardLimit",
     "ContainerAppList",
     "ContainerAppListPlansItem",
     "ContainerAppPreviewType1",
@@ -11792,9 +11901,22 @@ __all__ = (
     "ContainerAppUpdateProcessesItemKind",
     "ContainerAppUpdateRuntime",
     "ContainerAppUpgradeToType1",
+    "ContainerBackup",
+    "ContainerBackupKind",
+    "ContainerBackupPolicy",
+    "ContainerBackupStatus",
     "ContainerBuild",
     "ContainerBuildFailureCode",
+    "ContainerBuildQueueState",
     "ContainerBuildStatus",
+    "ContainerCampaignsAddon",
+    "ContainerCampaignsAddonReasonType1",
+    "ContainerCampaignsAddonReasonType2Type1",
+    "ContainerCampaignsAddonReasonType3Type1",
+    "ContainerCampaignsAddonSourceType1",
+    "ContainerCampaignsAddonSourceType2Type1",
+    "ContainerCampaignsAddonSourceType3Type1",
+    "ContainerCampaignsAddonState",
     "ContainerCheck",
     "ContainerCheckFinding",
     "ContainerCheckFindingAdvisoriesItem",
@@ -11835,13 +11957,21 @@ __all__ = (
     "ContainerImportRequestPlan",
     "ContainerImportResult",
     "ContainerImportToken",
+    "ContainerLive",
+    "ContainerLiveMessage",
+    "ContainerLiveReason",
+    "ContainerLiveSent",
     "ContainerLocation",
     "ContainerLocationRefused",
     "ContainerLocationRefusedAdditionalProperty",
     "ContainerLogs",
     "ContainerLogsCause",
     "ContainerLogsCauseCause",
+    "ContainerLogsPartType1",
+    "ContainerLogsPartType2Type1",
+    "ContainerLogsPartType3Type1",
     "ContainerLogsPodsItem",
+    "ContainerLogsSource",
     "ContainerMail",
     "ContainerMailMailboxesItem",
     "ContainerMailReason",
@@ -11851,6 +11981,14 @@ __all__ = (
     "ContainerMalwareReportFindingsItem",
     "ContainerMalwareReportStatus",
     "ContainerRelease",
+    "ContainerReleaseOutcome",
+    "ContainerReleaseOutcomeCause",
+    "ContainerReleaseOutcomeCrashType0",
+    "ContainerReleaseOutcomeCrashType0Kind",
+    "ContainerReleaseOutcomeFixItem",
+    "ContainerReleaseOutcomeOutcome",
+    "ContainerReleaseOutcomePodsItem",
+    "ContainerReleaseOutcomeStatus",
     "ContainerReleaseStatus",
     "ContainerRuntimeReport",
     "ContainerRuntimeReportWorst",
@@ -11880,6 +12018,12 @@ __all__ = (
     "ContainerUsage",
     "ContainerUsageMeter",
     "ContainerUsageMeters",
+    "ContainerVisitorDay",
+    "ContainerVisitorDayCrawlers",
+    "ContainerVisitorDayState",
+    "ContainerVisitorMonth",
+    "ContainerVisitorMonthState",
+    "ContainerVisitors",
     "ContainerVulnerabilities",
     "ContainerVulnerabilitiesBaseImage",
     "ContainerVulnerabilitiesCounts",
@@ -12340,6 +12484,7 @@ __all__ = (
     "DomainWatchUnregistrableReasonType3Type1",
     "DowngradeSiteQuotaResourceResource",
     "DownloadAppSumoProPluginSlug",
+    "DownloadContainerBackupResponse200",
     "DownloadPartnerLicensedPluginPackagePlugin",
     "DownloadPartnerPluginPackagePlugin",
     "DraftSiteModePageBody",
@@ -12469,6 +12614,9 @@ __all__ = (
     "EmailMarketingColdSequenceList",
     "EmailMarketingColdSequenceReport",
     "EmailMarketingColdSequenceReportEnrolments",
+    "EmailMarketingColdSequenceReportRuleStopped",
+    "EmailMarketingColdSequenceReportRuleStoppedLeadsItem",
+    "EmailMarketingColdSequenceReportRuleStoppedLeadsItemVerdict",
     "EmailMarketingColdSequenceReportStepsItem",
     "EmailMarketingColdSequenceReportStepsItemVariantsItem",
     "EmailMarketingColdSequenceStatus",
@@ -12480,7 +12628,15 @@ __all__ = (
     "EmailMarketingColdStepAiDraftRequestTone",
     "EmailMarketingColdStepAiDraftVariantsItem",
     "EmailMarketingColdStepAiDraftVariantsItemLabel",
+    "EmailMarketingColdStepChannel",
     "EmailMarketingColdSteps",
+    "EmailMarketingColdTextNotSent",
+    "EmailMarketingColdTextNotSentState",
+    "EmailMarketingColdTexts",
+    "EmailMarketingColdTextsNotSent",
+    "EmailMarketingColdTextsRefused",
+    "EmailMarketingColdTextsResults",
+    "EmailMarketingColdTextsRetried",
     "EmailMarketingColdVariant",
     "EmailMarketingColdWarmup",
     "EmailMarketingColdWarmupPausedCode",
@@ -12690,6 +12846,7 @@ __all__ = (
     "EnableComputeServerPanelLoginBodyAccess",
     "EnableComputeServerPanelLoginResponse202",
     "EnableContainerMailBody",
+    "EnableContainerUptimeBody",
     "EndImpersonationResponse200",
     "EnrolConnectedServerBody",
     "EnrolConnectedServerResponse200",
@@ -12972,6 +13129,7 @@ __all__ = (
     "GetConnectorStatusResponse200ReasonKey",
     "GetContainerCodeFileResponse200",
     "GetContainerFileContentResponse200",
+    "GetContainerLogsPart",
     "GetContainerProcessesResponse200",
     "GetContainerProcessesResponse200Limits",
     "GetContainerProcessesResponse200ProcessesItem",
@@ -13020,6 +13178,7 @@ __all__ = (
     "GetMarketplaceListingRevenueVerificationResponse200",
     "GetMarketplaceListingRevenueVerificationResponse200Status",
     "GetMarketplaceListingValuationTrend",
+    "GetMarketplaceNewOrdersResponse200",
     "GetMarketplaceProjectResponse200",
     "GetMarketplaceValuationEstimateAssetClass",
     "GetMarketplaceValuationEstimateTrend",
@@ -13495,6 +13654,7 @@ __all__ = (
     "ListConnectedServersResponse200",
     "ListConnectedServersResponse200OfferedModesItem",
     "ListConnectedServersResponse200OfferedOsItem",
+    "ListContainerBackupsResponse200",
     "ListContainerBuildsResponse200",
     "ListContainerChecksResponse200",
     "ListContainerCloudflareZonesBody",
@@ -13617,6 +13777,7 @@ __all__ = (
     "ListSeoChecklistResponse200",
     "ListSeoConnectionsStatus",
     "ListSeoDirectoryPacksResponse200",
+    "ListSeoListingPacksResponse200",
     "ListSeoLocalListingsResponse200",
     "ListSeoLoyaltyBonusResponse200",
     "ListSeoPressReleasesResponse200",
@@ -14187,6 +14348,7 @@ __all__ = (
     "MoodleUpgradeRunKind",
     "MoodleUpgradeRunPluginHoldsItem",
     "MoodleUpgradeRunState",
+    "MoveContainerFreeDatabaseBody",
     "MoveMarketplaceOrderZinnAssetResponse200",
     "MoveMarketplaceOrderZinnAssetResponse200Outcome",
     "MoveSiteExamBoostBody",
@@ -14276,6 +14438,7 @@ __all__ = (
     "OpenPayPalOrderBody",
     "OpenPayPalOrderBodyRail",
     "OpenPayPalOrderResponse200",
+    "OpenPayPalOrderSubscriptionBody",
     "OpenPayPalOrderSubscriptionResponse200",
     "OpenWalletPayPalTopUpSubscriptionBody",
     "OpenWalletPayPalTopUpSubscriptionBodySchedule",
@@ -15882,6 +16045,10 @@ __all__ = (
     "SeoLinkPlanMonthAnchorPlan",
     "SeoLinkPlanMonthPageSplit",
     "SeoLinkPlanMonthTargets",
+    "SeoListingPack",
+    "SeoListingPackDirectoriesItem",
+    "SeoListingPackDirectoriesItemStatus",
+    "SeoListingPackState",
     "SeoLookupPackRequest",
     "SeoLookupQuota",
     "SeoLookupQuotaPacksItem",
@@ -17365,6 +17532,7 @@ __all__ = (
     "StartSeoGoogleBodyFeaturesItem",
     "StartSeoGoogleResponse201",
     "StartSeoGoogleResponse201Status",
+    "StartSeoListingPackBody",
     "StartSeoToolsTrialResponse201",
     "StartSiteDatabaseImportBody",
     "StartSiteLineMoveBody",
@@ -17862,6 +18030,8 @@ __all__ = (
     "UpdateComputeServerDaemonBody",
     "UpdateComputeServerDaemonBodyAction",
     "UpdateComputeServerScheduledTaskBody",
+    "UpdateContainerAiBody",
+    "UpdateContainerLiveBody",
     "UpdateContainerSigninBody",
     "UpdateContainerSigninBodyMode",
     "UpdateContainerSigninPersonBody",

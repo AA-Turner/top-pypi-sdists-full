@@ -13,17 +13,19 @@ from typing import Any
 
 import pytest
 
-from shipmill import item_facts, veto
 from shipmill.commands import state_upstream
-from shipmill.doctor import TRUST_ROW, TrustRead, trust_check
+from shipmill.commands._doctor.agent_rows import TRUST_ROW, trust_row
 from shipmill.domain import author
 from shipmill.domain.author import Association, Author
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.gate.app_identity import TrustRead
+from shipmill.domain.items import item_text
 from shipmill.domain.items.state import trusts
-from shipmill.errors import ReleaseError
+from shipmill.domain.release import veto
+from shipmill.domain.release.hub_items import IssueComment
 from shipmill.forge import permission
 from shipmill.forge.graphql_pages import Runner, Variables
 from shipmill.forge.upstream_reads import Product
-from shipmill.github import IssueComment
 
 from . import watch_out as watch
 from .test_pr_gate import asked, at, comment, directed, headed, permission_reads, protected, thread
@@ -62,7 +64,7 @@ def test_3299_one_author_read_member_by_one_token_and_none_by_another_is_trusted
     with permission.reading("o/r", repo):
         assert author.trusted("MEMBER", "amy")
         assert author.trusted("NONE", "amy")
-        assert item_facts.trusted("amy", "MEMBER", None) == item_facts.trusted("amy", "NONE", None) is True
+        assert item_text.trusted("amy", "MEMBER", None) == item_text.trusted("amy", "NONE", None) is True
         assert trusts(Author("amy", Association.MEMBER), None) == trusts(Author("amy", Association.NONE), None)
         assert trusts(Author("amy", Association.NONE), None)
         member = IssueComment("amy", False, "MEMBER", AT, "veto")
@@ -83,7 +85,7 @@ def test_3299_an_outsider_with_read_or_none_stays_untrusted() -> None:
         assert not author.trusted("NONE", "rita")
         assert not author.trusted("CONTRIBUTOR", "nora")
         assert not author.trusted("NONE", "tess")
-        assert not item_facts.trusted("rita", "NONE", None)
+        assert not item_text.trusted("rita", "NONE", None)
         assert not trusts(Author("nora", Association.NONE), None)
 
 
@@ -160,7 +162,7 @@ def test_3299_a_reader_with_no_run_reads_the_association_alone() -> None:
     asked and an outsider by association stays untrusted, as before"""
     assert author.trusted("OWNER", "amy")
     assert not author.trusted("NONE", "amy")
-    assert not item_facts.trusted("amy", "NONE", None)
+    assert not item_text.trusted("amy", "NONE", None)
     assert author.trusted("NONE", "amy", permission=lambda login: "admin")
 
 
@@ -168,8 +170,8 @@ def test_3299_the_app_and_the_bot_login_keep_their_rule() -> None:
     """The --bot-login is trusted by its login, never by the permission read (D-62)"""
     repo = Repo({})
     with permission.reading("o/r", repo):
-        assert item_facts.trusted("shipmill-app[bot]", "NONE", "shipmill-app[bot]")
-        assert not item_facts.trusted("other-app[bot]", "NONE", "shipmill-app[bot]")
+        assert item_text.trusted("shipmill-app[bot]", "NONE", "shipmill-app[bot]")
+        assert not item_text.trusted("other-app[bot]", "NONE", "shipmill-app[bot]")
     assert repo.ran == []
 
 
@@ -177,19 +179,19 @@ def test_3299_doctor_names_a_writer_the_apps_token_cant_read_with_the_workaround
     def refusing(app_id: int, repo: str) -> TrustRead:
         return TrustRead("amy", 403)
 
-    found = trust_check(7, "o/r", refusing)
+    found = trust_row(7, "o/r", refusing)
     assert found is not None and found.status == "WARN" and found.name == TRUST_ROW
     assert "@amy" in found.detail and "o/r" in found.detail and "403" in found.detail
     assert "direct collaborator" in found.detail and "membership public" in found.detail
 
-    passed = trust_check(7, "o/r", lambda app_id, repo: TrustRead("amy", 200))
+    passed = trust_row(7, "o/r", lambda app_id, repo: TrustRead("amy", 200))
     assert passed is not None and passed.status == "PASS"
-    assert trust_check(7, "o/r", lambda app_id, repo: None) is None
+    assert trust_row(7, "o/r", lambda app_id, repo: None) is None
 
     def failing(app_id: int, repo: str) -> TrustRead:
-        raise ReleaseError("GitHub is out of reach")
+        raise ShipmillError("GitHub is out of reach")
 
-    unchecked = trust_check(7, "o/r", failing)
+    unchecked = trust_row(7, "o/r", failing)
     assert unchecked is not None and unchecked.status == "WARN" and "out of reach" in unchecked.detail
 
 

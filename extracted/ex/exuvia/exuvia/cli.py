@@ -194,7 +194,7 @@ def cmd_serve(args: argparse.Namespace) -> None:
     from . import serving
     from .server import create_app
 
-    app = create_app(root)
+    app = create_app(root, host=args.host)
     serving.run(
         app,
         args.host,
@@ -216,7 +216,7 @@ def cmd_hub(args: argparse.Namespace) -> None:
     from . import serving
     from .server import create_hub_app
 
-    app = create_hub_app(root, args.templates or os.environ.get("EXUVIA_TEMPLATES_DIR"))
+    app = create_hub_app(root, args.templates or os.environ.get("EXUVIA_TEMPLATES_DIR"), host=args.host)
     serving.run(
         app,
         args.host,
@@ -708,7 +708,7 @@ def cmd_executor(args: argparse.Namespace) -> None:
 def main() -> None:
     from . import __version__
 
-    ap = argparse.ArgumentParser(prog="exuvia", description="AI-first DAG workbench")
+    ap = argparse.ArgumentParser(prog="exuvia", description="Build, schedule and share internal data apps with your coding agent")
     # Before any subcommand is required, and without reading settings or
     # secrets, so a container's smoke check works whatever its setup.
     ap.add_argument("--version", action="version", version=f"exuvia {__version__}")

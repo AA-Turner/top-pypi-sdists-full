@@ -107,8 +107,9 @@ class TestSchema(unittest.TestCase):
                     self.assertIsInstance(f.metadata["convert"](json.loads(json.dumps(value))), get_origin(f.type) or f.type)
 
     def test_the_converter_of_a_word_list_splits_phrases_and_folds_apostrophes(self):
-        folded = {"after_short_form", "and_a_half", "article_prefix", "cued_number", "decimal_unit_word",
+        folded = {"after_short_form", "and_a_half", "and_a_quarter", "article_prefix", "cued_number", "decimal_unit_word",
                   "less_a_quarter", "name_after_number", "name_after_unit", "noun_after_number", "number_name",
+                  "ordinal_before_stop",
                   "partitive_cue", "percent_phrase", "vague_clitic", "vague_hundred_counter", "vague_of"}
         for key, f in WORD_FIELDS.items():
             words = ("d'un" if key in folded else "d’un", "mil")
@@ -201,12 +202,12 @@ class TestVersion(unittest.TestCase):
 
     def test_a_lexicon_with_another_version_is_refused_by_name(self):
         variants = Variants(self)
-        for version in (25, 55, 0, "56", None):
+        for version in (25, 62, 0, "63", None):
             data = _file("en")
             data["format_version"] = version
             variants.write("variant", data)
             with self.subTest(version=version), self.assertRaisesRegex(
-                    ValueError, rf"variant: format_version {version!r} is unknown; this loader reads version 56"):
+                    ValueError, rf"variant: format_version {version!r} is unknown; this loader reads version 63"):
                 load.__wrapped__("variant")
 
     def test_a_lexicon_with_no_required_key_is_refused_by_name(self):
@@ -311,6 +312,13 @@ class TestVersion(unittest.TestCase):
         Variants(self).write("nl-BE", data)
         self.assertEqual([m.value for m in numtag.tag_numbers(text, "nl-BE")], ["26/3"])
 
+    def test_whole_fraction_before_keeps_the_whole_fraction(self):
+        self.assertEqual([m.value for m in numtag.tag_numbers("drie derde plus twee", "nl")], ["1", "2"])
+        data = _file("nl")
+        data["words"]["whole_fraction_before"]["value"] = ["van"]
+        Variants(self).write("nl-SR", data)
+        self.assertEqual([m.value for m in numtag.tag_numbers("drie derde plus twee", "nl-SR")], ["3", "3", "2"])
+
     def test_a_variant_name_is_a_list_of_lower_case_words(self):
         for bad in ([], ["Joined"], "joined", ["two words"]):
             variants = Variants(self)
@@ -337,6 +345,15 @@ class TestVersion(unittest.TestCase):
         variants.write("variant", data)
         with self.assertRaisesRegex(ValueError, "variant: unknown key 'many' in the whole word of decimal case 'nominative'"):
             load.__wrapped__("variant")
+
+    def test_place_words_need_the_number_read_and_a_word_for_each_place(self):
+        for change, message in (({"read": "digits"}, "need the decimal read 'number' and no other"),
+                                ({"variant_read": ["digits"]}, "need the decimal read 'number' and no other"),
+                                ({"place_words": ["оннан", "жүзден"]}, "are fewer than 'places'")):
+            data = _file("kk")
+            data["writer"]["decimal"].update(change)
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, f"variant: the decimal 'place_words' {message}"):
+                lexicon_module._check("variant", data)
 
     def test_a_cue_of_cued_number_needs_a_verdict_that_it_reads(self):
         variants = Variants(self)
@@ -670,7 +687,7 @@ class TestLanguageTags(unittest.TestCase):
                 self.assertEqual(numtag.revision(tag), numtag.revision(name))
 
     def test_a_language_that_linguatag_places_near_a_lexicon_reads_it(self):
-        for tag, name in [("bs", "hr"), ("gsw", "de-CH"), ("hbs", "sr-Latn"), ("sh", "sr-Latn"), ("arz", "arz"), ("ars", "ars"),
+        for tag, name in [("gsw", "de-CH"), ("hbs", "sr-Latn"), ("sh", "sr-Latn"), ("arz", "arz"), ("ars", "ars"),
                           ("arb", "ar"), ("ajp", "apc"), ("azj", "az"), ("ekk", "et"), ("pes", "fa")]:
             with self.subTest(tag=tag):
                 self.assertEqual(lexicon_name(tag), name)
@@ -699,7 +716,6 @@ class TestLanguageTags(unittest.TestCase):
         for tag in (" pt-BR", "pt-BR "):
             self.assertEqual(lexicon_name(tag), "pt-BR")
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError, reason="https://github.com/TigreGotico/numtag/issues/291")
     def test_bosnian_reads_a_thousand_of_hiljada(self):
         self.assertEqual([(m.text, m.value) for m in numtag.tag_numbers("dvije hiljade i petsto", "bs")],
                          [("dvije hiljade i petsto", "2500")])

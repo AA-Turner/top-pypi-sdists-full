@@ -6,14 +6,9 @@ from __future__ import annotations
 
 import datetime as dt
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
-import pytest
-
-from shipmill.domain.items import closed_rules
 from shipmill.forge import triage_facts, triage_queries
-from shipmill.state import triage as triage_state
 
 from . import questions, threads, triage_rules
 
@@ -23,11 +18,6 @@ CHECK = "## Problem\n\nIt breaks.\n\n## Check\n\n`tool run` prints ok on product
 OPENED = "2026-12-01T09:00:00Z"
 CLOSED_AT = "2026-12-07T10:00:00Z"
 DECIDED = questions.decided("triage-verdict", dt.datetime(2026, 12, 1, 10, 0, tzinfo=dt.UTC), "close this", to="amy")
-
-
-@pytest.fixture(scope="module")
-def ts() -> ModuleType:
-    return triage_state
 
 
 def author(login: str) -> dict[str, str]:
@@ -135,7 +125,7 @@ def test_2455_a_closed_issue_labelled_needs_decision_reads_its_comments_back_to_
     """A closed issue labelled needs-decision is read back to its readings comment whatever its
     close reason or body, so the reading of the reply to its question is read: else its last
     comments, full and without it, leave the read reply unread or unanswered every tick"""
-    later = [comment(f"note {i}", at=f"2026-12-0{i + 1}T08:00:00Z") for i in range(closed_rules.CLOSED_COMMENTS_CAP)]
+    later = [comment(f"note {i}", at=f"2026-12-0{i + 1}T08:00:00Z") for i in range(triage_facts.CLOSED_COMMENTS_CAP)]
     for reason in ("NOT_PLANNED", "COMPLETED"):
         issue = {
             "stateReason": reason,

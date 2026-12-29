@@ -64,6 +64,11 @@ def _parse_response(
 
         return response_404
 
+    if response.status_code == 409:
+        response_409 = Error.from_dict(response.json())
+
+        return response_409
+
     if response.status_code == 422:
         response_422 = Error.from_dict(response.json())
 
@@ -99,9 +104,11 @@ def sync_detailed(
 ) -> Response[Error | RunVisibilityAuditResponse200 | RunVisibilityAuditResponse202]:
     """Run an audit now.
 
-     Starts an on-demand audit and returns `202` with a workflow id. The scheduled audit is included in
-    the add-on; an on-demand run **spends Zinn® credits**, and the request is refused with `403` when
-    the balance will not cover it.
+     Starts an on-demand audit and returns `202` with a workflow id. While a run of the same kind is open
+    for this domain, the same question again returns `202` with that run, and another question (another
+    market, page or phrase) is refused with `409`: nothing is started and nothing is charged. The
+    scheduled audit is included in the add-on; an on-demand run **spends Zinn® credits**, and the
+    request is refused with `403` when the balance will not cover it.
 
     This is asynchronous by necessity, not by preference: one AI-visibility audit is a dozen provider
     calls and some answer engines take minutes. Poll the audit list for the result.
@@ -160,9 +167,11 @@ def sync(
 ) -> Error | RunVisibilityAuditResponse200 | RunVisibilityAuditResponse202 | None:
     """Run an audit now.
 
-     Starts an on-demand audit and returns `202` with a workflow id. The scheduled audit is included in
-    the add-on; an on-demand run **spends Zinn® credits**, and the request is refused with `403` when
-    the balance will not cover it.
+     Starts an on-demand audit and returns `202` with a workflow id. While a run of the same kind is open
+    for this domain, the same question again returns `202` with that run, and another question (another
+    market, page or phrase) is refused with `409`: nothing is started and nothing is charged. The
+    scheduled audit is included in the add-on; an on-demand run **spends Zinn® credits**, and the
+    request is refused with `403` when the balance will not cover it.
 
     This is asynchronous by necessity, not by preference: one AI-visibility audit is a dozen provider
     calls and some answer engines take minutes. Poll the audit list for the result.
@@ -216,9 +225,11 @@ async def asyncio_detailed(
 ) -> Response[Error | RunVisibilityAuditResponse200 | RunVisibilityAuditResponse202]:
     """Run an audit now.
 
-     Starts an on-demand audit and returns `202` with a workflow id. The scheduled audit is included in
-    the add-on; an on-demand run **spends Zinn® credits**, and the request is refused with `403` when
-    the balance will not cover it.
+     Starts an on-demand audit and returns `202` with a workflow id. While a run of the same kind is open
+    for this domain, the same question again returns `202` with that run, and another question (another
+    market, page or phrase) is refused with `409`: nothing is started and nothing is charged. The
+    scheduled audit is included in the add-on; an on-demand run **spends Zinn® credits**, and the
+    request is refused with `403` when the balance will not cover it.
 
     This is asynchronous by necessity, not by preference: one AI-visibility audit is a dozen provider
     calls and some answer engines take minutes. Poll the audit list for the result.
@@ -275,9 +286,11 @@ async def asyncio(
 ) -> Error | RunVisibilityAuditResponse200 | RunVisibilityAuditResponse202 | None:
     """Run an audit now.
 
-     Starts an on-demand audit and returns `202` with a workflow id. The scheduled audit is included in
-    the add-on; an on-demand run **spends Zinn® credits**, and the request is refused with `403` when
-    the balance will not cover it.
+     Starts an on-demand audit and returns `202` with a workflow id. While a run of the same kind is open
+    for this domain, the same question again returns `202` with that run, and another question (another
+    market, page or phrase) is refused with `409`: nothing is started and nothing is charged. The
+    scheduled audit is included in the add-on; an on-demand run **spends Zinn® credits**, and the
+    request is refused with `403` when the balance will not cover it.
 
     This is asynchronous by necessity, not by preference: one AI-visibility audit is a dozen provider
     calls and some answer engines take minutes. Poll the audit list for the result.

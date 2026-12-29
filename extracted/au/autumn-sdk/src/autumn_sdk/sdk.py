@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from autumn_sdk.keys import Keys
     from autumn_sdk.licenses import Licenses
     from autumn_sdk.logs import Logs
+    from autumn_sdk.marketplaces import Marketplaces
     from autumn_sdk.migrations import Migrations
     from autumn_sdk.organization import Organization
     from autumn_sdk.plans_sdk import PlansSDK
@@ -77,6 +78,7 @@ class Autumn(BaseSDK):
     webhooks: "Webhooks"
     approval_rules: "ApprovalRules"
     migrations: "Migrations"
+    marketplaces: "Marketplaces"
     organization: "Organization"
     _sub_sdk_map = {
         "accounts": ("autumn_sdk.accounts", "Accounts"),
@@ -102,6 +104,7 @@ class Autumn(BaseSDK):
         "webhooks": ("autumn_sdk.webhooks", "Webhooks"),
         "approval_rules": ("autumn_sdk.approval_rules", "ApprovalRules"),
         "migrations": ("autumn_sdk.migrations", "Migrations"),
+        "marketplaces": ("autumn_sdk.marketplaces", "Marketplaces"),
         "organization": ("autumn_sdk.organization", "Organization"),
     }
 

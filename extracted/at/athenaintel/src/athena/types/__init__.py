@@ -12,6 +12,8 @@ if typing.TYPE_CHECKING:
     from .agent_config_response_out import AgentConfigResponseOut
     from .agent_config_state_out import AgentConfigStateOut
     from .agent_config_unpublished_change_out import AgentConfigUnpublishedChangeOut
+    from .agent_list_response_out import AgentListResponseOut
+    from .agent_out import AgentOut
     from .agent_phone_line_out import AgentPhoneLineOut
     from .agent_phone_line_out_state import AgentPhoneLineOutState
     from .agent_voice_channel_out import AgentVoiceChannelOut
@@ -51,12 +53,14 @@ if typing.TYPE_CHECKING:
     from .asset_comment import AssetComment
     from .asset_comment_thread import AssetCommentThread
     from .asset_content_request_out import AssetContentRequestOut
+    from .asset_creator_out import AssetCreatorOut
     from .asset_node import AssetNode
     from .asset_read_error_out import AssetReadErrorOut
     from .asset_read_identity_out import AssetReadIdentityOut
     from .asset_read_response_out import AssetReadResponseOut
     from .asset_read_result import AssetReadResult
     from .asset_screenshot_response_out import AssetScreenshotResponseOut
+    from .asset_search_response_out import AssetSearchResponseOut
     from .automation_create_response_out import AutomationCreateResponseOut
     from .automation_current_version_out import AutomationCurrentVersionOut
     from .automation_definition_update_response_out import AutomationDefinitionUpdateResponseOut
@@ -154,9 +158,12 @@ if typing.TYPE_CHECKING:
     from .email_message_response_out import EmailMessageResponseOut
     from .email_search_response_out import EmailSearchResponseOut
     from .email_search_result_out import EmailSearchResultOut
+    from .ended_shares_out import EndedSharesOut
+    from .favorite_response_out import FavoriteResponseOut
     from .file_backed_sheet_response_out import FileBackedSheetResponseOut
     from .file_backed_workbook_response_out import FileBackedWorkbookResponseOut
     from .folder_response import FolderResponse
+    from .found_asset_out import FoundAssetOut
     from .general_agent_async_invoke_response_out import GeneralAgentAsyncInvokeResponseOut
     from .general_agent_config import GeneralAgentConfig
     from .general_agent_config_enabled_tools_item import GeneralAgentConfigEnabledToolsItem
@@ -188,6 +195,8 @@ if typing.TYPE_CHECKING:
     )
     from .lakehouse_namespace_sql_column_out import LakehouseNamespaceSqlColumnOut
     from .lakehouse_namespace_sql_response_out import LakehouseNamespaceSqlResponseOut
+    from .mcp_server_list_response_out import McpServerListResponseOut
+    from .mcp_server_out import McpServerOut
     from .me_email_preferences_response_out import MeEmailPreferencesResponseOut
     from .me_share_point_provisioning_out import MeSharePointProvisioningOut
     from .me_sources_response_out import MeSourcesResponseOut
@@ -197,6 +206,11 @@ if typing.TYPE_CHECKING:
     from .message_image_url_content import MessageImageUrlContent
     from .message_text_content import MessageTextContent
     from .move_asset_response_out import MoveAssetResponseOut
+    from .notebook_kernel_ticket_out import NotebookKernelTicketOut
+    from .notebook_machine_out import NotebookMachineOut
+    from .notebook_machine_out_status import NotebookMachineOutStatus
+    from .notebook_machine_size_choice_out import NotebookMachineSizeChoiceOut
+    from .notebook_machine_size_out import NotebookMachineSizeOut
     from .number_format_model import NumberFormatModel
     from .number_format_type import NumberFormatType
     from .paginated_approvals_out import PaginatedApprovalsOut
@@ -235,12 +249,18 @@ if typing.TYPE_CHECKING:
     from .publish_issue_out import PublishIssueOut
     from .publish_issue_out_severity import PublishIssueOutSeverity
     from .read_capabilities_out import ReadCapabilitiesOut
+    from .recent_asset_out import RecentAssetOut
+    from .recents_response_out import RecentsResponseOut
+    from .record_open_response_out import RecordOpenResponseOut
     from .redacted_thinking_content import RedactedThinkingContent
     from .rename_asset_response_out import RenameAssetResponseOut
     from .revoke_ssh_access_response_out import RevokeSshAccessResponseOut
     from .run_budget import RunBudget
     from .run_task_response import RunTaskResponse
     from .save_asset_request_out import SaveAssetRequestOut
+    from .semantic_model_export_column_in import SemanticModelExportColumnIn
+    from .semantic_model_export_row_in import SemanticModelExportRowIn
+    from .semantic_model_export_row_in_cells_item import SemanticModelExportRowInCellsItem
     from .semantic_model_meta_response_out import SemanticModelMetaResponseOut
     from .semantic_model_order_entry import SemanticModelOrderEntry
     from .semantic_model_query_response_out import SemanticModelQueryResponseOut
@@ -343,6 +363,8 @@ _dynamic_imports: typing.Dict[str, str] = {
     "AgentConfigResponseOut": ".agent_config_response_out",
     "AgentConfigStateOut": ".agent_config_state_out",
     "AgentConfigUnpublishedChangeOut": ".agent_config_unpublished_change_out",
+    "AgentListResponseOut": ".agent_list_response_out",
+    "AgentOut": ".agent_out",
     "AgentPhoneLineOut": ".agent_phone_line_out",
     "AgentPhoneLineOutState": ".agent_phone_line_out_state",
     "AgentVoiceChannelOut": ".agent_voice_channel_out",
@@ -382,12 +404,14 @@ _dynamic_imports: typing.Dict[str, str] = {
     "AssetComment": ".asset_comment",
     "AssetCommentThread": ".asset_comment_thread",
     "AssetContentRequestOut": ".asset_content_request_out",
+    "AssetCreatorOut": ".asset_creator_out",
     "AssetNode": ".asset_node",
     "AssetReadErrorOut": ".asset_read_error_out",
     "AssetReadIdentityOut": ".asset_read_identity_out",
     "AssetReadResponseOut": ".asset_read_response_out",
     "AssetReadResult": ".asset_read_result",
     "AssetScreenshotResponseOut": ".asset_screenshot_response_out",
+    "AssetSearchResponseOut": ".asset_search_response_out",
     "AutomationCreateResponseOut": ".automation_create_response_out",
     "AutomationCurrentVersionOut": ".automation_current_version_out",
     "AutomationDefinitionUpdateResponseOut": ".automation_definition_update_response_out",
@@ -487,9 +511,12 @@ _dynamic_imports: typing.Dict[str, str] = {
     "EmailMessageResponseOut": ".email_message_response_out",
     "EmailSearchResponseOut": ".email_search_response_out",
     "EmailSearchResultOut": ".email_search_result_out",
+    "EndedSharesOut": ".ended_shares_out",
+    "FavoriteResponseOut": ".favorite_response_out",
     "FileBackedSheetResponseOut": ".file_backed_sheet_response_out",
     "FileBackedWorkbookResponseOut": ".file_backed_workbook_response_out",
     "FolderResponse": ".folder_response",
+    "FoundAssetOut": ".found_asset_out",
     "GeneralAgentAsyncInvokeResponseOut": ".general_agent_async_invoke_response_out",
     "GeneralAgentConfig": ".general_agent_config",
     "GeneralAgentConfigEnabledToolsItem": ".general_agent_config_enabled_tools_item",
@@ -519,6 +546,8 @@ _dynamic_imports: typing.Dict[str, str] = {
     "InputMessageContentOneItem_ToolUse": ".input_message_content_one_item",
     "LakehouseNamespaceSqlColumnOut": ".lakehouse_namespace_sql_column_out",
     "LakehouseNamespaceSqlResponseOut": ".lakehouse_namespace_sql_response_out",
+    "McpServerListResponseOut": ".mcp_server_list_response_out",
+    "McpServerOut": ".mcp_server_out",
     "MeEmailPreferencesResponseOut": ".me_email_preferences_response_out",
     "MeSharePointProvisioningOut": ".me_share_point_provisioning_out",
     "MeSourcesResponseOut": ".me_sources_response_out",
@@ -528,6 +557,11 @@ _dynamic_imports: typing.Dict[str, str] = {
     "MessageImageUrlContent": ".message_image_url_content",
     "MessageTextContent": ".message_text_content",
     "MoveAssetResponseOut": ".move_asset_response_out",
+    "NotebookKernelTicketOut": ".notebook_kernel_ticket_out",
+    "NotebookMachineOut": ".notebook_machine_out",
+    "NotebookMachineOutStatus": ".notebook_machine_out_status",
+    "NotebookMachineSizeChoiceOut": ".notebook_machine_size_choice_out",
+    "NotebookMachineSizeOut": ".notebook_machine_size_out",
     "NumberFormatModel": ".number_format_model",
     "NumberFormatType": ".number_format_type",
     "PaginatedApprovalsOut": ".paginated_approvals_out",
@@ -566,12 +600,18 @@ _dynamic_imports: typing.Dict[str, str] = {
     "PublishIssueOut": ".publish_issue_out",
     "PublishIssueOutSeverity": ".publish_issue_out_severity",
     "ReadCapabilitiesOut": ".read_capabilities_out",
+    "RecentAssetOut": ".recent_asset_out",
+    "RecentsResponseOut": ".recents_response_out",
+    "RecordOpenResponseOut": ".record_open_response_out",
     "RedactedThinkingContent": ".redacted_thinking_content",
     "RenameAssetResponseOut": ".rename_asset_response_out",
     "RevokeSshAccessResponseOut": ".revoke_ssh_access_response_out",
     "RunBudget": ".run_budget",
     "RunTaskResponse": ".run_task_response",
     "SaveAssetRequestOut": ".save_asset_request_out",
+    "SemanticModelExportColumnIn": ".semantic_model_export_column_in",
+    "SemanticModelExportRowIn": ".semantic_model_export_row_in",
+    "SemanticModelExportRowInCellsItem": ".semantic_model_export_row_in_cells_item",
     "SemanticModelMetaResponseOut": ".semantic_model_meta_response_out",
     "SemanticModelOrderEntry": ".semantic_model_order_entry",
     "SemanticModelQueryResponseOut": ".semantic_model_query_response_out",
@@ -698,6 +738,8 @@ __all__ = [
     "AgentConfigResponseOut",
     "AgentConfigStateOut",
     "AgentConfigUnpublishedChangeOut",
+    "AgentListResponseOut",
+    "AgentOut",
     "AgentPhoneLineOut",
     "AgentPhoneLineOutState",
     "AgentVoiceChannelOut",
@@ -737,12 +779,14 @@ __all__ = [
     "AssetComment",
     "AssetCommentThread",
     "AssetContentRequestOut",
+    "AssetCreatorOut",
     "AssetNode",
     "AssetReadErrorOut",
     "AssetReadIdentityOut",
     "AssetReadResponseOut",
     "AssetReadResult",
     "AssetScreenshotResponseOut",
+    "AssetSearchResponseOut",
     "AutomationCreateResponseOut",
     "AutomationCurrentVersionOut",
     "AutomationDefinitionUpdateResponseOut",
@@ -842,9 +886,12 @@ __all__ = [
     "EmailMessageResponseOut",
     "EmailSearchResponseOut",
     "EmailSearchResultOut",
+    "EndedSharesOut",
+    "FavoriteResponseOut",
     "FileBackedSheetResponseOut",
     "FileBackedWorkbookResponseOut",
     "FolderResponse",
+    "FoundAssetOut",
     "GeneralAgentAsyncInvokeResponseOut",
     "GeneralAgentConfig",
     "GeneralAgentConfigEnabledToolsItem",
@@ -874,6 +921,8 @@ __all__ = [
     "InputMessageContentOneItem_ToolUse",
     "LakehouseNamespaceSqlColumnOut",
     "LakehouseNamespaceSqlResponseOut",
+    "McpServerListResponseOut",
+    "McpServerOut",
     "MeEmailPreferencesResponseOut",
     "MeSharePointProvisioningOut",
     "MeSourcesResponseOut",
@@ -883,6 +932,11 @@ __all__ = [
     "MessageImageUrlContent",
     "MessageTextContent",
     "MoveAssetResponseOut",
+    "NotebookKernelTicketOut",
+    "NotebookMachineOut",
+    "NotebookMachineOutStatus",
+    "NotebookMachineSizeChoiceOut",
+    "NotebookMachineSizeOut",
     "NumberFormatModel",
     "NumberFormatType",
     "PaginatedApprovalsOut",
@@ -921,12 +975,18 @@ __all__ = [
     "PublishIssueOut",
     "PublishIssueOutSeverity",
     "ReadCapabilitiesOut",
+    "RecentAssetOut",
+    "RecentsResponseOut",
+    "RecordOpenResponseOut",
     "RedactedThinkingContent",
     "RenameAssetResponseOut",
     "RevokeSshAccessResponseOut",
     "RunBudget",
     "RunTaskResponse",
     "SaveAssetRequestOut",
+    "SemanticModelExportColumnIn",
+    "SemanticModelExportRowIn",
+    "SemanticModelExportRowInCellsItem",
     "SemanticModelMetaResponseOut",
     "SemanticModelOrderEntry",
     "SemanticModelQueryResponseOut",

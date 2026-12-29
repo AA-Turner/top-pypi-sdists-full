@@ -13,9 +13,11 @@ import inspect
 import os
 import sys
 import threading
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
+from probe.generated.samples.samples import to_context_limit
 from probe.sdk.catalog.environments import RunEnvironments, count_tasks
 from probe.sdk.run.samples.rollout import make_decode
 
@@ -26,6 +28,7 @@ from .readers import (
     build_validation_rows,
     fetch_transfer_queue_rows,
     read_dataproto_rows,
+    read_dataset_names,
     read_final_sessions,
     read_generated,
     read_generated_rollouts,
@@ -524,6 +527,8 @@ class TrainerWraps:
         self._validations: dict[int, ValidationCapture] = {}
         #: By trainer: each row's (entropy sum, tokens) from its last old-log-prob pass, sent with the step's keys.
         self._entropy: dict[int, list[tuple[float, float]] | None] = {}
+        #: The last train generation batches' `dataset_name` columns by uid (`read_dataset_names`).
+        self._dataset_names: deque[dict[str, Any]] = deque(maxlen=16)
 
     def install(self) -> list[str]:
         """Wrap each imported family class's methods, each Ray actor class's copies of them, and the V1 replay
@@ -792,6 +797,8 @@ class TrainerWraps:
             capture = self._validations.get(id(trainer))
             if capture is not None:
                 self._guard_capture(capture.keep_prompts, batch)
+            elif (session := self._get_session()) is not None:
+                session.guard.call("the dataset's names", self._keep_dataset_names, batch)
             return original(trainer, batch, *args, **kwargs)
 
         return call_get_generation_batch
@@ -802,6 +809,18 @@ class TrainerWraps:
         session = self._get_session()
         if session is not None:
             session.guard.call("a validation pass", keep, *args)
+
+    def _keep_dataset_names(self, batch: Any) -> None:
+        if names := read_dataset_names(batch):
+            self._dataset_names.append(names)
+
+    def _read_train_rows(self, family: TrainerFamily, trainer: Any, batch: Any) -> list[VerlRow]:
+        """The batch's rows, each with the `dataset_name` it was generated under when verl dropped the column."""
+        rows = family.read_train_rows(trainer, batch)
+        for row in rows:
+            if row.dataset_name is None:
+                row.dataset_name = next((names[row.uid] for names in self._dataset_names if row.uid in names), None)
+        return rows
 
     def _get_recording(self, trainer: Any, name: str) -> tuple[Any, TrainerFamily]:
         """The session and family when this call records: never for a nested call of the same method."""
@@ -818,20 +837,19 @@ class TrainerWraps:
         step = family.get_train_step(trainer)
         try:
             session.recorder.add_stale_drops(step, family.get_stale_count(batch))
-            rows = family.read_train_rows(trainer, batch)
+            rows = self._read_train_rows(family, trainer, batch)
         except Exception:
             session.recorder.mark_failed(step)
             raise
         epoch = session.guard.call("the epoch", family.get_data_epoch, trainer)
         return step, session.recorder.record_train(step, rows, data_epoch=epoch)
 
-    @staticmethod
-    def _record_warmup(session: Any, family: TrainerFamily, trainer: Any, batch: Any) -> None:
+    def _record_warmup(self, session: Any, family: TrainerFamily, trainer: Any, batch: Any) -> None:
         """A critic-warmup step's rows (read after the critic update, before the step clears them): generated,
         dropped from the actor's training."""
         step = family.get_train_step(trainer)
         try:
-            rows = family.read_train_rows(trainer, batch)
+            rows = self._read_train_rows(family, trainer, batch)
         except Exception:
             session.recorder.mark_failed(step)
             raise
@@ -897,7 +915,9 @@ class _Inside:
 def build_mapper(trainer: Any, *, environments: RunEnvironments | None = None) -> RowMapper:
     """The row mapper for this trainer: its tokenizer decodes the text (`skip_special_tokens=True`, as verl's own
     dump) and, special tokens kept, the decoded turns (their chat-template reader needs the role markers);
-    `data.max_response_length` tells a cut-off response; ``environments`` registers each `data_source` (D9)."""
+    `data.max_response_length` tells a cut-off response, `rollout.max_model_len` the context limit (null, verl's
+    default, leaves it to the engine process: not known here, so none is sent); ``environments`` registers each
+    `data_source` (D9)."""
     import socket
 
     tokenizer = getattr(trainer, "tokenizer", None)
@@ -909,11 +929,13 @@ def build_mapper(trainer: Any, *, environments: RunEnvironments | None = None) -
     config = getattr(trainer, "config", None)
     data = getattr(config, "data", None)
     limit = getattr(data, "max_response_length", None) if data is not None else None
+    rollout = getattr(getattr(config, "actor_rollout_ref", None), "rollout", None)
     return RowMapper(
         decode=decode,
         decode_turns=make_decode(tokenizer) if tokenizer is not None else None,
         tokens_to_text=getattr(tokenizer, "convert_ids_to_tokens", None),
         max_response_length=int(limit) if isinstance(limit, int) else None,
+        max_context_tokens=to_context_limit(getattr(rollout, "max_model_len", None)),
         host=socket.gethostname(),
         worker=f"pid:{os.getpid()}",
         environments=environments,

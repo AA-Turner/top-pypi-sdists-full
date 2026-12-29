@@ -5,13 +5,14 @@ from .creditdimensioninput_union import (
     CreditDimensionInputUnion,
     CreditDimensionInputUnionTypedDict,
 )
-from .setplans_phase_overage_allowed_2 import (
+from .setplans_phase_usage_alert_filter_2 import (
     SetPlansPhaseAddItemPlanItem2,
     SetPlansPhaseAddItemPlanItem2TypedDict,
     SetPlansPhaseAutoTopup2,
     SetPlansPhaseAutoTopup2TypedDict,
     SetPlansPhaseBasePrice2,
     SetPlansPhaseBasePrice2TypedDict,
+    SetPlansPhaseBasis2,
     SetPlansPhaseFeatureQuantity2,
     SetPlansPhaseFeatureQuantity2TypedDict,
     SetPlansPhaseFreeTrialParams2,
@@ -20,16 +21,15 @@ from .setplans_phase_overage_allowed_2 import (
     SetPlansPhaseItemPlanItem2TypedDict,
     SetPlansPhaseLicenseQuantity2,
     SetPlansPhaseLicenseQuantity2TypedDict,
-    SetPlansPhaseOverageAllowed2,
-    SetPlansPhaseOverageAllowed2TypedDict,
     SetPlansPhasePlanItemFilter2,
     SetPlansPhasePlanItemFilter2TypedDict,
     SetPlansPhaseSpendLimit2,
     SetPlansPhaseSpendLimit2TypedDict,
     SetPlansPhaseStartsAt2,
     SetPlansPhaseStartsAt2TypedDict,
-    SetPlansPhaseUsageAlert2,
-    SetPlansPhaseUsageAlert2TypedDict,
+    SetPlansPhaseThresholdType2,
+    SetPlansPhaseUsageAlertFilter2,
+    SetPlansPhaseUsageAlertFilter2TypedDict,
     SetPlansPhaseUsageLimit2,
     SetPlansPhaseUsageLimit2TypedDict,
     SetPlansStartingAfter2,
@@ -37,13 +37,15 @@ from .setplans_phase_overage_allowed_2 import (
     SetPlansUnscheduledPlan,
     SetPlansUnscheduledPlanTypedDict,
 )
-from .setplans_unscheduled_plan_upsert_license_on_decrease import (
+from .setplans_unscheduled_plan_upsert_license_price import (
     SetPlansAttachDiscount,
     SetPlansAttachDiscountTypedDict,
     SetPlansFreeTrialParams,
     SetPlansFreeTrialParamsTypedDict,
     SetPlansInvoiceMode,
     SetPlansInvoiceModeTypedDict,
+    SetPlansMarketplaceMode,
+    SetPlansMarketplaceModeTypedDict,
     SetPlansRedirectMode,
 )
 from autumn_sdk.types import (
@@ -60,6 +62,95 @@ from pydantic import model_serializer
 from pydantic.functional_validators import AfterValidator
 from typing import Any, Dict, List, Literal, Optional, Union
 from typing_extensions import Annotated, NotRequired, TypeAliasType, TypedDict
+
+
+class SetPlansPhaseUsageAlert2TypedDict(TypedDict):
+    threshold: float
+    r"""The threshold value that triggers the alert. For usage or remaining, this is an absolute count. For usage_percentage or remaining_percentage, this is a percentage. remaining and remaining_percentage accept negative values with basis balance, to alert once the balance is overdrawn."""
+    threshold_type: SetPlansPhaseThresholdType2
+    r"""Whether the threshold is an absolute count or a percentage of the usage allowance or remaining balance."""
+    feature_id: NotRequired[str]
+    r"""The feature ID this alert applies to."""
+    enabled: NotRequired[bool]
+    r"""Whether this usage alert is enabled."""
+    basis: NotRequired[SetPlansPhaseBasis2]
+    r"""What 100% means. balance: every grant on the feature. included: the plan allowance only. recurring: grants that reset. usage_limit: the cap of the usage limit with the same feature and filter."""
+    filter_: NotRequired[SetPlansPhaseUsageAlertFilter2TypedDict]
+    r"""Only valid with basis usage_limit. Points the alert at the usage limit carrying the same filter."""
+    name: NotRequired[str]
+    r"""Optional user-defined label to distinguish multiple alerts on the same feature."""
+
+
+class SetPlansPhaseUsageAlert2(BaseModel):
+    threshold: float
+    r"""The threshold value that triggers the alert. For usage or remaining, this is an absolute count. For usage_percentage or remaining_percentage, this is a percentage. remaining and remaining_percentage accept negative values with basis balance, to alert once the balance is overdrawn."""
+
+    threshold_type: SetPlansPhaseThresholdType2
+    r"""Whether the threshold is an absolute count or a percentage of the usage allowance or remaining balance."""
+
+    feature_id: Optional[str] = None
+    r"""The feature ID this alert applies to."""
+
+    enabled: Optional[bool] = True
+    r"""Whether this usage alert is enabled."""
+
+    basis: Optional[SetPlansPhaseBasis2] = "balance"
+    r"""What 100% means. balance: every grant on the feature. included: the plan allowance only. recurring: grants that reset. usage_limit: the cap of the usage limit with the same feature and filter."""
+
+    filter_: Annotated[
+        Optional[SetPlansPhaseUsageAlertFilter2], pydantic.Field(alias="filter")
+    ] = None
+    r"""Only valid with basis usage_limit. Points the alert at the usage limit carrying the same filter."""
+
+    name: Optional[str] = None
+    r"""Optional user-defined label to distinguish multiple alerts on the same feature."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["feature_id", "enabled", "basis", "filter", "name"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+class SetPlansPhaseOverageAllowed2TypedDict(TypedDict):
+    feature_id: str
+    r"""The feature ID this overage allowed control applies to."""
+    enabled: NotRequired[bool]
+    r"""Whether overage is allowed for this feature."""
+
+
+class SetPlansPhaseOverageAllowed2(BaseModel):
+    feature_id: str
+    r"""The feature ID this overage allowed control applies to."""
+
+    enabled: Optional[bool] = False
+    r"""Whether overage is allowed for this feature."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["enabled"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 class SetPlansPhaseBillingControls2TypedDict(TypedDict):
@@ -2586,6 +2677,8 @@ class SetPlansParamsTypedDict(TypedDict):
     r"""If true, skips any billing changes for the schedule."""
     enable_plan_immediately: NotRequired[bool]
     r"""Deprecated: use enable_plan. If true, the first phase's plans are activated before payment: on a future first phase starts_at they are usable now and first billed on that date, in invoice mode once the invoice is finalized, and with Stripe checkout before the customer completes the hosted form. Ignored when enable_plan is set."""
+    marketplace_mode: NotRequired[SetPlansMarketplaceModeTypedDict]
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
     preserve_add_ons: NotRequired[bool]
     r"""Deprecated and ignored. Active plans the schedule does not list keep running until a listed plan in their group replaces them or the schedule ends."""
     unscheduled_plans: NotRequired[List[SetPlansUnscheduledPlanTypedDict]]
@@ -2676,6 +2769,9 @@ class SetPlansParams(BaseModel):
 
     enable_plan_immediately: Optional[bool] = None
     r"""Deprecated: use enable_plan. If true, the first phase's plans are activated before payment: on a future first phase starts_at they are usable now and first billed on that date, in invoice mode once the invoice is finalized, and with Stripe checkout before the customer completes the hosted form. Ignored when enable_plan is set."""
+
+    marketplace_mode: Optional[SetPlansMarketplaceMode] = None
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
 
     preserve_add_ons: Optional[bool] = None
     r"""Deprecated and ignored. Active plans the schedule does not list keep running until a listed plan in their group replaces them or the schedule ends."""
@@ -2769,6 +2865,7 @@ class SetPlansParams(BaseModel):
                 "redirect_mode",
                 "no_billing_changes",
                 "enable_plan_immediately",
+                "marketplace_mode",
                 "preserve_add_ons",
                 "unscheduled_plans",
                 "enable_plan",
@@ -2938,6 +3035,79 @@ class SetPlansRequiredAction(BaseModel):
 
     reason: str
     r"""A human-readable explanation of why this action is required."""
+
+
+SetPlansMarketplaceOfferStatus = Union[
+    Literal[
+        "creating",
+        "draft",
+        "sent",
+        "failed",
+    ],
+    UnrecognizedStr,
+]
+r"""The status of the marketplace private offer."""
+
+
+class SetPlansMarketplaceOfferTypedDict(TypedDict):
+    r"""The marketplace private offer created for this request. Only present for marketplace billing."""
+
+    status: SetPlansMarketplaceOfferStatus
+    r"""The status of the marketplace private offer."""
+    marketplace: Literal["aws"]
+    r"""The marketplace that holds the private offer."""
+    offer_id: NotRequired[Nullable[str]]
+    r"""The marketplace private offer ID, or null while it is still being created."""
+    failure_reason: NotRequired[str]
+    r"""Why the marketplace private offer failed, when status is failed."""
+
+
+class SetPlansMarketplaceOffer(BaseModel):
+    r"""The marketplace private offer created for this request. Only present for marketplace billing."""
+
+    status: SetPlansMarketplaceOfferStatus
+    r"""The status of the marketplace private offer."""
+
+    marketplace: Annotated[
+        Annotated[Literal["aws"], AfterValidator(validate_const("aws"))],
+        pydantic.Field(alias="marketplace"),
+    ] = "aws"
+    r"""The marketplace that holds the private offer."""
+
+    offer_id: OptionalNullable[str] = None
+    r"""The marketplace private offer ID, or null while it is still being created."""
+
+    failure_reason: Optional[str] = None
+    r"""Why the marketplace private offer failed, when status is failed."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["offer_id", "failure_reason"])
+        nullable_fields = set(["offer_id"])
+        null_default_fields = set(["offer_id"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
 
 
 SetPlansMemberStatus = Union[
@@ -3110,6 +3280,8 @@ class SetPlansResponseTypedDict(TypedDict):
     payment_url: NotRequired[Nullable[str]]
     r"""URL to redirect the customer to complete payment. Null if no payment action is required."""
     required_action: NotRequired[SetPlansRequiredActionTypedDict]
+    marketplace_offer: NotRequired[SetPlansMarketplaceOfferTypedDict]
+    r"""The marketplace private offer created for this request. Only present for marketplace billing."""
     members: NotRequired[List[SetPlansMemberTypedDict]]
     r"""Billing groups: the result for each member the request changed. The top-level fields describe the payer."""
 
@@ -3140,6 +3312,9 @@ class SetPlansResponse(BaseModel):
 
     required_action: Optional[SetPlansRequiredAction] = None
 
+    marketplace_offer: Optional[SetPlansMarketplaceOffer] = None
+    r"""The marketplace private offer created for this request. Only present for marketplace billing."""
+
     members: Optional[List[SetPlansMember]] = None
     r"""Billing groups: the result for each member the request changed. The top-level fields describe the payer."""
 
@@ -3152,6 +3327,7 @@ class SetPlansResponse(BaseModel):
                 "invoice",
                 "payment_url",
                 "required_action",
+                "marketplace_offer",
                 "members",
             ]
         )
@@ -3183,6 +3359,10 @@ class SetPlansResponse(BaseModel):
 
 
 try:
+    SetPlansPhaseUsageAlert2.model_rebuild()
+except NameError:
+    pass
+try:
     SetPlansPhaseCreditSchemaUpsertLicense3.model_rebuild()
 except NameError:
     pass
@@ -3192,5 +3372,9 @@ except NameError:
     pass
 try:
     SetPlansInvoiceScheduleInstallment.model_rebuild()
+except NameError:
+    pass
+try:
+    SetPlansMarketplaceOffer.model_rebuild()
 except NameError:
     pass

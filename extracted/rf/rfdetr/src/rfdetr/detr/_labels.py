@@ -150,7 +150,12 @@ def _keep_resumed_head(
     if _user_set_num_classes(model_config):
         return False
     resumed_num_classes = _resumed_head_classes(resume)
-    if resumed_num_classes is None or resumed_num_classes < dataset_num_classes:
+    if resumed_num_classes is None:
+        return False
+    # Keypoint labels count from zero, so the head's extra logit can hold the last class. 1.14.1 and earlier trained two
+    # native COCO keypoint classes that way.
+    covered_classes = resumed_num_classes + 1 if model_config.use_grouppose_keypoints else resumed_num_classes
+    if covered_classes < dataset_num_classes:
         return False
     if resumed_num_classes != dataset_num_classes:
         logger.info(
@@ -191,7 +196,7 @@ class _DatasetLabelsMixin:
             :class:`~rfdetr.datasets.coco.CocoDetection` uses to assign label indices.
         """
         coco_path = os.path.join(dataset_dir, "train", "_annotations.coco.json")
-        with open(coco_path, encoding="utf-8") as f:
+        with open(coco_path, encoding="utf-8-sig") as f:
             anns = json.load(f)
         return filter_parent_categories(anns["categories"], annotated_category_ids(anns))
 
@@ -327,7 +332,8 @@ class _DatasetLabelsMixin:
         :class:`~rfdetr.datasets.coco.CocoDetection` uses to build ``cat2label`` — unannotated grouping categories
         consume neither a label index nor an output slot. In keypoint mode it instead counts the
         inferred RF-DETR keypoint label slots. In legacy background-first schemas (e.g. ``[0, 17]``) slot ``0`` is
-        reserved for classes without keypoints; active-first schemas (e.g. ``[17]``) use normal 0-based indices. For
+        reserved for classes without keypoints; active-first schemas (e.g. ``[17]``) use normal 0-based indices.
+        Native COCO keypoint training counts the slots of ``annotations/person_keypoints_train2017.json``. For
         a packed ``dataset_file="webdataset"`` directory (keypoints unsupported there, so only reached when
         *use_grouppose_keypoints* is false) it reads the train shard index instead of a raw annotation file, using
         the same ``"remap"``/``"raw"`` convention :func:`~rfdetr.datasets.webdataset.load.build_webdataset` does.
@@ -353,6 +359,11 @@ class _DatasetLabelsMixin:
                 coco_categories = RFDETR._filtered_coco_categories(dataset_dir)
             return len({category["id"] for category in coco_categories})
 
+        if use_grouppose_keypoints and dataset_file == "coco":
+            keypoint_path = RFDETR._coco_keypoint_annotation_path(dataset_dir)
+            if keypoint_path is not None:
+                return len(infer_coco_keypoint_schema(keypoint_path).class_names)
+
         if not use_grouppose_keypoints and dataset_file in ("coco", "o365"):
             train_file, val_file = (
                 (_COCO_TRAIN_INSTANCE_ANNOTATIONS, _COCO_VAL_INSTANCE_ANNOTATIONS)
@@ -360,11 +371,11 @@ class _DatasetLabelsMixin:
                 else (_O365_TRAIN_ANNOTATIONS, _O365_VAL_ANNOTATIONS)
             )
             root = Path(dataset_dir)
-            with (root / train_file).open(encoding="utf-8") as annotation_file:
+            with (root / train_file).open(encoding="utf-8-sig") as annotation_file:
                 categories = json.load(annotation_file)["categories"]
             val_path = root / val_file
             if val_path.is_file():
-                with val_path.open(encoding="utf-8") as annotation_file:
+                with val_path.open(encoding="utf-8-sig") as annotation_file:
                     categories.extend(json.load(annotation_file)["categories"])
             # Native detection labels index the head directly, which has num_classes + 1 logits.
             return max(1, max((int(category["id"]) for category in categories), default=0))
@@ -407,7 +418,9 @@ class _DatasetLabelsMixin:
         ``num_classes``, the schema is zero-padded in-place so that
         ``len(num_keypoints_per_class) == num_classes``.  Both ``model_config``
         and ``model.args`` (if present) are updated.  Appended classes receive
-        zero keypoints and contribute no class-logit boost.
+        zero keypoints and contribute no class-logit boost.  A native COCO
+        schema is left as it is: checkpoints of 1.14.1 and earlier store it
+        unpadded, and a padded one could not resume them.
 
         Args:
             dataset_dir: Path to the training dataset root directory.
@@ -420,19 +433,27 @@ class _DatasetLabelsMixin:
         if not hasattr(self, "_coco_categories_cache"):
             self._coco_categories_cache = {}
         try:
-            # The keypoint branch parses its own schema, so only the detection branch has a parse worth sharing
-            # with the start-of-run training_config.json write in train().
-            coco_categories = (
-                None
-                if self.model_config.use_grouppose_keypoints
-                else RFDETR._memoized_coco_categories(self._coco_categories_cache, dataset_dir, dataset_file)
+            uses_keypoints = self.model_config.use_grouppose_keypoints
+            cached_schema = (
+                getattr(self, "_keypoint_schema_cache", {}).get((dataset_file, dataset_dir))
+                if uses_keypoints and dataset_file == "coco"
+                else None
             )
-            dataset_num_classes = RFDETR._detect_num_classes_for_training(
-                dataset_dir,
-                dataset_file=dataset_file,
-                use_grouppose_keypoints=self.model_config.use_grouppose_keypoints,
-                coco_categories=coco_categories,
-            )
+            if cached_schema is not None:
+                # The training shim already read this annotation file while aligning the keypoint schema.
+                dataset_num_classes = len(cached_schema[0].class_names)
+            else:
+                coco_categories = (
+                    None
+                    if uses_keypoints
+                    else RFDETR._memoized_coco_categories(self._coco_categories_cache, dataset_dir, dataset_file)
+                )
+                dataset_num_classes = RFDETR._detect_num_classes_for_training(
+                    dataset_dir,
+                    dataset_file=dataset_file,
+                    use_grouppose_keypoints=uses_keypoints,
+                    coco_categories=coco_categories,
+                )
         except (FileNotFoundError, ValueError, KeyError, OSError) as exc:
             # Best-effort only; do not block training if detection fails.
             logger.debug("Could not auto-detect num_classes from dataset '%s': %s", dataset_dir, exc)
@@ -485,7 +506,7 @@ class _DatasetLabelsMixin:
             )
         # Match the schema width to the final detection head without making inferred slots sticky.
         head_width = self.model_config.num_classes
-        if keypoint_schema and len(keypoint_schema) < head_width:
+        if keypoint_schema and len(keypoint_schema) < head_width and dataset_file != "coco":
             padded_schema = keypoint_schema + [0] * (head_width - len(keypoint_schema))
             if self.model_config._keypoint_schema_from_dataset:
                 self.model_config._set_keypoint_schema_from_dataset(padded_schema)

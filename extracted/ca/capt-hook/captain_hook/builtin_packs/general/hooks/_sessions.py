@@ -125,39 +125,7 @@ VARIANT_LIMIT = 64
 NEGATIVE_TARGET = re.compile(r"-\d+")
 DO_SHELL_SCRIPT = re.compile(r'(?i)\bdo\s+shell\s+script\b\s*(?:"((?:[^"\\]|\\.)*)")?')
 APPLESCRIPT_ESCAPE = re.compile(r"\\(.)")
-PROCESS_CLASSES = {
-    "claude": "an agent session",
-    "codex": "an agent session",
-    "login": "a terminal host",
-    "sshd": "a terminal host",
-    "tmux": "a terminal multiplexer",
-    "screen": "a terminal multiplexer",
-    "zellij": "a terminal multiplexer",
-    "launchd": "the system service manager",
-    "loginwindow": "the login session",
-    "WindowServer": "the display server",
-    "capt-hookd": "the Captain Hook host",
-    "codex-ask": "the codex-ask channel",
-    "orca-serve-supervisor": "the Orca serve supervisor",
-    "ghostty": "a terminal emulator",
-    "kitty": "a terminal emulator",
-    "wezterm-gui": "a terminal emulator",
-    "Alacritty": "a terminal emulator",
-    "iTerm2": "a terminal emulator",
-    "Terminal": "a terminal emulator",
-}
-COMMAND_MARKERS = {
-    "daemon-entry.js": "the Orca PTY daemon",
-    "Orca Helper": "an Orca helper",
-    "Orca.app/": "the Orca app",
-    "Captain Hook.app/": "the Captain Hook host",
-    "/iTerm.app/": "a terminal emulator",
-    "/Terminal.app/": "a terminal emulator",
-    "/Ghostty.app/": "a terminal emulator",
-    "/kitty.app/": "a terminal emulator",
-    "/WezTerm.app/": "a terminal emulator",
-    "/Alacritty.app/": "a terminal emulator",
-}
+PROCESS_CLASSES = {k: v for k, v in proc.PROCESS_CLASSES.items() if k != "pi"}
 AGENT_SHIM_PREFIXES = ("cc-", "orca-")
 SESSION_HOST_APPS = frozenset(
     {
@@ -187,7 +155,6 @@ VERIFY = "Verify a pid you started with `ps -o pid,ppid,pgid,lstart,command -p <
 KILL_FIX = f"{VERIFY} and run `kill <pid>` alone."
 RENICE_FIX = f"{VERIFY} and run `renice -n <priority> -p <pid>` alone."
 SPELLING_LIMIT = 60
-SESSION_ENV = re.compile(r"(?<!\S)CLAUDE_CODE_SESSION_ID=(\S*)")
 DRIVE_VAR = "CLAUDE_LONG_RUNNING_DRIVE"
 DRIVE_ENV = re.compile(rf"(?<!\S){DRIVE_VAR}=(\S*)")
 DRIVE_BINDINGS = (
@@ -602,7 +569,7 @@ def process_class(row: ProcessRow) -> str | None:
         return None
     if (label := PROCESS_CLASSES.get(row.argv0)) is not None:
         return label
-    return next((label for marker, label in COMMAND_MARKERS.items() if marker in row.command), None)
+    return next((label for marker, label in proc.COMMAND_MARKERS.items() if marker in row.command), None)
 
 
 def is_agent(row: ProcessRow) -> bool:
@@ -850,8 +817,7 @@ def launched(row: ProcessRow, names: frozenset[str]) -> bool:
 def foreign(row: ProcessRow, session: str) -> bool:
     if isinstance(timeout := probe_timeout("read a process environment"), Unreadable):
         return False
-    ids = set(SESSION_ENV.findall(proc.environment(row, timeout=timeout) or ""))
-    return bool(ids) and ids != {session}
+    return bool(ids := reqenv.session_env_ids(proc.environment(row, timeout=timeout) or "")) and ids != {session}
 
 
 def spawned_rows(ownership: Ownership, since: datetime, names: frozenset[str], session: str) -> list[ProcessRow]:
@@ -962,7 +928,7 @@ class Drive:
     def started(self, environment: str) -> bool:
         if drives := set(DRIVE_ENV.findall(environment)):
             return drives == {self.name}
-        return bool(sessions := set(SESSION_ENV.findall(environment))) and sessions <= self.sessions
+        return bool(sessions := reqenv.session_env_ids(environment)) and sessions <= self.sessions
 
     def holds(self, row: ProcessRow) -> bool:
         places = (resolve_long_running_state() / self.name, PurePath(self.checkout))
@@ -1055,7 +1021,7 @@ class Facts:
         if self.session is None:
             return False
         shown = self.starter(row, table)
-        return shown is not None and set(SESSION_ENV.findall(shown)) == {self.session}
+        return shown is not None and reqenv.session_env_ids(shown) == {self.session}
 
     @cached_property
     def drive(self) -> Drive | None:
@@ -1980,6 +1946,7 @@ TERMINAL_CLOSE = Tickets(
     "cc-notes answer before the closing session starts.",
     ttl=RETRY_WINDOW,
     hook="sessions",
+    quiet_empty=True,
 )
 WORKTREE_REMOVE = Tickets(
     "sessions.worktree-rm",
@@ -1989,6 +1956,7 @@ WORKTREE_REMOVE = Tickets(
     deny="Have the owner name the worktree selector in a cc-notes answer before the removing session starts.",
     ttl=RETRY_WINDOW,
     hook="sessions",
+    quiet_empty=True,
 )
 LAUNCHD_STOP = Tickets(
     "sessions.launchctl",
@@ -1999,6 +1967,7 @@ LAUNCHD_STOP = Tickets(
     "starts.",
     ttl=RETRY_WINDOW,
     hook="sessions",
+    quiet_empty=True,
 )
 TASK_STOP = Tickets(
     "sessions.task-stop",
@@ -2009,6 +1978,7 @@ TASK_STOP = Tickets(
     "this agent started, or have the owner name the task id in a cc-notes answer before the stopping session starts.",
     hook="sessions",
     own_session=True,
+    quiet_empty=True,
 )
 KILL_PROCESS = Tickets(
     "sessions.kill",
@@ -2019,6 +1989,7 @@ KILL_PROCESS = Tickets(
     f"{' and '.join(sorted(KILL_RULING_TAGS))} before the acting session starts.",
     ttl=RETRY_WINDOW,
     hook="sessions",
+    quiet_empty=True,
 )
 KILL_SESSION = Tickets(
     "sessions.kill-session",
@@ -2029,6 +2000,7 @@ KILL_SESSION = Tickets(
     f"tagged {' and '.join(sorted(KILL_RULING_TAGS))} before the acting session starts.",
     ttl=RETRY_WINDOW,
     hook="sessions",
+    quiet_empty=True,
 )
 
 
@@ -2044,6 +2016,7 @@ def owner_named(kind: str, key: str, target: str) -> Tickets:
         deny=f"Ask the owner to name the {target} and say to end it; their answer lifts this block once.",
         ttl=OWNER_NAMED_TTL,
         hook=f"{kind}.owner",
+        quiet_empty=True,
     )
 
 
@@ -2059,6 +2032,7 @@ KILL_TAPPED = Tickets(
     deny="Ask on a board card whose words name the pid or script and your lane; the owner's yes lifts one kill.",
     ttl=RETRY_WINDOW,
     hook="sessions.kill.tap",
+    quiet_empty=True,
 )
 KILL_ASKED = Tickets(
     "sessions.kill.asked",
@@ -2068,6 +2042,7 @@ KILL_ASKED = Tickets(
     deny="Ask the owner which leftover processes to end; their typed words lift one kill of each.",
     ttl=RETRY_WINDOW,
     hook="sessions.kill.asked",
+    quiet_empty=True,
 )
 OWNER_NAMED = {
     TERMINAL_CLOSE.kind: TERMINAL_CLOSE_NAMED,
@@ -2085,6 +2060,7 @@ SETTLED_CLOSE = Tickets(
     "recorded in cc-notes before the closing session.",
     ttl=None,
     hook="sessions",
+    quiet_empty=True,
 )
 
 
@@ -2102,13 +2078,17 @@ def refusal(message: str, hook: str, refused: Deny) -> Ungranted:
     return Ungranted(message, f"{hook}: {refused.detail}" if refused.detail else "")
 
 
+def noted(ungranted: Ungranted, hook: str, refused: Deny) -> str:
+    return " ".join(part for part in (ungranted.detail, refused.detail and f"{hook}: {refused.detail}") if part)
+
+
 def owner_lift(evt: BaseHookEvent, tickets: Tickets, action: Proposal, ungranted: Ungranted) -> Ungranted | None:
     """``None`` when the owner named *action*'s target in their own words, for the spawning root only, once."""
     if (named := OWNER_NAMED.get(tickets.kind)) is None or not spawning_root(evt):
         return ungranted
     if isinstance(verdict := named.check(evt, action), Allow):
         return None
-    return Ungranted(ungranted.message, f"{ungranted.detail} {named.hook}: {verdict.detail}".strip())
+    return Ungranted(ungranted.message, noted(ungranted, named.hook, verdict))
 
 
 def lift(
@@ -2153,7 +2133,7 @@ def kill_lift(evt: BaseHookEvent, row: ProcessRow, message: str) -> Ungranted | 
         if (ungranted := lift(evt, tickets, action, message, owner=False)) is None:
             return None
         refusals.append(ungranted)
-    ungranted = refusals[0] if refusals else Ungranted(message)
+    ungranted = next((item for item in refusals if item.detail), refusals[0]) if refusals else Ungranted(message)
     if (untapped := tap_lift(evt, row, ungranted)) is None:
         return None
     named = Proposal(
@@ -2191,7 +2171,7 @@ def asked_lift(
         summary=f"kill -{signal} {row.pid}",
     )
     if not isinstance(verdict := KILL_ASKED.check(evt, action), Allow):
-        return Ungranted(message, f"{ungranted.detail} {KILL_ASKED.hook}: {verdict.detail}".strip())
+        return Ungranted(message, noted(ungranted, KILL_ASKED.hook, verdict))
     if (
         isinstance(now := read_ownership(), Ownership)
         and now.table.rows.get(row.pid) == row

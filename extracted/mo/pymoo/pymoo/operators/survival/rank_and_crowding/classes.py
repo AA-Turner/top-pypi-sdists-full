@@ -77,9 +77,7 @@ class RankAndCrowding(Survival):
                 n_remove = len(survivors) + len(front) - n_survive
 
                 # re-calculate the crowding distance of the front
-                crowding_of_front = self.crowding_func.do(
-                    F[front, :], n_remove=n_remove
-                )
+                crowding_of_front = self.crowding_func.do(F[front, :], n_remove=n_remove)
 
                 I = randomized_argsort(  # noqa: E741
                     crowding_of_front,
@@ -131,7 +129,7 @@ class ConstrRankAndCrowding(Survival):
         self.ranking = RankAndCrowding(nds=nds, crowding_func=crowding_func)
 
     def _do(  # type: ignore[override]
-        self, problem, pop, *args, n_survive=None, **kwargs
+        self, problem, pop, *args, n_survive=None, random_state=None, **kwargs
     ) -> Population:
         """Select survivors handling constraints and infeasibility.
 
@@ -140,6 +138,7 @@ class ConstrRankAndCrowding(Survival):
             pop: Population.
             *args: Additional positional arguments.
             n_survive: Number of individuals to survive.
+            random_state: Random state for reproducibility.
             **kwargs: Additional keyword arguments.
 
         Returns:
@@ -153,9 +152,7 @@ class ConstrRankAndCrowding(Survival):
         # If the split should be done beforehand
         if problem.n_constr > 0:
             # Split by feasibility
-            feas, infeas = split_by_feasibility(
-                pop, sort_infeas_by_cv=True, sort_feas_by_obj=False, return_pop=False
-            )
+            feas, infeas = split_by_feasibility(pop, sort_infeas_by_cv=True, sort_feas_by_obj=False, return_pop=False)
 
             # Obtain len of feasible
             n_feas = len(feas)
@@ -169,6 +166,7 @@ class ConstrRankAndCrowding(Survival):
                     pop[feas],
                     *args,
                     n_survive=min(len(feas), n_survive),
+                    random_state=random_state,
                     **kwargs,
                 )
 
@@ -196,7 +194,9 @@ class ConstrRankAndCrowding(Survival):
                     if len(survivors) + len(front) > n_survive:
                         # Obtain CV of front
                         CV = pop[infeas][front].get("CV").flatten()
-                        I = randomized_argsort(CV, order="ascending", method="numpy")  # noqa: E741
+                        I = randomized_argsort(  # noqa: E741
+                            CV, order="ascending", method="numpy", random_state=random_state
+                        )
                         I = I[: (n_survive - len(survivors))]  # noqa: E741
 
                     # Otherwise take the whole front unsorted
@@ -207,8 +207,6 @@ class ConstrRankAndCrowding(Survival):
                     survivors = Population.merge(survivors, pop[infeas][front[I]])
 
         else:
-            survivors = self.ranking.do(
-                problem, pop, *args, n_survive=n_survive, **kwargs
-            )
+            survivors = self.ranking.do(problem, pop, *args, n_survive=n_survive, random_state=random_state, **kwargs)
 
         return survivors

@@ -1,6 +1,5 @@
 """Generated from the api_v2 OpenAPI golden (version 2.0.0) -- never hand-edited.
-Source: ../plane-ee/apps/api/plane/api_v2/core/schema/openapi
-Regenerate: python scripts/generate_v2_constants.py <path-to>/api_v2/core/schema/openapi"""
+Regenerate: python scripts/generate_v2_constants.py <path-to-openapi-dir>"""
 
 from collections.abc import Sequence
 from typing import Literal
@@ -15,6 +14,10 @@ OPERATION_IDS: frozenset[str] = frozenset(
     [
         "activities_list",
         "activities_retrieve",
+        "agents_create",
+        "agents_list",
+        "agents_partial_update",
+        "agents_retrieve",
         "assets_create",
         "assets_destroy",
         "assets_list",
@@ -741,6 +744,126 @@ FIELDS: dict[str, frozenset[str]] = {
             "verb",
             "work_item_id",
             "workspace_id",
+        ]
+    ),
+    "agents_create": frozenset(
+        [
+            "all",
+            "avatar_asset_id",
+            "avatar_props",
+            "avatar_url",
+            "bot_user_id",
+            "created_at",
+            "created_by_id",
+            "credential_id",
+            "description",
+            "id",
+            "instructions",
+            "instructions_html",
+            "instructions_json",
+            "is_active",
+            "max_credit_usage",
+            "mcp_cred_usage_type",
+            "model_id",
+            "name",
+            "prompts",
+            "resources",
+            "skills",
+            "slug",
+            "template_id",
+            "triggers",
+            "updated_at",
+            "updated_by_id",
+        ]
+    ),
+    "agents_list": frozenset(
+        [
+            "all",
+            "avatar_asset_id",
+            "avatar_props",
+            "avatar_url",
+            "bot_user_id",
+            "created_at",
+            "created_by_id",
+            "credential_id",
+            "description",
+            "id",
+            "instructions",
+            "instructions_html",
+            "instructions_json",
+            "is_active",
+            "max_credit_usage",
+            "mcp_cred_usage_type",
+            "model_id",
+            "name",
+            "prompts",
+            "resources",
+            "skills",
+            "slug",
+            "template_id",
+            "triggers",
+            "updated_at",
+            "updated_by_id",
+        ]
+    ),
+    "agents_partial_update": frozenset(
+        [
+            "all",
+            "avatar_asset_id",
+            "avatar_props",
+            "avatar_url",
+            "bot_user_id",
+            "created_at",
+            "created_by_id",
+            "credential_id",
+            "description",
+            "id",
+            "instructions",
+            "instructions_html",
+            "instructions_json",
+            "is_active",
+            "max_credit_usage",
+            "mcp_cred_usage_type",
+            "model_id",
+            "name",
+            "prompts",
+            "resources",
+            "skills",
+            "slug",
+            "template_id",
+            "triggers",
+            "updated_at",
+            "updated_by_id",
+        ]
+    ),
+    "agents_retrieve": frozenset(
+        [
+            "all",
+            "avatar_asset_id",
+            "avatar_props",
+            "avatar_url",
+            "bot_user_id",
+            "created_at",
+            "created_by_id",
+            "credential_id",
+            "description",
+            "id",
+            "instructions",
+            "instructions_html",
+            "instructions_json",
+            "is_active",
+            "max_credit_usage",
+            "mcp_cred_usage_type",
+            "model_id",
+            "name",
+            "prompts",
+            "resources",
+            "skills",
+            "slug",
+            "template_id",
+            "triggers",
+            "updated_at",
+            "updated_by_id",
         ]
     ),
     "assets_create": frozenset(
@@ -11139,6 +11262,7 @@ FIELDS: dict[str, frozenset[str]] = {
 
 ORDER_BY: dict[str, frozenset[str]] = {
     "activities_list": frozenset(["-created_at", "-id", "created_at", "id"]),
+    "agents_list": frozenset(["-created_at", "-id", "created_at", "id"]),
     "assets_list": frozenset(["-created_at", "-id", "created_at", "id"]),
     "attachments_list": frozenset(["-created_at", "-id", "created_at", "id"]),
     "audiences_activities_list": frozenset(["-created_at", "-id", "created_at", "id"]),
@@ -11988,6 +12112,7 @@ EXPAND: dict[str, frozenset[str]] = {
 
 PAGINATION: dict[str, frozenset[str]] = {
     "activities_list": frozenset(["count", "offset", "paginate", "per_page"]),
+    "agents_list": frozenset(["count", "offset", "paginate", "per_page"]),
     "assets_list": frozenset(["count", "offset", "paginate", "per_page"]),
     "attachments_list": frozenset(["count", "offset", "paginate", "per_page"]),
     "audiences_activities_list": frozenset(["count", "offset", "paginate", "per_page"]),
@@ -12123,6 +12248,7 @@ PAGINATION: dict[str, frozenset[str]] = {
 
 ERROR_CODES: frozenset[str] = frozenset(
     [
+        "agent_changed",
         "batch_failed",
         "conflict",
         "count_pagination_disabled",
@@ -12215,6 +12341,118 @@ ActivitiesRetrieveField = Literal[
     "verb",
     "work_item_id",
     "workspace_id",
+]
+AgentsCreateField = Literal[
+    "all",
+    "avatar_asset_id",
+    "avatar_props",
+    "avatar_url",
+    "bot_user_id",
+    "created_at",
+    "created_by_id",
+    "credential_id",
+    "description",
+    "id",
+    "instructions",
+    "instructions_html",
+    "instructions_json",
+    "is_active",
+    "max_credit_usage",
+    "mcp_cred_usage_type",
+    "model_id",
+    "name",
+    "prompts",
+    "resources",
+    "skills",
+    "slug",
+    "template_id",
+    "triggers",
+    "updated_at",
+    "updated_by_id",
+]
+AgentsListField = Literal[
+    "all",
+    "avatar_asset_id",
+    "avatar_props",
+    "avatar_url",
+    "bot_user_id",
+    "created_at",
+    "created_by_id",
+    "credential_id",
+    "description",
+    "id",
+    "instructions",
+    "instructions_html",
+    "instructions_json",
+    "is_active",
+    "max_credit_usage",
+    "mcp_cred_usage_type",
+    "model_id",
+    "name",
+    "prompts",
+    "resources",
+    "skills",
+    "slug",
+    "template_id",
+    "triggers",
+    "updated_at",
+    "updated_by_id",
+]
+AgentsPartialUpdateField = Literal[
+    "all",
+    "avatar_asset_id",
+    "avatar_props",
+    "avatar_url",
+    "bot_user_id",
+    "created_at",
+    "created_by_id",
+    "credential_id",
+    "description",
+    "id",
+    "instructions",
+    "instructions_html",
+    "instructions_json",
+    "is_active",
+    "max_credit_usage",
+    "mcp_cred_usage_type",
+    "model_id",
+    "name",
+    "prompts",
+    "resources",
+    "skills",
+    "slug",
+    "template_id",
+    "triggers",
+    "updated_at",
+    "updated_by_id",
+]
+AgentsRetrieveField = Literal[
+    "all",
+    "avatar_asset_id",
+    "avatar_props",
+    "avatar_url",
+    "bot_user_id",
+    "created_at",
+    "created_by_id",
+    "credential_id",
+    "description",
+    "id",
+    "instructions",
+    "instructions_html",
+    "instructions_json",
+    "is_active",
+    "max_credit_usage",
+    "mcp_cred_usage_type",
+    "model_id",
+    "name",
+    "prompts",
+    "resources",
+    "skills",
+    "slug",
+    "template_id",
+    "triggers",
+    "updated_at",
+    "updated_by_id",
 ]
 AssetsCreateField = Literal[
     "all",
@@ -21609,6 +21847,7 @@ WorkspacesRetrieveField = Literal[
     "updated_at",
 ]
 ActivitiesListOrderBy = Literal["-created_at", "-id", "created_at", "id"]
+AgentsListOrderBy = Literal["-created_at", "-id", "created_at", "id"]
 AssetsListOrderBy = Literal["-created_at", "-id", "created_at", "id"]
 AttachmentsListOrderBy = Literal["-created_at", "-id", "created_at", "id"]
 AudiencesActivitiesListOrderBy = Literal["-created_at", "-id", "created_at", "id"]
@@ -21946,6 +22185,11 @@ class ActivitiesListFilters(TypedDict, total=False):
     field: str
     search: str
     verb: str
+
+
+class AgentsListFilters(TypedDict, total=False):
+    is_active: bool
+    name: str
 
 
 class AttachmentsListFilters(TypedDict, total=False):

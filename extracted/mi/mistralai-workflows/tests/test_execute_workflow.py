@@ -1,3 +1,6 @@
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
@@ -5,12 +8,16 @@ from temporalio.client import WorkflowFailureError
 from temporalio.exceptions import ApplicationError, ChildWorkflowError
 
 from mistralai.workflows import get_workflow_definition
+from mistralai.workflows.exceptions import WorkflowsException
 
 from .fixtures import (
     ChildWorkflow,
     ChildWorkflowCustomExecute,
     CompareWaitModesParentWorkflow,
     CompareWaitModesPydanticParentWorkflow,
+    CrossDeploymentChildWorkflow,
+    CrossDeploymentParentInput,
+    CrossDeploymentParentWorkflow,
     CustomEntrypointParentWorkflow,
     FailingChildWaitFalseParent,
     FailingChildWaitTrueParent,
@@ -378,3 +385,96 @@ class TestExecuteWorkflowDeclaredTimeout:
                 "explicit execution_timeout (30 min) passed to execute_workflow should override the "
                 f"child's declared 60s, got {result['result']}s"
             )
+
+
+@asynccontextmanager
+async def _worker_in_own_task(env: Any, workflows: list[type], *, task_queue: str) -> AsyncIterator[None]:
+    ready, stop = asyncio.Event(), asyncio.Event()
+
+    async def _run() -> None:
+        async with create_test_worker(env, workflows=workflows, activities=[], task_queue=task_queue):
+            ready.set()
+            await stop.wait()
+
+    task = asyncio.create_task(_run())
+    try:
+        done, _ = await asyncio.wait({task, asyncio.create_task(ready.wait())}, return_when=asyncio.FIRST_COMPLETED)
+        if task in done:
+            await task
+        yield
+    finally:
+        stop.set()
+        await task
+
+
+class TestExecuteWorkflowCrossDeployment:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("by_name", [False, True], ids=["by-class", "by-name"])
+    @pytest.mark.parametrize("wait", [True, False], ids=["wait-true", "wait-false"])
+    async def test_runs_child_on_target_deployment(self, temporal_env: Any, by_name: bool, wait: bool) -> None:
+        parent_queue, child_queue = "deployment-parent", "deployment-child"
+        parent_id = f"parent-xdeploy-{by_name}-{wait}"
+        child_id = f"child-xdeploy-{by_name}-{wait}"
+        async with (
+            _worker_in_own_task(temporal_env, [CrossDeploymentParentWorkflow], task_queue=parent_queue),
+            _worker_in_own_task(temporal_env, [CrossDeploymentChildWorkflow], task_queue=child_queue),
+        ):
+            wf = get_workflow_definition(CrossDeploymentParentWorkflow)
+            params = CrossDeploymentParentInput(
+                value="doc-42",
+                target_deployment=child_queue,
+                by_name=by_name,
+                wait=wait,
+                child_execution_id=child_id,
+            )
+            handle = await temporal_env.client.start_workflow(
+                wf.name, params.model_dump(), id=parent_id, task_queue=parent_queue
+            )
+            result = await handle.result()
+            child_desc = await temporal_env.client.get_workflow_handle(child_id).describe()
+
+        assert result == {"value": "processed:doc-42", "task_queue": child_queue}
+        assert child_desc.task_queue == child_queue
+        assert child_desc.parent_id == parent_id
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("case_id", "params"),
+        [
+            ("empty-deployment", CrossDeploymentParentInput(value="x", target_deployment="")),
+            ("spaces-deployment", CrossDeploymentParentInput(value="x", target_deployment="has spaces")),
+            (
+                "reserved-rate-limited",
+                CrossDeploymentParentInput(value="x", target_deployment=f"dep-rate-limited-{'a' * 32}"),
+            ),
+            (
+                "reserved-sticky-session",
+                CrossDeploymentParentInput(value="x", target_deployment=f"dep-sticky-worker-session-{'b' * 32}"),
+            ),
+            (
+                "missing-result-type",
+                CrossDeploymentParentInput(
+                    value="x", target_deployment="deployment-child", by_name=True, omit_result_type=True
+                ),
+            ),
+        ],
+    )
+    async def test_rejects_invalid_arguments(
+        self, temporal_env: Any, case_id: str, params: CrossDeploymentParentInput
+    ) -> None:
+        async with create_test_worker(
+            temporal_env,
+            workflows=[CrossDeploymentParentWorkflow],
+            activities=[],
+            task_queue="deployment-parent",
+            workflow_failure_exception_types=[WorkflowsException],
+        ):
+            wf = get_workflow_definition(CrossDeploymentParentWorkflow)
+            handle = await temporal_env.client.start_workflow(
+                wf.name,
+                params.model_dump(),
+                id=f"parent-invalid-{case_id}",
+                task_queue="deployment-parent",
+            )
+            with pytest.raises(WorkflowFailureError):
+                await handle.result()

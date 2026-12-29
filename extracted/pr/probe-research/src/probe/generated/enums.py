@@ -104,13 +104,6 @@ class ActionStatus(StrEnum):
     closed = 'closed'
 
 
-class ActorKind(StrEnum):
-    rule = 'rule'
-    agent = 'agent'
-    assistant = 'assistant'
-    person = 'person'
-
-
 class AddressKind(StrEnum):
     """
     What the route addressed: the scope a recorder names in `probe visuals`.
@@ -136,7 +129,6 @@ class Trigger(StrEnum):
 
 class Scope(StrEnum):
     message_agent = 'message_agent'
-    notify = 'notify'
     resume_session = 'resume_session'
     submit_job = 'submit_job'
     release_node = 'release_node'
@@ -162,7 +154,6 @@ class Template(StrEnum):
 
 class Scopes1Enum(StrEnum):
     message_agent = 'message_agent'
-    notify = 'notify'
     resume_session = 'resume_session'
     submit_job = 'submit_job'
     release_node = 'release_node'
@@ -396,6 +387,29 @@ class BranchState(StrEnum):
     stopped = 'stopped'
     active = 'active'
     idle = 'idle'
+
+
+class BreakCode(StrEnum):
+    """
+    Why an episode broke (D11): a closed list, how a length limit was hit, a drop, then every `SampleErrorReason`.
+    """
+
+    context = 'context'
+    output_limit = 'output_limit'
+    length = 'length'
+    dropped = 'dropped'
+    engine_abort = 'engine_abort'
+    sandbox = 'sandbox'
+    verifier = 'verifier'
+    reward_fn = 'reward_fn'
+    timeout = 'timeout'
+    oom = 'oom'
+    network = 'network'
+    tool_backend = 'tool_backend'
+    canceled = 'canceled'
+    probe_proxy = 'probe_proxy'
+    group_has_aborted = 'group_has_aborted'
+    unknown = 'unknown'
 
 
 class CursorParameter(StrEnum):
@@ -899,6 +913,12 @@ class Role2(StrEnum):
     machine = 'machine'
 
 
+class CurveSet(StrEnum):
+    brief = 'brief'
+    first = 'first'
+    rest = 'rest'
+
+
 class DecisionActorKind(StrEnum):
     """
     Who made the call, as a decision is served and stored.
@@ -1185,6 +1205,32 @@ class EffortWindow(StrEnum):
     all = 'all'
 
 
+class EmailChoice(StrEnum):
+    off = 'off'
+    on = 'on'
+    all_runs = 'all_runs'
+    over_1h = 'over_1h'
+    over_3h = 'over_3h'
+    over_12h = 'over_12h'
+    after_30m = 'after_30m'
+    after_2h = 'after_2h'
+    after_12h = 'after_12h'
+    in_digest = 'in_digest'
+    weekly = 'weekly'
+    mwf = 'mwf'
+    weekdays = 'weekdays'
+
+
+class EmailKind(StrEnum):
+    live_run = 'live_run'
+    run_failed = 'run_failed'
+    metric_problem = 'metric_problem'
+    machine_or_upload = 'machine_or_upload'
+    machine_problem = 'machine_problem'
+    idle_gpus = 'idle_gpus'
+    digest = 'digest'
+
+
 class Ending(StrEnum):
     answer = 'answer'
     nothing = 'nothing'
@@ -1297,6 +1343,8 @@ class EpisodeTaskSort(StrEnum):
     A run-wide task list's order. `worst` (default): train by learning signal, lowest first, then most
     episodes; eval failed first (last validation failed, then most failed validations, then lowest pass rate).
     `signal_steps`: train by how many steps had a learning signal, fewest first; ties run `worst` descending both ways.
+    `newly_passing`: improved tasks, then first passes, each by its gain, biggest first; then the rest as
+    their part opens (train `signal_steps` descending, eval `worst`), an order that descending leaves alone.
     """
 
     worst = 'worst'
@@ -1305,6 +1353,7 @@ class EpisodeTaskSort(StrEnum):
     rate = 'rate'
     scored_steps = 'scored_steps'
     signal_steps = 'signal_steps'
+    newly_passing = 'newly_passing'
 
 
 class EpisodeTrendAxis(StrEnum):
@@ -1630,7 +1679,7 @@ class IdentityStrength(StrEnum):
 
 class IdleActionKind(StrEnum):
     """
-    A team's setting (`tenant_settings`, read in store.py; none stored is EMAIL).
+    What the caller hears, in the words this route had when it was one choice for the whole team.
     """
 
     email = 'email'
@@ -2289,6 +2338,7 @@ class MirrorSource(StrEnum):
 
 class NetworkCardKind(StrEnum):
     Ethernet = 'Ethernet'
+    InfiniBand = 'InfiniBand'
     RDMA = 'RDMA'
 
 
@@ -2801,6 +2851,8 @@ class PinKind(StrEnum):
     visual = 'visual'
     run = 'run'
     experiment = 'experiment'
+    task = 'task'
+    dataset = 'dataset'
 
 
 class PingEvent(StrEnum):
@@ -3290,7 +3342,6 @@ class RowUnit(StrEnum):
 
 class ActionKind1(StrEnum):
     message_agent = 'message_agent'
-    notify = 'notify'
 
 
 class TriggerId(StrEnum):
@@ -4084,7 +4135,7 @@ class TurnFailureKind(StrEnum):
 class TurnState(StrEnum):
     """
     A turn's colour on the timeline: proven fine (green), not recorded (grey), failed but the rollout went on
-    (yellow), or the rollout ended badly here (red). One rule decides it: `detail.get_turn_state`.
+    (yellow), or the rollout ended badly here (red). One rule decides it: `turn_state.get_turn_state`.
     """
 
     ok = 'ok'

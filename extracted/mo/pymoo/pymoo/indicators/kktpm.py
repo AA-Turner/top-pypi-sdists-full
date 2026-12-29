@@ -33,7 +33,8 @@ class KKTPM:
         # if not provided take the one defined in the problem
         if z is None:
             z = problem.ideal_point()
-        z -= utopian_eps
+        # shift by the epsilon on a copy: the problem caches its ideal point and the caller owns `ideal`
+        z = np.asarray(z, dtype=float) - utopian_eps
 
         # for convenience get the counts directly
         n_solutions, n_obj, n_ieq_constr = (
@@ -101,9 +102,7 @@ class KKTPM:
                 u_m, u_j = u[:n_obj], u[n_obj:]
 
                 if n_ieq_constr > 0:
-                    _kktpm = (1 - np.sum(u_m)) ** 2 + np.sum(
-                        (np.vstack([a_m, a_j]).T @ u) ** 2
-                    )
+                    _kktpm = (1 - np.sum(u_m)) ** 2 + np.sum((np.vstack([a_m, a_j]).T @ u) ** 2)
                     _fval = _kktpm + np.sum((u_j * g.T) ** 2)
                 else:
                     _kktpm = (1 - np.sum(u_m)) ** 2 + np.sum((a_m.T @ u) ** 2)

@@ -16,17 +16,17 @@ from pathlib import Path
 
 import pytest
 
-from shipmill import agent_marker, forge
-from shipmill.domain.marks import codec
+from shipmill import forge
+from shipmill.domain.gate.bucket import Bucket
+from shipmill.domain.marks import agent_marker, codec
 from shipmill.forge import gate_gh, marked, precheck
 from shipmill.forge.budget import Priority, Ran, call_ran
 from shipmill.forge.call_ledger import CallLedger, CallLine, Result
 from shipmill.forge.call_path import BUCKET_ENV
 from shipmill.forge.command import run_command
-from shipmill.forge.gh_run import Runs, capture_gh, feed_gh, probe_gh, run_routed, tee_gh
+from shipmill.forge.gh_run import Runs, budget_folder, capture_gh, feed_gh, probe_gh, run_routed, tee_gh
 from shipmill.forge.tick_read import AS_APP, WITHOUT_APP, TickReads
 from shipmill.forge.writer import as_app, as_person
-from shipmill.github_budget import Bucket, ledger_dir
 
 from . import watch_out as watch
 from .gh_main import main
@@ -51,7 +51,7 @@ def no_terminal() -> bool:
 
 def ledger_lines(env: Mapping[str, str]) -> list[CallLine]:
     """The call ledger's lines under env's state folder, as gh_call.run writes them"""
-    folder = ledger_dir(env, Path(env["HOME"])) / "calls"
+    folder = budget_folder(env, Path(env["HOME"])) / "calls"
     return list(CallLedger(folder).lines(dt.datetime.now(dt.UTC) - dt.timedelta(minutes=5)))
 
 
@@ -151,7 +151,6 @@ SITES = {
     ("forge/budget.py", "spawn"): "gh_call's spawn under the budget: _attempts' one runner",
     ("forge/budget.py", "gh_probe.probe"): "exception: the rate probe, `gh api rate_limit`",
     ("forge/budget.py", "graphql_probe.probe"): "exception: the rate probe, GraphQL's rateLimit",
-    ("app_create.py", "host_token.gh"): "exception: `gh auth token`, which asks GitHub nothing",
     (
         "forge/gh_run.py",
         "run_gh",
@@ -166,7 +165,7 @@ SITES = {
     ("host/claude.py", "run_auth"): "claude",
     ("host/claude.py", "run_auth_in"): "claude",
     ("host/worktrees.py", "ClaudeSessions.live"): "claude",
-    ("doctor.py", "gitleaks_version"): "gitleaks",
+    ("host/gitleaks.py", "version_on_path"): "gitleaks",
     ("host/gitleaks.py", "Gitleaks.find"): "gitleaks",
     ("host/gitleaks.py", "Gitleaks._report"): "gitleaks",
     ("host/hook_test.py", "run_hook"): "the repo's own hook command",
@@ -181,7 +180,7 @@ SITES = {
     ("host/suite_lock.py", "run"): "the test suite",
     ("host/proof_runs.py", "ProofRuns._ran"): "the test command",
     ("commands/state_watch.py", "spawn"): "a child script, whose gh calls go through gh_call",
-    ("store/gate_job.py", "host_run"): "launchctl and sysctl, with this process's own environment (S-112-17)",
+    ("host/launchd.py", "host_run"): "launchctl and sysctl, with this process's own environment (S-112-17)",
     ("host/watch_checkout.py", "git_bytes"): "git",
 }
 
@@ -548,8 +547,8 @@ def test_s166_29_shipmill_gh_s_fed_comment_that_landed_is_read_back_and_never_po
 
 def test_s166_29_readers_see_through_the_call_pair() -> None:
     """A stored body compared with the text it was written from reads past the pair"""
-    from shipmill.agent_marker import marked as agent_marked
-    from shipmill.agent_marker import stripped, unmarked
+    from shipmill.domain.marks.agent_marker import marked as agent_marked
+    from shipmill.domain.marks.agent_marker import stripped, unmarked
 
     written = marked.with_call(agent_marked("The text."), ID)
     assert unmarked(written) == "The text."

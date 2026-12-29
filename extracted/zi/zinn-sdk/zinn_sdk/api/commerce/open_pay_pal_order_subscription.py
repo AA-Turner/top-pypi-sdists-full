@@ -8,13 +8,17 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error import Error
+from ...models.open_pay_pal_order_subscription_body import OpenPayPalOrderSubscriptionBody
 from ...models.open_pay_pal_order_subscription_response_200 import OpenPayPalOrderSubscriptionResponse200
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     order_id: UUID,
+    *,
+    body: OpenPayPalOrderSubscriptionBody | Unset = UNSET,
 ) -> dict[str, Any]:
+    headers: dict[str, Any] = {}
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -23,6 +27,12 @@ def _get_kwargs(
         ),
     }
 
+    if not isinstance(body, Unset):
+        _kwargs["json"] = body.to_dict()
+
+    headers["Content-Type"] = "application/json"
+
+    _kwargs["headers"] = headers
     return _kwargs
 
 
@@ -85,6 +95,7 @@ def sync_detailed(
     order_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    body: OpenPayPalOrderSubscriptionBody | Unset = UNSET,
 ) -> Response[Error | OpenPayPalOrderSubscriptionResponse200]:
     """Pay an order with ONE PayPal approval that also renews its subscriptions.
 
@@ -100,6 +111,7 @@ def sync_detailed(
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        body (OpenPayPalOrderSubscriptionBody | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -111,6 +123,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         order_id=order_id,
+        body=body,
     )
 
     response = client.get_httpx_client().request(
@@ -124,6 +137,7 @@ def sync(
     order_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    body: OpenPayPalOrderSubscriptionBody | Unset = UNSET,
 ) -> Error | OpenPayPalOrderSubscriptionResponse200 | None:
     """Pay an order with ONE PayPal approval that also renews its subscriptions.
 
@@ -139,6 +153,7 @@ def sync(
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        body (OpenPayPalOrderSubscriptionBody | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -151,6 +166,7 @@ def sync(
     return sync_detailed(
         order_id=order_id,
         client=client,
+        body=body,
     ).parsed
 
 
@@ -158,6 +174,7 @@ async def asyncio_detailed(
     order_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    body: OpenPayPalOrderSubscriptionBody | Unset = UNSET,
 ) -> Response[Error | OpenPayPalOrderSubscriptionResponse200]:
     """Pay an order with ONE PayPal approval that also renews its subscriptions.
 
@@ -173,6 +190,7 @@ async def asyncio_detailed(
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        body (OpenPayPalOrderSubscriptionBody | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -184,6 +202,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         order_id=order_id,
+        body=body,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -195,6 +214,7 @@ async def asyncio(
     order_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    body: OpenPayPalOrderSubscriptionBody | Unset = UNSET,
 ) -> Error | OpenPayPalOrderSubscriptionResponse200 | None:
     """Pay an order with ONE PayPal approval that also renews its subscriptions.
 
@@ -210,6 +230,7 @@ async def asyncio(
     Args:
         order_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        body (OpenPayPalOrderSubscriptionBody | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -223,5 +244,6 @@ async def asyncio(
         await asyncio_detailed(
             order_id=order_id,
             client=client,
+            body=body,
         )
     ).parsed

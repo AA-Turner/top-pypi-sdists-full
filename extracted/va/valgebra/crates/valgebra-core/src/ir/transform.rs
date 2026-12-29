@@ -27,7 +27,7 @@ use super::{
 /// schema makes up, or one constraint of a refinement ([`Schema::materialized`]).
 #[derive(Debug, Clone, Copy)]
 pub enum Atom<'a> {
-    /// A constant, a class, an attribute record or a reference.
+    /// A constant, `bool`, which is its two, a class, an attribute record or a reference.
     Node(&'a Schema),
     /// One constraint of a refinement.
     Constraint(&'a Constraint),
@@ -535,6 +535,71 @@ impl Schema {
         .map(|read| Schema::meet(read.iter().cloned()))
     }
 
+    /// The schema with each set its unions, meets and complements stand on read as the empty
+    /// one where `outside` says it is, or `None` where it says so of none.
+    ///
+    /// No set inside a container is asked: the entries of a map are no part of the Boolean
+    /// combination the map stands in.
+    pub(crate) fn without_its_atoms(&self, outside: &impl Fn(&Schema) -> bool) -> Option<Schema> {
+        let read = |member: &Schema| member.without_its_atoms(outside);
+        match self {
+            Schema::Nothing => None,
+            Schema::Union(members) => {
+                mapped_members(members, &read).map(|read| Schema::union(read.iter().cloned()))
+            }
+            Schema::Intersection(members) => {
+                mapped_members(members, &read).map(|read| Schema::meet(read.iter().cloned()))
+            }
+            Schema::Complement(inner) => read(inner).map(Schema::complement),
+            atom => outside(atom).then_some(Schema::Nothing),
+        }
+    }
+
+    /// The schema at its kinds: each set its unions, meets and complements stand on read, on
+    /// the `Widen` side, as every value of its kind where it is a container and as its base
+    /// where it is a refinement, and kept on the other side. So the set read holds this one
+    /// widened and lies inside it narrowed. `None` where no set is read so.
+    ///
+    /// The sets read a term a kind at a time [FCB08, §6.2, (4)], and this is a term with no
+    /// component left at any: no set inside a container is asked, and what is left of a
+    /// predicate is its base.
+    pub(crate) fn at_its_kinds(&self, side: Polarity) -> Option<Schema> {
+        let read = |member: &Schema| member.at_its_kinds(side);
+        match self {
+            Schema::Union(members) => {
+                mapped_members(members, &read).map(|read| Schema::union(read.iter().cloned()))
+            }
+            Schema::Intersection(members) => {
+                mapped_members(members, &read).map(|read| Schema::meet(read.iter().cloned()))
+            }
+            Schema::Complement(inner) => inner.at_its_kinds(side.flipped()).map(Schema::complement),
+            _ if side == Polarity::Narrow => None,
+            Schema::Refine { base, .. } => Some(read(base).unwrap_or_else(|| (**base).clone())),
+            atom => atom
+                .every_value_of_its_container()
+                .filter(|whole| whole != atom),
+        }
+    }
+
+    /// The container of anything of this container's kind; `None` of any other schema.
+    fn every_value_of_its_container(&self) -> Option<Schema> {
+        Some(match self {
+            Schema::Seq { container, .. } => Schema::Seq {
+                container: *container,
+                shape: SeqShape::homogeneous(Schema::ANYTHING),
+            },
+            Schema::Coll { container, .. } => Schema::Coll {
+                container: *container,
+                element: Arc::new(Schema::ANYTHING),
+            },
+            Schema::KeyedMap { .. } => Schema::mapping(MapClause {
+                key: Schema::ANYTHING,
+                value: Schema::ANYTHING,
+            }),
+            _ => return None,
+        })
+    }
+
     /// The set this schema denotes at the most, or at the least, where `known` declines some
     /// of its atoms, whatever set each of those is: the maximal and the minimal
     /// materialization of a type whose unknown parts are its `?` [CD24, §2.2]. `None` where
@@ -584,7 +649,8 @@ impl Schema {
     ) -> Option<Schema> {
         let read = |child: &Schema| child.cut_at_the_unknown(under_a_complement, cut);
         match self {
-            Schema::Literal(_)
+            Schema::Bool
+            | Schema::Literal(_)
             | Schema::Instance(_)
             | Schema::AttrRecord { .. }
             | Schema::Ref(_)
@@ -896,7 +962,9 @@ pub fn pruned(schema: Schema, definitions: Vec<Schema>) -> (Schema, Vec<Schema>)
                 pending.push(body);
             }
         }
-        node.push_children(&mut pending);
+        if !node.is_a_leaf() {
+            node.push_children(&mut pending);
+        }
         next = pending.pop();
     }
     if reachable.iter().all(|kept| *kept) {

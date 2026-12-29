@@ -382,6 +382,7 @@ class WaitingRoomMixin:
                 os.replace(data, self.blobs_dir / f"incoming-{op['op_id']}")
                 fsync_directory(self.blobs_dir)
             write_text_atomic(self.failed_dir / name, json.dumps(op, indent=2) + "\n", mode=0o600)
+            remember_failed_run(self.failed_dir / name, op)
             record_path.unlink(missing_ok=True)
             prepared.unlink(missing_ok=True)
             data.unlink(missing_ok=True)
@@ -416,4 +417,5 @@ from probe.sdk.delivery.journal.item_locks import _write_new_private, _write_pri
 from probe.sdk.delivery.journal.row_log.row_log import follow_rows  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.uploads import _publish_blob  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.append import get_anchor_run  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.failures.failed_runs import remember_failed_run  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.dead_letters import UNREPORTED, RefusalReason, get_refusal_reason, make_dead_letter  # noqa: E402 -- pieces need each other; the front door loads this one first

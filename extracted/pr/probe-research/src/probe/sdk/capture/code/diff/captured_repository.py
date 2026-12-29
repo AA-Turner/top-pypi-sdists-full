@@ -26,7 +26,7 @@ from .file_rules import FileRules
 from .launch_tree import LateFiles, LaunchTree, MadeFolders, ReadRepository, build_launch_tree, list_outside_files, write_launch_tree
 from .patch_scan import PatchScanner
 from .pushed_base import Pushed, PushedBase, ask_remote, find_known_base
-from .repository import GitUnreadable, RepositoryReader
+from .repository import GitUnreadable, RepositoryPaths, RepositoryReader
 from .repository_diff import DiffBuilder, RepositoryDiff, mark_folder
 
 #: Time kept for writing the patch once the secret scan stops.
@@ -53,7 +53,7 @@ class CapturedRepository:
         self._ignore = ignore
         #: The run's keep-secrets reason as it is now: a later build runs off its thread, where nobody can ask.
         self._holds = FileHolds()
-        self._allow_list = _load_allow_list(reader.paths.root)
+        self._allow_list = _load_allow_list(reader.paths)
         self.head = reader.read_text("rev-parse", "--verify", "-q", "HEAD") or None
         self.branch = reader.read_text("symbolic-ref", "--short", "-q", "HEAD") or None
         #: Why its changes are not known, once git ran out of time for them; its commit stands.
@@ -239,9 +239,10 @@ class CapturedRepository:
         return ": ".join(filter(None, [self.path, reason])) or None
 
 
-def _load_allow_list(root: str) -> AllowList | None:
-    """`.probeallow` at the repository's root, or None when it cannot be read: held files stay held."""
+def _load_allow_list(paths: RepositoryPaths) -> AllowList | None:
+    """`.probeallow` at the repository's root and the clone's private list, or None when they cannot be read: held files
+    stay held."""
     try:
-        return AllowList.load(root, should_use_git=False)
+        return AllowList.load(paths.root, should_use_git=False, common_dir=paths.common_dir)
     except Exception:  # noqa: BLE001 -- it may never cost a capture
         return None

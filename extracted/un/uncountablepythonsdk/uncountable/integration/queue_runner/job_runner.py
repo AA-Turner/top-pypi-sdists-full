@@ -127,5 +127,5 @@ def run_queued_job(
                     job_definition=job_details.job_definition,
                 )
             except BaseException as e:
-                job_logger.log_exception(e)
+                job_logger.log_exception(e, attributes={"error.kind": type(e).__name__})
                 return job_definition_t.JobResult(success=False)

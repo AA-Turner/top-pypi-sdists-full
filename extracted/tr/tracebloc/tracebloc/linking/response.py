@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 from termcolor import colored
 
 from ..api.responses import REUPLOAD_HINT, error_text, is_load_failed, with_session_hint
+from ..api.retry_after import busy_message, is_busy_503
 from ..client import BUSY_MESSAGE
 from ..console.logger import say
 from ..raw_mode.width_note import raw_width_note
@@ -216,7 +217,10 @@ def _raise_for_unmapped_status(response: requests.Response) -> None:
         reason = _status_reason(response)
         status_text = f"HTTP {status} {reason}".rstrip()
         body = _parse_api_message(response)
-        if 500 <= status <= 599:
+        if is_busy_503(response):
+            # The wait budget ran out on a 503 that says to come back later.
+            error_message = busy_message(status)
+        elif 500 <= status <= 599:
             # Transport-layer failure: the server did not reject this
             # pairing, it failed to answer. Read as transient and steer
             # the user to retry, visibly distinct from a validation error.

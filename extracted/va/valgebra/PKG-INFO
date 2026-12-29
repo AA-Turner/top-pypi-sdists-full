@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: valgebra
-Version: 0.0.45
+Version: 0.0.46
 Classifier: Development Status :: 2 - Pre-Alpha
 Classifier: Intended Audience :: Developers
 Classifier: Programming Language :: Rust
@@ -17,6 +17,7 @@ Classifier: Topic :: Software Development :: Quality Assurance
 Classifier: Typing :: Typed
 License-File: LICENSE-MIT
 License-File: LICENSE-APACHE
+License-File: THIRD-PARTY-NOTICES
 Summary: Fast runtime validation via a closed Boolean algebra of sets of values, on a compiled Rust core.
 Keywords: validation,schema,typing,rust
 License-Expression: MIT OR Apache-2.0
@@ -460,6 +461,8 @@ uv run --no-sync maturin develop --uv  # build the Rust extension into the venv
 ## License
 
 Licensed under either of [Apache License, Version 2.0](https://github.com/ppigazzini/valgebra/blob/main/LICENSE-APACHE) or
-[MIT license](https://github.com/ppigazzini/valgebra/blob/main/LICENSE-MIT) at your option. Contributions are dual-licensed as
+[MIT license](https://github.com/ppigazzini/valgebra/blob/main/LICENSE-MIT) at your option. The wheel holds compiled crates of
+others, whose notices it carries in
+[`THIRD-PARTY-NOTICES`](https://github.com/ppigazzini/valgebra/blob/main/THIRD-PARTY-NOTICES). Contributions are dual-licensed as
 above unless you state otherwise.
 

@@ -105,7 +105,10 @@ def sync_detailed(
     the reader's language. Nothing is added to the cart by a refused call. One CDN tier per order: an
     `extra` line for a Premium CDN or Enterprise-grade CDN rung beside one already in the cart is a
     `422` with `error.refusal.key` `refusal.cart.oneCdnTier` (params `current`, `extra`); placing an
-    order that holds two rungs is refused with the same key before any payment.
+    order that holds two rungs is refused with the same key before any payment. A NEW marketplace
+    package that is not reserved for you is refused: New business here has moved to Zinn Hub®: `422`
+    with detail code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`,
+    with no address, for a branded reseller's client).
 
     Args:
         cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -151,7 +154,10 @@ def sync(
     the reader's language. Nothing is added to the cart by a refused call. One CDN tier per order: an
     `extra` line for a Premium CDN or Enterprise-grade CDN rung beside one already in the cart is a
     `422` with `error.refusal.key` `refusal.cart.oneCdnTier` (params `current`, `extra`); placing an
-    order that holds two rungs is refused with the same key before any payment.
+    order that holds two rungs is refused with the same key before any payment. A NEW marketplace
+    package that is not reserved for you is refused: New business here has moved to Zinn Hub®: `422`
+    with detail code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`,
+    with no address, for a branded reseller's client).
 
     Args:
         cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -192,7 +198,10 @@ async def asyncio_detailed(
     the reader's language. Nothing is added to the cart by a refused call. One CDN tier per order: an
     `extra` line for a Premium CDN or Enterprise-grade CDN rung beside one already in the cart is a
     `422` with `error.refusal.key` `refusal.cart.oneCdnTier` (params `current`, `extra`); placing an
-    order that holds two rungs is refused with the same key before any payment.
+    order that holds two rungs is refused with the same key before any payment. A NEW marketplace
+    package that is not reserved for you is refused: New business here has moved to Zinn Hub®: `422`
+    with detail code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`,
+    with no address, for a branded reseller's client).
 
     Args:
         cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -236,7 +245,10 @@ async def asyncio(
     the reader's language. Nothing is added to the cart by a refused call. One CDN tier per order: an
     `extra` line for a Premium CDN or Enterprise-grade CDN rung beside one already in the cart is a
     `422` with `error.refusal.key` `refusal.cart.oneCdnTier` (params `current`, `extra`); placing an
-    order that holds two rungs is refused with the same key before any payment.
+    order that holds two rungs is refused with the same key before any payment. A NEW marketplace
+    package that is not reserved for you is refused: New business here has moved to Zinn Hub®: `422`
+    with detail code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`,
+    with no address, for a branded reseller's client).
 
     Args:
         cart_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

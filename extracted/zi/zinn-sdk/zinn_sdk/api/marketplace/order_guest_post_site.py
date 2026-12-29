@@ -63,6 +63,11 @@ def _parse_response(
 
         return response_404
 
+    if response.status_code == 422:
+        response_422 = Error.from_dict(response.json())
+
+        return response_422
+
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
     else:
@@ -96,7 +101,9 @@ def sync_detailed(
     returns the same package. A site that leaves the catalogue or changes its price before payment is
     refused at the basket (`SITE_GONE`); after payment the order line is held for staff, never auto-
     refunded. Requires `billing.payment.manage` in the org (the caller's scope or `X-Zinn-Org`). An
-    unknown site or offer index is 404.
+    unknown site or offer index is 404. New business here has moved to Zinn Hub®: `422` with detail code
+    `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/guest-post-marketplace/ (or `CLOSED`,
+    with no address, for a branded reseller's client).
 
     Args:
         site_uid (str):
@@ -138,7 +145,9 @@ def sync(
     returns the same package. A site that leaves the catalogue or changes its price before payment is
     refused at the basket (`SITE_GONE`); after payment the order line is held for staff, never auto-
     refunded. Requires `billing.payment.manage` in the org (the caller's scope or `X-Zinn-Org`). An
-    unknown site or offer index is 404.
+    unknown site or offer index is 404. New business here has moved to Zinn Hub®: `422` with detail code
+    `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/guest-post-marketplace/ (or `CLOSED`,
+    with no address, for a branded reseller's client).
 
     Args:
         site_uid (str):
@@ -175,7 +184,9 @@ async def asyncio_detailed(
     returns the same package. A site that leaves the catalogue or changes its price before payment is
     refused at the basket (`SITE_GONE`); after payment the order line is held for staff, never auto-
     refunded. Requires `billing.payment.manage` in the org (the caller's scope or `X-Zinn-Org`). An
-    unknown site or offer index is 404.
+    unknown site or offer index is 404. New business here has moved to Zinn Hub®: `422` with detail code
+    `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/guest-post-marketplace/ (or `CLOSED`,
+    with no address, for a branded reseller's client).
 
     Args:
         site_uid (str):
@@ -215,7 +226,9 @@ async def asyncio(
     returns the same package. A site that leaves the catalogue or changes its price before payment is
     refused at the basket (`SITE_GONE`); after payment the order line is held for staff, never auto-
     refunded. Requires `billing.payment.manage` in the org (the caller's scope or `X-Zinn-Org`). An
-    unknown site or offer index is 404.
+    unknown site or offer index is 404. New business here has moved to Zinn Hub®: `422` with detail code
+    `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/guest-post-marketplace/ (or `CLOSED`,
+    with no address, for a branded reseller's client).
 
     Args:
         site_uid (str):

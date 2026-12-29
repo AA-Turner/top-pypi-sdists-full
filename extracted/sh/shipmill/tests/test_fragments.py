@@ -9,19 +9,19 @@ from pathlib import Path
 
 import pytest
 
-from shipmill.doctor import doctor
+from shipmill.domain.errors import ShipmillError
 from shipmill.domain.release.changelog import Changelog, Entry, fragment_entries
 from shipmill.domain.release.fragments import entries
-from shipmill.errors import ReleaseError
+from shipmill.domain.release.plan import Decision, Event, Hotfix, Proposal
+from shipmill.domain.release.version import Version
 from shipmill.host import fragments
-from shipmill.land import prepare
-from shipmill.planner import Decision, Event, Hotfix, Proposal
+from shipmill.ops.release_proposal import propose
 from shipmill.policy import Lane, Policy, Style
-from shipmill.propose import propose
-from shipmill.version import Version
 
 from .conftest import Repo, Repos, at_day
+from .doctoring import doctor
 from .moved_commands import ran, text
+from .release_steps import prepare
 from .test_lanes import _tag_on_main, plan, release
 
 FOLDER = "changelog.d"
@@ -67,7 +67,7 @@ def test_s013_2_a_missing_folder_fails_plan_and_doctor_with_exit_2(repos: Repos,
             [sys.executable, "-m", "shipmill", "--repo", str(repo.root), *argv], capture_output=True, text=True, env=env
         )
         assert done.returncode == 2, (argv, done.stdout, done.stderr)
-        assert f"[changelog] fragments names {FOLDER}, which is not a folder" in done.stderr
+        assert f"[changelog] fragments names {FOLDER}, which is not a folder" in done.stdout + done.stderr
 
 
 @pytest.mark.parametrize(
@@ -87,7 +87,7 @@ def test_s013_3_a_malformed_fragment_fails_plan_naming_the_file(
 ) -> None:
     repo, _ = repos.after(tmp_path, use_fragments)
     add_fragment(repo, name, text)
-    with pytest.raises(ReleaseError, match=f"^{error}"):
+    with pytest.raises(ShipmillError, match=f"^{error}"):
         plan(repo, at_day(1))
     # as `shipmill plan` runs it: exit 2, the file named on stderr
     done = subprocess.run(
@@ -147,7 +147,7 @@ def test_s013_6_a_released_fragment_is_not_pending_and_doctor_names_it(repos: Re
     add_fragment(repo, "1-old.md", "### Added\n\n- The first release\n")
     assert rc_skip(repo) == NOTHING
     repo.git.run("checkout", "-q", "main")
-    checks = {(c.status, c.name): c.detail for c in doctor(repo.root, repo.github)}
+    checks = {(str(c.status), c.name): c.detail for c in doctor(repo.root, repo.github)}
     assert checks[("PASS", "changelog")] == "0 pending entries (Unreleased and 1 fragment in changelog.d)"
     assert checks[("WARN", "fragments")] == (
         "changelog.d/1-old.md: a released section holds every entry; delete it: git rm changelog.d/1-old.md"
@@ -157,7 +157,7 @@ def test_s013_6_a_released_fragment_is_not_pending_and_doctor_names_it(repos: Re
 def test_doctor_reports_a_fragment_that_fails_to_read(repos: Repos, tmp_path: Path) -> None:
     repo, _ = repos.after(tmp_path, use_fragments)
     add_fragment(repo, "1-bad.md", "- no heading (#1)\n")
-    checks = {(c.status, c.name): c.detail for c in doctor(repo.root, repo.github)}
+    checks = {(str(c.status), c.name): c.detail for c in doctor(repo.root, repo.github)}
     assert checks[("FAIL", "changelog")].startswith("changelog.d/1-bad.md:1: an entry has no '### ' category heading")
 
 
@@ -277,12 +277,12 @@ def test_a_proposal_lists_the_fragments_at_its_base(repos: Repos, tmp_path: Path
     repo, _ = repos.after(tmp_path, use_fragments)
     base = add_fragment(repo, "1-a.md", "### Added\n\n- Feature A (#1)\n")
     proposal = Proposal(Lane.RC, Version.parse("1.1.0rc1"), base, "release autonomy is propose")
-    (done,) = propose(repo.git, repo.policy, repo.github, (proposal,))
+    (done,) = propose(repo.files, repo.policy, repo.github, (proposal,))
     assert "#### Added\n\n- Feature A (#1)\n" in repo.github.issues[done.issue].body
     # proves: S-013-17
     older = Proposal(Lane.RC, Version.parse("1.1.0rc1"), repo.git.sha("v1.0.0"), "release autonomy is propose")
     repo.github.issues.clear()
-    (done,) = propose(repo.git, repo.policy, repo.github, (older,))  # v1.0.0 predates the folder: none there
+    (done,) = propose(repo.files, repo.policy, repo.github, (older,))  # v1.0.0 predates the folder: none there
     assert "Nothing pending under Unreleased or in changelog.d." in repo.github.issues[done.issue].body
 
 
@@ -292,7 +292,7 @@ def test_fragment_entries_read_like_unreleased() -> None:
         Entry("Added", "- Feature A (#1)\n  continued"),
         Entry("Fixed", "- Fix B (#1)"),
     ]
-    with pytest.raises(ReleaseError, match=r"^changelog.d/1.md:1: text outside a '### ' entry"):
+    with pytest.raises(ShipmillError, match=r"^changelog.d/1.md:1: text outside a '### ' entry"):
         fragment_entries("Prose\n### Topic\n", Style.DASH, "changelog.d/1.md")
 
 
@@ -301,7 +301,7 @@ def test_a_release_names_a_fragment_entry_it_cannot_find() -> None:
         "# Changelog\n\n## [Unreleased]\n\n[Unreleased]: https://x/compare/v1.0.0...HEAD\n", Style.KEEP_A_CHANGELOG
     )
     gone = Entry("Added", "- Gone (#1)")
-    with pytest.raises(ReleaseError, match="no longer under Unreleased or a fragment as released"):
+    with pytest.raises(ShipmillError, match="no longer under Unreleased or a fragment as released"):
         changelog.release(
             Version.parse("1.1.0"), at_day(0).date(), [gone], from_unreleased=True, fragments=[Entry("Added", "- B")]
         )
@@ -359,7 +359,7 @@ def test_s013_10_a_merge_that_adds_neither_entry_nor_fragment_fails(repos: Repos
     repo.write(f"{FOLDER}/README.md", README + "\nEdited.\n")  # a change in the folder adds no fragment
     repo.github.merges[5] = commit_on_main(repo, "No entry")
     decision = plan(repo, at_day(1), event=Event.MANUAL, lane=Lane.HOTFIX, hotfix=Hotfix((5,)))
-    with pytest.raises(ReleaseError, match="adds no CHANGELOG entry or fragment in changelog.d: a hotfix ships"):
+    with pytest.raises(ShipmillError, match="adds no CHANGELOG entry or fragment in changelog.d: a hotfix ships"):
         prepare(
             repo.git, repo.policy, Lane.HOTFIX, Version.parse("1.0.1"), decision.base, at_day(1).date(),
             decision.merges, decision.prs, commit=True,
@@ -493,7 +493,7 @@ def test_s013_17_a_stable_stamp_whose_base_config_sets_the_key_still_needs_the_f
     repo.merge(1, "Added", "Feature A")
     use_fragments(repo, readme=False)
     base = repo.git.sha()
-    with pytest.raises(ReleaseError, match=f"names {FOLDER}, which is not a folder in"):
+    with pytest.raises(ShipmillError, match=f"names {FOLDER}, which is not a folder in"):
         prepare(repo.git, repo.policy, Lane.STABLE, Version.parse("1.1.0"), base, at_day(1).date(), (), (), commit=True)
 
 
@@ -518,8 +518,8 @@ def test_s013_17_a_revision_whose_config_sets_the_key_still_needs_the_folder(rep
     assert done.returncode == 2, (done.stdout, done.stderr)
     assert f"[changelog] fragments names {FOLDER}, which is not a folder at v1.1.0rc1" in done.stderr
     proposal = Proposal(Lane.RC, Version.parse("1.1.0rc1"), asked, "release autonomy is propose")
-    with pytest.raises(ReleaseError, match=f"names {FOLDER}, which is not a folder at"):
-        propose(repo.git, repo.policy, repo.github, (proposal,))
+    with pytest.raises(ShipmillError, match=f"names {FOLDER}, which is not a folder at"):
+        propose(repo.files, repo.policy, repo.github, (proposal,))
 
 
 def test_s013_17_the_current_revision_still_needs_the_folder(repo: Repo) -> None:
@@ -529,9 +529,9 @@ def test_s013_17_the_current_revision_still_needs_the_folder(repo: Repo) -> None
         repo.policy_file,
         repo.read(repo.policy_file).replace("[changelog]\n", f'[changelog]\nfragments = "{FOLDER}"\n', 1),
     )
-    with pytest.raises(ReleaseError, match=f"names {FOLDER}, which is not a folder at"):
+    with pytest.raises(ShipmillError, match=f"names {FOLDER}, which is not a folder at"):
         fragments.at_revision(repo.git, repo.policy, "HEAD")
-    with pytest.raises(ReleaseError, match=f"names {FOLDER}, which is not a folder at"):
+    with pytest.raises(ShipmillError, match=f"names {FOLDER}, which is not a folder at"):
         fragments.at_revision(repo.git, repo.policy, "v1.0.0")  # v1.0.0 is HEAD here
 
 
@@ -551,7 +551,7 @@ def test_s013_17_a_revision_whose_config_fails_to_read_fails(repo: Repo, change:
     repo.write(repo.policy_file, good.replace(*change, 1))
     broken = commit_on_main(repo, "Break the config")
     use_fragments(repo, policy=good)
-    with pytest.raises(ReleaseError, match=error):
+    with pytest.raises(ShipmillError, match=error):
         fragments.at_revision(repo.git, repo.policy, broken)
 
 

@@ -269,6 +269,8 @@ class ToolRegistry:
         calling a tool the contract will refuse.
 
         Confirmation-level tools are kept — the user may approve them.
+        MCP tools are filtered under ``call_mcp_tool`` for their server, the
+        same target every tool path checks them under (SEC-01).
         """
         all_defs = self.get_tool_definitions()
         if not self._contract:
@@ -276,20 +278,38 @@ class ToolRegistry:
 
         filtered: list[dict] = []
         for defn in all_defs:
-            tool = self._tools.get(defn["name"])
-            if tool and tool.contract_action:
+            action, integration = self.contract_target(defn["name"])
+            if action:
                 try:
-                    result = self._contract.check(tool.contract_action, integration=tool.integration)
+                    result = self._contract.check(action, integration=integration)
                     if not result.allowed and not result.requires_confirmation:
                         log.debug(
                             "Hiding tool %s from LLM — contract blocks %s",
-                            tool.name, tool.contract_action,
+                            defn["name"], action,
                         )
                         continue
                 except Exception:
                     pass  # Degrade gracefully — include the tool
             filtered.append(defn)
         return filtered
+
+    def contract_target(self, name: str) -> tuple[str | None, str | None]:
+        """``(contract_action, integration)`` a tool call is checked under.
+
+        The ONE resolution the agent's tool paths share: an MCP tool resolves
+        to ``call_mcp_tool`` for its server (``mcp/contract_action.py``) —
+        never to "no action", which is how MCP calls skipped every gate
+        before SEC-01 — and a registered tool to its declared action.
+        ``(None, None)`` means the tool declares no action.
+        """
+        from agntspace.mcp.contract_action import is_mcp_tool, mcp_contract_target  # noqa: PLC0415
+
+        if is_mcp_tool(name):
+            return mcp_contract_target(name, self._mcp_client)
+        tool = self._tools.get(name)
+        if tool and tool.contract_action:
+            return tool.contract_action, tool.integration
+        return None, None
 
     def get_capabilities_text(self, mode: str = "full") -> str:
         """Build the capabilities section for the system prompt (cached 60s).

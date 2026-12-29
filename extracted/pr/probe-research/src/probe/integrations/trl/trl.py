@@ -9,7 +9,7 @@ import os
 import socket
 import weakref
 from collections import Counter, defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any
 
@@ -27,7 +27,7 @@ from .recorders import is_sft_trainer, pick_recorder
 from .rows import CollatedRows, RowReader, ScenarioSpec, make_prompt_key, read_labeled_rows
 from .run_key import KEY_FILE, KEY_FOLDER, KEY_PREFIX, RunKey, find_legacy_parent, make_run_key
 from .runs import drop_wandb, get_config, get_identity, get_rewind_step, get_teacher_ref, read_resume_step
-from .training import TrainingRecorder
+from .training import EVAL_KEY_PREFIX, TrainingRecorder
 
 #: The producer a TRL process writes samples as: generation and training share one process.
 PRODUCER = "trl"
@@ -109,6 +109,9 @@ class TrlTracker:
         self.max_staleness: int | None = None
         #: The trainer's 0-based pass over its train data (`_watch_epochs`); None when it did not say.
         self.data_epoch: int | None = None
+        #: The `eval_dataset` key being evaluated (`_wrap_evaluate`), and the keys of the dict being gone through.
+        self._eval_set: str | None = None
+        self._eval_keys: dict[str, str] = {}
         self.is_finished = not is_enabled
         self._should_record_sft = should_record_sft
         self._reward_max = reward_max
@@ -262,7 +265,11 @@ class TrlTracker:
         return LiveBatch.start(self.live, starts)
 
     def send(self, parts: list[dict], step: int, groups: list[dict] | None = None) -> None:
-        """Parts counted toward ``step``'s seal, and their group rows."""
+        """Parts counted toward ``step``'s seal, and their group rows. During an `evaluate()` over a named eval set, a part
+        whose row names no dataset takes that name."""
+        if self._eval_set is not None:
+            for part in parts:
+                part.setdefault("dataset_name", self._eval_set)
         if parts:
             self.samples.log(parts, step=step)
             self._stamped.add(step)
@@ -436,6 +443,31 @@ class TrlTracker:
 
         self.install(trainer, "train", call_train)
         self.install(trainer, "training_step", call_training_step)
+        if callable(getattr(trainer, "evaluate", None)):
+            self._wrap_evaluate(trainer)
+
+    def _wrap_evaluate(self, trainer: Any) -> None:
+        """Which set an `evaluate()` pass runs over. For a dict of eval sets transformers calls `evaluate` again for
+        each (`trainer.py:2806-2815`): with the set's key, or, for a dict passed in, with its data and `<prefix>_<key>`."""
+        evaluate = trainer.evaluate
+
+        @functools.wraps(evaluate)
+        def call_evaluate(*args: Any, **kwargs: Any) -> Any:
+            before = self._eval_set, self._eval_keys
+            self.guard.call("the eval set's name", self._read_eval_set, args, kwargs)
+            try:
+                return evaluate(*args, **kwargs)
+            finally:
+                self._eval_set, self._eval_keys = before
+
+        self.install(trainer, "evaluate", call_evaluate)
+
+    def _read_eval_set(self, args: Sequence[Any], kwargs: Mapping[str, Any]) -> None:
+        given = kwargs.get("eval_dataset", args[0] if args else None)
+        prefix = kwargs.get("metric_key_prefix", args[2] if len(args) > 2 else EVAL_KEY_PREFIX)
+        self._eval_set = given if isinstance(given, str) else self._eval_keys.get(prefix)
+        found = given if given is not None else getattr(self.trainer, "eval_dataset", None)
+        self._eval_keys = {f"{prefix}_{name}": str(name) for name in found} if isinstance(found, dict) else {}
 
     def _watch_epochs(self) -> None:
         """The epoch transformers hands the train dataloader as each one starts (`set_epoch(epoch)`, from

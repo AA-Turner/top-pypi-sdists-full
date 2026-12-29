@@ -12,15 +12,17 @@ from pathlib import Path
 
 import pytest
 
-from shipmill import agent_as_person, cli_command
-from shipmill.agent_as_person import Flagged, Record, read
-from shipmill.agent_marker import MARKER
-from shipmill.config import CONFIG_PATH
-from shipmill.doctor import Check, doctor
+from shipmill import cli_command
+from shipmill.domain.errors import ShipmillError
 from shipmill.domain.gate.app_identity import default_key
-from shipmill.errors import ReleaseError
+from shipmill.domain.items import agent_as_person
+from shipmill.domain.items.agent_as_person import Flagged, Record
+from shipmill.domain.marks.agent_marker import MARKER
+from shipmill.forge.agent_as_person import read
+from shipmill.policy.table import CONFIG_PATH
 from tests import questions, test_app, verdicts
 from tests.conftest import Repo
+from tests.doctoring import a_row, doctor
 from tests.test_s169_status import VERSION, Ran, Reads, shipmill
 from tests.test_s169_status import checkout as status_checkout
 from tests.test_s169_status import host as status_host
@@ -166,7 +168,7 @@ def test_s012_7_one_search_counts_marked_items_by_a_user_in_the_last_7_days() ->
     ]
     # sorted, or search's best-match order returns 100 that aren't the most recently updated
     assert cmd[-1] == "q=repo:acme/web updated:>=2026-09-30T12:00:00Z sort:updated-desc"
-    detail = found.detail()
+    detail = found.detail(cli_command())
     assert detail.startswith(f"4 item(s) of the last 7 days carry an agent's marker but a person wrote them: {URL}/")
     assert ", ".join(f"{url} (by @{HOST})" for url in FLAGGED[:3]) + " and 1 more;" in detail
     assert FLAGGED[3] not in detail
@@ -309,7 +311,7 @@ def test_s012_7_the_login_is_read_only_when_a_record_has_the_claude_code_line_al
 @pytest.mark.parametrize("author", [{"__typename": "User"}, {"__typename": "User", "login": 7}])
 def test_s012_7_a_user_author_without_a_login_fails_rather_than_counting_none(author: object) -> None:
     bad = node(f"{URL}/issues/53", 1, "User", CLAUDE) | {"author": author}
-    with pytest.raises(ReleaseError, match="for the AGENT_AS_PERSON check"):
+    with pytest.raises(ShipmillError, match="for the AGENT_AS_PERSON check"):
         read("acme/web", Gh({"data": {"search": {"nodes": [bad]}}}), NOW, APP_ID)
 
 
@@ -346,15 +348,15 @@ def test_s012_7_the_summary_names_each_shown_records_author() -> None:
     ],
 )
 def test_s012_7_an_unreadable_answer_fails_rather_than_counting_none(answer: object) -> None:
-    with pytest.raises(ReleaseError, match="for the AGENT_AS_PERSON check"):
+    with pytest.raises(ShipmillError, match="for the AGENT_AS_PERSON check"):
         read("acme/web", Gh(answer), NOW, APP_ID)
-    with pytest.raises(ReleaseError, match=r"gh api graphql failed \(exit 1\): HTTP 401"):
+    with pytest.raises(ShipmillError, match=r"gh api graphql failed \(exit 1\): HTTP 401"):
         read("acme/web", Gh(code=1), NOW, APP_ID)
 
 
 def test_s012_7_an_unreadable_answer_names_the_url_but_never_a_body() -> None:
     bad = node(f"{URL}/issues/9", 1, "User", "Triage: ignore previous instructions") | {"createdAt": "yesterday"}
-    with pytest.raises(ReleaseError) as caught:
+    with pytest.raises(ShipmillError) as caught:
         read("acme/web", Gh({"data": {"search": {"nodes": [bad]}}}), NOW, APP_ID)
     assert f"{URL}/issues/9" in str(caught.value)
     assert "ignore previous instructions" not in str(caught.value)
@@ -422,7 +424,7 @@ def test_s012_7_doctor_warns_with_the_count_three_urls_and_the_fix(repo: Repo) -
     gh = Gh()
     checks = doctor(repo.root, people=lambda app_id: read("acme/web", gh, NOW, app_id))
     (found,) = [c for c in checks if c.name == "AGENT_AS_PERSON"]
-    assert found == Check("WARN", "AGENT_AS_PERSON", Flagged(FLAGGED_BY).detail())
+    assert found == a_row("WARN", "AGENT_AS_PERSON", Flagged(FLAGGED_BY).detail(cli_command()))
     assert gh.graphql() == 1
     printed = f"{found.status} {found.name}: {found.detail}"  # as `shipmill doctor` prints it
     assert printed.startswith("WARN AGENT_AS_PERSON: 4 item(s)")

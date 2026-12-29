@@ -10,11 +10,11 @@ classifiers = [
     'Operating System :: OS Independent',
     'Programming Language :: Python',
     'Programming Language :: Python :: 3',
-    'Programming Language :: Python :: 3.10',
     'Programming Language :: Python :: 3.11',
     'Programming Language :: Python :: 3.12',
     'Programming Language :: Python :: 3.13',
     'Programming Language :: Python :: 3.14',
+    'Programming Language :: Python :: 3.15',
     'Topic :: Scientific/Engineering',
     'Topic :: Scientific/Engineering :: Artificial Intelligence',
     'Topic :: Scientific/Engineering :: Mathematics',
@@ -22,20 +22,23 @@ classifiers = [
 keywords = ["optimization"]
 dynamic = ["version"]
 urls = { homepage = "https://pymoo.org" }
-requires-python = ">= 3.10"
+requires-python = ">= 3.11"
 dependencies = [
     "numpy>=1.19.3",
     "scipy>=1.1",
-    "moocore>=0.1.7",
+    "moocore>=0.3.1",
     "autograd>=1.4",
     "cma>=3.4.0",
     "matplotlib>=3",
-    "alive_progress",
-    "Deprecated",
+    "tqdm>=4.66",
+    "Deprecated>=1.2",
 ]
 
 [build-system]
-requires = ["setuptools>=77", "numpy", "Cython>=0.29"]
+# Build against numpy>=2.0: its C-ABI is backward-compatible, so a single wheel
+# loads on runtime numpy >=1.19 AND 2.x. An unpinned build numpy could compile
+# against 2.x while a 1.x runtime silently falls back to slow pure-Python.
+requires = ["setuptools>=77", "numpy>=2.0.0", "Cython>=0.29"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.dynamic]
@@ -49,6 +52,7 @@ include = ["pymoo*"]
 # docstrings). Migrating numpy -> google module-by-module; the docs build renders
 # both via sphinx napoleon during the transition.
 [tool.ruff]
+line-length = 120
 # Whole-project (target-less `ruff check`/`format`) scopes to the package, matching
 # mypy's files=["pymoo"]; the non-source trees aren't part of the quality gate.
 # Per-file `pyclawd check <file>` still works on any explicitly-passed path.
@@ -100,6 +104,14 @@ parallelization = [
 ]
 others = [
     "optuna",
+    # comocma provides COMO-CMA-ES (pymoo.algorithms.moo.como_cmaes.COMOCMAES),
+    # a competitive multi-objective CMA-ES; imported lazily only when used.
+    "comocma",
+]
+visualization = [
+    # matplotlib (static plots) is already a core dependency; this extra adds the
+    # optional animation / video / live-streaming visualization backend.
+    "pyrecorder",
 ]
 full = [
     "numba",
@@ -107,6 +119,7 @@ full = [
     "pandas",
     "pymoo[parallelization]",
     "pymoo[others]",
+    "pymoo[visualization]",
 ]
 
 

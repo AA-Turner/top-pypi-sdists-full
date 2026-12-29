@@ -35,7 +35,7 @@ class AllowedFile:
     is_known_key_shape: bool
     #: Storage already held these bytes (this run's or another's), so none were sent.
     is_already_stored: bool
-    #: The `.probeallow` written, or None (then ``run_only_reason`` says why).
+    #: The list written, `.probeallow` or the clone's private one, or None (then ``run_only_reason`` says why).
     allow_file_path: str | None
     run_only_reason: str | None
     #: The reason recorded with the upload.
@@ -44,6 +44,13 @@ class AllowedFile:
     is_being_checked: bool = False
     #: Not held as a possible key: its job died before it was sent.
     is_lost: bool = False
+
+    @property
+    def is_in_shared_list(self) -> bool:
+        """Is its line in `.probeallow`, which teammates get once it is committed?"""
+        from .....capture.code import ALLOW_FILE
+
+        return os.path.basename(self.allow_file_path or "") == ALLOW_FILE
 
 
 def allow_file(
@@ -166,7 +173,7 @@ def _find_code_problem(records: RunRecords, holds: list[RunHold]) -> errors.BadA
         return None
     if not code.get("base_commit"):
         return errors.BadArgument(
-            "this run's code is not in git, so none of it was stored: commit it first", argument="run"
+            "this run's code is not in git, so none of it was stored: commit it first, if you may commit here", argument="run"
         )
     if all((row.get("meta") or {}).get(SNAPSHOT_ID_KEY) != snapshot_id for row in records.load_snapshot_rows()):
         return make_not_landed_error()

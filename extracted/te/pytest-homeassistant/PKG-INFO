@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pytest-homeassistant
-Version: 2026.12.3
+Version: 2026.12.4
 Summary: Pytest fixtures and test helpers for Home Assistant.
 Author-email: The Home Assistant Authors <hello@home-assistant.io>
 License-Expression: Apache-2.0
@@ -9,9 +9,12 @@ Project-URL: Documentation, https://contributors.home-assistant.io
 Requires-Python: >=3.14.2
 Description-Content-Type: text/markdown
 License-File: LICENSE.md
-Requires-Dist: homeassistant==2026.12.3
+Requires-Dist: homeassistant==2026.12.4
 Requires-Dist: bleak-retry-connector==4.7.1
+Requires-Dist: bluetooth-adapters==2.4.0
+Requires-Dist: bluetooth-auto-recovery==1.6.4
 Requires-Dist: freezegun==1.5.5
+Requires-Dist: habluetooth==7.2.1
 Requires-Dist: paho-mqtt==2.1.0
 Requires-Dist: pytest==9.2.0
 Requires-Dist: pytest-aiohttp==1.1.1
@@ -25,10 +28,7 @@ Requires-Dist: syrupy==7.0.2
 Provides-Extra: bluetooth
 Requires-Dist: aiohasupervisor==0.11.0; extra == "bluetooth"
 Requires-Dist: aiousbwatcher==1.1.2; extra == "bluetooth"
-Requires-Dist: bluetooth-adapters==2.4.0; extra == "bluetooth"
-Requires-Dist: bluetooth-auto-recovery==1.6.4; extra == "bluetooth"
 Requires-Dist: bluetooth-data-tools==1.29.24; extra == "bluetooth"
-Requires-Dist: habluetooth==7.2.1; extra == "bluetooth"
 Requires-Dist: serialx==1.15.1; extra == "bluetooth"
 Provides-Extra: infrared
 Requires-Dist: infrared-protocols==10.9.0; extra == "infrared"

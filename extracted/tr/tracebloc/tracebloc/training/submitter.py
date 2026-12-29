@@ -441,12 +441,12 @@ class ExperimentSubmitter:
         # src/app/my-use-cases/[competitionId]/page.tsx), which neither the
         # link answer nor this 201 carries, and the
         # /experiments/<dataset>/<experiment>/ link printed before has no
-        # route there (a 404). So: the use-case list, whose Training tab
-        # lists the run. No trailing slash: the web app's own path, which
+        # route there (a 404). So: the use-case list, whose Experiments
+        # tab lists the run. No trailing slash: the web app's own path, which
         # its middleware moves on to /use-cases where that list now lives.
         if f.use_cases_url:
             say(
-                " Follow the experiment in the use case's Training tab : "
+                " Follow it on the Experiments tab of your use case: "
                 + f.use_cases_url
             )
         say(" Training Plan Information for Experiment is :")

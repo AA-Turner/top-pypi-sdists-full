@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import re
 import threading
 from collections import OrderedDict
@@ -13,6 +12,8 @@ import orjson
 from cc_transcript.parser import parse_events_from_bytes
 from cc_transcript.query import Session
 from cc_transcript.tools import expand_tool_names, matches_names
+
+from captain_hook.util.payload import parse_json_payload
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -31,11 +32,11 @@ PI_TOOL_ALIASES: dict[str, str] = {
     "find": "Glob",
     "ls": "LS",
 }
+PI_EDIT_KEYS: dict[str, str] = {"oldText": "old_string", "newText": "new_string"}
+PI_GREP_KEYS: dict[str, str] = {"ignoreCase": "-i", "context": "-C", "limit": "head_limit"}
 BACKGROUND_TOOLS: frozenset[str] = expand_tool_names("Agent|Task|Bash") | frozenset({"exec_command"})
 TASK_TOOLS: frozenset[str] = frozenset({"Agent", "Task"})
-PI_SKILL_BLOCK_RE = re.compile(
-    r'\A<skill name="([^"]+)" location="([^"]+)">\n([\s\S]*?)\n</skill>(?:\n\n([\s\S]+))?\Z'
-)
+PI_SKILL_BLOCK_RE = re.compile(r'\A<skill name="([^"]+)" location="([^"]+)">\n([\s\S]*?)\n</skill>(?:\n\n([\s\S]+))?\Z')
 PI_SYSTEM_SKILL_RE = re.compile(
     r"<skill>\s*<name>([^<]+)</name>.*?<location>([^<]+)</location>\s*</skill>",
     re.DOTALL,
@@ -43,19 +44,6 @@ PI_SYSTEM_SKILL_RE = re.compile(
 PI_INDEX_MAX_ENTRIES = 32
 PI_INDEX_LOCK = threading.Lock()
 PI_INDEXES: OrderedDict[Path, PiTranscriptIndex] = OrderedDict()
-
-
-def parse_json_payload(value: Any) -> Any:
-    if not isinstance(value, str):
-        return value
-    stripped = value.strip()
-    if not stripped or stripped[0] not in "{[":
-        return value
-    try:
-        parsed = json.loads(stripped)
-    except (json.JSONDecodeError, ValueError):
-        return value
-    return parsed if isinstance(parsed, dict | list) else value
 
 
 def extract_pi_content_text(content: Any) -> str:
@@ -74,10 +62,9 @@ def normalize_pi_edit_span(span: Any) -> dict[str, Any]:
     if not isinstance(span, dict):
         return {}
     out = dict(span)
-    if "oldText" in out and "old_string" not in out:
-        out["old_string"] = out.pop("oldText")
-    if "newText" in out and "new_string" not in out:
-        out["new_string"] = out.pop("newText")
+    for src, dst in PI_EDIT_KEYS.items():
+        if src in out and dst not in out:
+            out[dst] = out.pop(src)
     return out
 
 
@@ -115,18 +102,11 @@ def normalize_pi_tool(raw_name: str, raw_input: Any) -> tuple[str, dict[str, Any
         if isinstance(raw_edits, list):
             inp["edits"] = [normalize_pi_edit_span(item) for item in raw_edits]
             return "MultiEdit", inp
-        if "oldText" in inp and "old_string" not in inp:
-            inp["old_string"] = inp.pop("oldText")
-        if "newText" in inp and "new_string" not in inp:
-            inp["new_string"] = inp.pop("newText")
-        return "Edit", inp
+        return "Edit", normalize_pi_edit_span(inp)
     if canonical == "Grep":
-        if "ignoreCase" in inp and "-i" not in inp:
-            inp["-i"] = inp.pop("ignoreCase")
-        if "context" in inp and "-C" not in inp:
-            inp["-C"] = inp.pop("context")
-        if "limit" in inp and "head_limit" not in inp:
-            inp["head_limit"] = inp.pop("limit")
+        for src, dst in PI_GREP_KEYS.items():
+            if src in inp and dst not in inp:
+                inp[dst] = inp.pop(src)
         return canonical, inp
     return canonical, inp
 
@@ -202,18 +182,6 @@ def is_pi_header(obj: object) -> bool:
     )
 
 
-def is_pi_transcript_bytes(raw: bytes) -> bool:
-    for line in raw.splitlines():
-        if not line.strip():
-            continue
-        try:
-            obj = orjson.loads(line)
-        except orjson.JSONDecodeError:
-            return False
-        return is_pi_header(obj)
-    return False
-
-
 def is_pi_transcript_path(path: Path) -> bool:
     try:
         with path.open("rb") as handle:
@@ -240,10 +208,7 @@ def parse_system_skills(sections: object) -> dict[str, str]:
     raw_skills = sections.get("skills")
     if not isinstance(raw_skills, str):
         return {}
-    return {
-        str(Path(location.strip())): name.strip()
-        for name, location in PI_SYSTEM_SKILL_RE.findall(raw_skills)
-    }
+    return {str(Path(location.strip())): name.strip() for name, location in PI_SYSTEM_SKILL_RE.findall(raw_skills)}
 
 
 def resolve_skill_name(path_str: str, skill_locations: dict[str, str], cwd: str) -> str | None:
@@ -489,9 +454,7 @@ def translate_pi_entry(
         ]
         skill_id = f"{call_id}__skill"
         if skill_id in synthetic_skill_ids:
-            result_blocks.append(
-                {"type": "tool_result", "tool_use_id": skill_id, "content": "", "is_error": is_error}
-            )
+            result_blocks.append({"type": "tool_result", "tool_use_id": skill_id, "content": "", "is_error": is_error})
         line: dict[str, Any] = {
             "type": "user",
             "uuid": entry_id,
@@ -758,9 +721,18 @@ def sync_pi_index(index: PiTranscriptIndex) -> None:
         raise EvidenceIncomplete("missing", f"pi transcript does not exist: {index.path}") from exc
 
     same_inode = index.dev == stat.st_dev and index.ino == stat.st_ino
-    if same_inode and index.size == stat.st_size and index.mtime_ns == stat.st_mtime_ns and index.offset == stat.st_size:
+    if (
+        same_inode
+        and index.size == stat.st_size
+        and index.mtime_ns == stat.st_mtime_ns
+        and index.offset == stat.st_size
+    ):
         return
-    if not same_inode or stat.st_size < index.offset or (stat.st_size == index.offset and stat.st_mtime_ns != index.mtime_ns):
+    if (
+        not same_inode
+        or stat.st_size < index.offset
+        or (stat.st_size == index.offset and stat.st_mtime_ns != index.mtime_ns)
+    ):
         reset_pi_index(index, stat.st_dev, stat.st_ino)
 
     try:

@@ -10,34 +10,24 @@ from pathlib import Path
 
 import pytest
 
-from shipmill import UVX, status
+from shipmill import UVX
 from shipmill.commands.factory import config_of
+from shipmill.commands.status import STUCK_ROWS, YOURS_ROWS, Facts, Issue, Pull, Row, read_pulls, report
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.gate.checkout import Main
+from shipmill.domain.gate.item_status import parse_issues
+from shipmill.domain.gate.launchd_job import label
 from shipmill.domain.gate.plugin_install import GateCli
 from shipmill.domain.gate.watch_row import WatchRow
 from shipmill.domain.items.item import MergeState
-from shipmill.errors import ReleaseError
-from shipmill.forge.landing_branch import landing_branch
-from shipmill.gh_call import pause_seconds
+from shipmill.domain.release.version import Version
+from shipmill.forge.gh_call import GH_PAUSE
+from shipmill.forge.landing_branch import landing_branch, read_branch
+from shipmill.host.gate_checkout import read_main
 from shipmill.host.git import Git
-from shipmill.launchd import label
-from shipmill.status import (
-    STUCK_ROWS,
-    YOURS_ROWS,
-    Facts,
-    Issue,
-    Main,
-    Pull,
-    Reason,
-    Row,
-    Verdict,
-    cli_update,
-    parse_issues,
-    read_branch,
-    read_main,
-    read_pulls,
-    report,
-)
-from shipmill.version import Version
+from shipmill.ops import host_checks
+from shipmill.ops.host_checks import Reason, Verdict, cli_update
+from shipmill.store import gate_job
 from tests.test_status_picture import (
     AGENTS,
     FILES,
@@ -80,7 +70,7 @@ EVERY_REASON = [
     facts(cli="0.25.0"),
     facts(Row("PRS_OPEN", REPO, "#8", False), autonomy=OBSERVE),
     facts(Row("PRS_OPEN", REPO, "#8", False), gate=gate(agents=None)),
-    facts(Row("PRS_OPEN", REPO, "#8", False), pulls=[Pull(8, False, MergeState.CLEAN, "main", ready=True)]),
+    facts(Row("PRS_PARKED", REPO, "TO_MERGE #8", False), pulls=[Pull(8, False, MergeState.CLEAN, "main", ready=True)]),
 ]
 
 
@@ -254,22 +244,21 @@ def test_a_gate_paused_on_a_failed_claude_login_waits_on_you_with_the_login() ->
         " no session starts; fix: claude auth login"
     )
     found = facts(gate=gate(job=job(last=last)))
-    assert report(found).verdict is status.Verdict.WAITS
+    assert report(found).verdict is host_checks.Verdict.WAITS
     assert [(r.text, r.fix) for r in report(found).reasons] == [(f"the gate: {last}", "claude auth login")]
-    assert status.DECISION.match(last) is not None
+    assert gate_job.DECISION.match(last) is not None
 
 
 def test_s031_32_a_gate_without_the_plugin_waits_on_you_with_the_install() -> None:
     fix = "claude plugin install shipmill@shipmill --scope user"
     last = f"PLUGIN_MISSING: no shipmill@shipmill install applies to /w: no headless session starts; fix: {fix}"
     found = facts(gate=gate(job=job(last=last)))
-    assert report(found).verdict is status.Verdict.WAITS
+    assert report(found).verdict is host_checks.Verdict.WAITS
     assert [(r.text, r.fix) for r in report(found).reasons] == [(f"the gate: {last}", fix)]
 
 
 def test_2497_status_reads_no_pypi_hold_from_the_gates_last_line() -> None:
     # D-164: no tick decides PYPI_WAIT, so status has no paused row for one; a launching tick says nothing
-    assert not hasattr(status, "PYPI_WAIT")
     launched = facts(gate=gate(job=job(last="LAUNCH: work found; session s2 started")))
     assert report(launched).reasons == []
 
@@ -297,7 +286,7 @@ def test_a_gate_whose_sessions_end_dead_is_stuck_with_the_fix(tail: str, fix: st
     # #500: sessions that die in a second read as one failure, not LAUNCH after LAUNCH
     last = f"SESSION_DEAD: session 0b8f ended 1 s after its launch, 3 in a row since 2026-10-20T10:05+00:00{tail}"
     found = facts(gate=gate(job=job(last=last)))
-    assert report(found).verdict is status.Verdict.STUCK
+    assert report(found).verdict is host_checks.Verdict.STUCK
     assert [(r.text, r.fix) for r in report(found).reasons] == [(f"the gate: {last}", fix)]
 
 
@@ -424,13 +413,13 @@ def test_s011_11_status_reruns_a_transient_gh_read_once(read: str) -> None:
     got = read_pulls(REPO, answers, answers.pause) if read == "pulls" else read_branch(REPO, answers, answers.pause)
     assert got == ([] if read == "pulls" else "main")
     assert len(answers.ran) == 2 and answers.ran[0] == answers.ran[1]
-    assert answers.paused == [pause_seconds()]
+    assert answers.paused == [GH_PAUSE]
 
 
 @pytest.mark.parametrize("read", ["pulls", "branch"])
 def test_s011_11_status_says_rerun_after_a_second_transient_failure(read: str) -> None:
     answers = GhAnswers((1, "", BAD_GATEWAY), (1, "", "read: connection reset by peer"))
-    with pytest.raises(ReleaseError, match=r"connection reset by peer; transient GitHub API error: rerun$"):
+    with pytest.raises(ShipmillError, match=r"connection reset by peer; transient GitHub API error: rerun$"):
         read_pulls(REPO, answers, answers.pause) if read == "pulls" else read_branch(REPO, answers, answers.pause)
     assert len(answers.ran) == 2
 
@@ -440,7 +429,7 @@ def test_s011_11_status_says_rerun_after_a_second_transient_failure(read: str) -
 )
 def test_s011_11_status_never_reruns_an_auth_or_not_found_failure(error: str) -> None:
     answers = GhAnswers((1, "", error))
-    with pytest.raises(ReleaseError) as failed:
+    with pytest.raises(ShipmillError) as failed:
         read_branch(REPO, answers, answers.pause)
     assert (len(answers.ran), answers.paused) == (1, [])
     assert "transient" not in str(failed.value)

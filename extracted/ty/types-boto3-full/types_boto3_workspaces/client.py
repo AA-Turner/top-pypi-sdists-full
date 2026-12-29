@@ -218,6 +218,7 @@ from .type_defs import (
     ModifyStreamingPropertiesRequestTypeDef,
     ModifyWorkspaceAccessPropertiesRequestTypeDef,
     ModifyWorkspaceCreationPropertiesRequestTypeDef,
+    ModifyWorkspaceIamPropertiesRequestTypeDef,
     ModifyWorkspacePropertiesRequestTypeDef,
     ModifyWorkspaceStateRequestTypeDef,
     RebootWorkspacesRequestTypeDef,
@@ -1401,6 +1402,16 @@ class WorkSpacesClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/modify_workspace_creation_properties.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_workspaces/client/#modify_workspace_creation_properties)
+        """
+
+    def modify_workspace_iam_properties(
+        self, **kwargs: Unpack[ModifyWorkspaceIamPropertiesRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Modifies the IAM role associated with a WorkSpace or with a WorkSpace directory.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/modify_workspace_iam_properties.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_workspaces/client/#modify_workspace_iam_properties)
         """
 
     def modify_workspace_properties(

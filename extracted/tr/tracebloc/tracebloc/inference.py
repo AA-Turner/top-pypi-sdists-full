@@ -232,7 +232,7 @@ def weights_source_label(body: Mapping[str, Any]) -> str | None:
     source = body.get("weights_source")
     if isinstance(source, str) and source:
         if source.startswith("zoo:"):
-            return f"the model-zoo weights of {source[4:]}"
+            return f"the weights of the ready-made model {source[4:]}"
         return WEIGHTS_SOURCE_LABELS.get(source, source)
     weights = body.get("pre_trained_weights")
     if weights is False:
@@ -372,7 +372,7 @@ def user_run_inference(
         dataset_id: The use case's dataset, as for ``link_model_dataset``.
         model: Your own upload, the name it was checked under in the Run tab
             (as for ``fetch_model``).
-        template: A model-zoo pick for this dataset. Pass exactly one of
+        template: A ready-made model for this dataset. Pass exactly one of
             ``model`` / ``template``.
         name: The run's name; ``"Inference only: <model>"`` when omitted.
         data_type: The dataset's image mode, ``"rgb"`` (the default),
@@ -423,8 +423,8 @@ def _check_run_arguments(
     """Refuse a run's arguments before anything is fetched or linked."""
     if (model is None) == (template is None):
         raise ValueError(
-            "Pass exactly one of model= (your Run tab upload) or template= "
-            "(a model-zoo pick) to run_inference."
+            "Pass exactly one of model= (your Run drawer upload) or template= "
+            "(a ready-made model) to run_inference."
         )
     if name is not None and not name.strip():
         # Before the link: a blank name would otherwise fail only after the

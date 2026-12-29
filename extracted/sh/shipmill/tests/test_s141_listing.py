@@ -13,8 +13,8 @@ from typing import Any
 
 import pytest
 
-from shipmill.autonomy import Autonomy
-from shipmill.commands.script_pr__gate import NAME, Asked, Exit, Place, PrGate, PullVerdict, listing_verdicts
+from shipmill.commands.gate import listing_verdicts
+from shipmill.commands.script_pr__gate import NAME, Asked, Exit, Place, PrGate, PullVerdict
 from shipmill.domain.errors import ShipmillError
 from shipmill.domain.gate.change_check import Pull
 from shipmill.domain.gate.claim import Claim, ClaimNumber, Holder, Until
@@ -25,12 +25,15 @@ from shipmill.domain.gate.listing import GateVerdict, Listed, ListingReads, Verd
 from shipmill.domain.gate.walk_records import ListedMark
 from shipmill.domain.gate.walked import Live
 from shipmill.domain.gate.watch_row import WatchRow as Finding
+from shipmill.domain.items.kind import Kind
+from shipmill.domain.items.label import Labels
+from shipmill.domain.items.listing import Blocker, Listing
+from shipmill.domain.items.listing import Listed as ListedItem
+from shipmill.domain.items.walk import Walk
 from shipmill.forge import gh_call
 from shipmill.host.git import Git, state_dir
-from shipmill.item_list import Blocker, Listing
-from shipmill.item_list import Listed as ListedItem
-from shipmill.model import Kind, Labels, Walk
 from shipmill.ops.refusal import Code, Refusal, Refused
+from shipmill.policy.autonomy import Autonomy
 from shipmill.policy.role_table import parsed
 from shipmill.store.gate_records import HANDED, save_handed
 from shipmill.store.walk_records import LISTED, save_listed
@@ -63,7 +66,8 @@ def pull_verdict(number: int, word: str, head: str, *said: str) -> PullVerdict:
 
 
 def reading(number: int, state: str, note: str = "", **more: Any) -> dict[str, Any]:
-    return {"number": number, "state": state, "note": note, "title": f"issue {number}", "updated": NOW.isoformat()}
+    line = {"number": number, "state": state, "note": note, "title": f"issue {number}", "updated": NOW.isoformat()}
+    return line | more  # S-094-18: a line's relations, such as blocked_by, beside its note
 
 
 def issues(*found: dict[str, Any]) -> dict[int, dict[str, Any]]:
@@ -308,7 +312,8 @@ def test_s141_6_the_text_by_holder_and_by_tier(tmp_path: Path) -> None:
     hands = {"PRS_OPEN #3": Hand(GateSession("s1"), AT, ended=End.OK)}
     source = Source({3: [PRS], 6: [FIRST, NEXT]}, pulls={n: pull() for n in (3, 4, 5, 6)})
     printed = (f"#3 BLOCKED head={SHA}", "  behind: origin/main moved")
-    triage = issues(reading(7, "NEW"), reading(11, "UNBLOCKED"), reading(30, "BLOCKED", "waits on romamo/demo#7:open"))
+    blocked = reading(30, "BLOCKED", "waits on romamo/demo#7:open", blocked_by=["romamo/demo#7"])
+    triage = issues(reading(7, "NEW"), reading(11, "UNBLOCKED"), blocked)
     found = listed(walked(tmp_path, source, hands), triage, Verdicts({3: GateVerdict("BLOCKED", SHA, printed)}))
     text = lines(found, "holder")[len(found.next.lines()) :]  # S-149-9: next comes first
     assert text[:2] == [f"{REPO}: 3 open issues, 4 pull requests", "  open items: 7"]
@@ -336,7 +341,8 @@ def test_s141_6_the_text_by_holder_and_by_tier(tmp_path: Path) -> None:
 
 
 def test_s141_listing_waits_on_and_blocks_come_from_the_readings(tmp_path: Path) -> None:
-    triage = issues(reading(7, "BLOCKED", f"waits on {REPO}#9:open"), reading(9, "POSTPONED", "later"))
+    blocked = reading(7, "BLOCKED", f"waits on {REPO}#9:open", blocked_by=[f"{REPO}#9"])
+    triage = issues(blocked, reading(9, "POSTPONED", "later"))
     found = by_number(listed(walked(tmp_path, Source({})), triage))
     assert found[7]["waits_on"] == [f"{REPO}#9"]
     assert [b["ref"] for b in found[9]["blocks"]] == [f"{REPO}#7"]

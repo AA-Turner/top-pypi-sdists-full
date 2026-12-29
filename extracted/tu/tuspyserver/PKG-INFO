@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tuspyserver
-Version: 4.4.4
+Version: 4.4.7
 Summary: A Python tus server implementation as a FastAPI router
 Author: Edi Hasaj
 Author-email: Edi Hasaj <edi.hasaj@applifyer.com>
@@ -317,9 +317,10 @@ You pass the client in, so credentials, endpoints and retry policy stay under
 your control and an existing client can be reused.
 
 **Chunk sizes.** S3 requires every part except the last to be at least 5 MiB.
-tus lets a client PATCH any size it likes, so anything smaller is parked in a
-`.part` object and prepended to the next PATCH. That is correct but costs an
-extra round trip per chunk, so prefer a client chunk size of 5 MiB or more:
+tus lets a client PATCH any size it likes, so bytes that do not fill a part are
+parked in a `.part` object and prepended to the next PATCH. That is correct but
+costs extra round trips per chunk, so prefer a client chunk size that is a
+multiple of `part_size`:
 
 ```js
 // tus-js-client / Uppy — note MiB, not MB: 5 * 1000 * 1000 is below the limit
@@ -328,7 +329,22 @@ new tus.Upload(file, { chunkSize: 5 * 1024 * 1024 })
 
 `part_size` (default 5 MiB) sets the flush threshold. A multipart upload is
 capped at 10,000 parts, so the largest uploadable file is
-`part_size * 10_000` — 50 GiB at the default.
+`part_size * 10_000` — about 48.8 GiB at the default. Uploads already in
+progress keep the part size they started with, so it is safe to change.
+
+**Speed.** A client sends the chunks of one upload one after the other, and
+every write to S3 takes a while however small it is. If uploads are slower than
+the connection allows, send larger chunks: the parts of one PATCH are written at
+the same time, `upload_concurrency` of them (default 4). With 5 MiB parts, a
+20 MiB chunk takes about as long as a 5 MiB one. Keep chunks small for clients
+on unreliable connections, because a dropped connection can lose a whole chunk.
+Set `max_pool_connections` on your client to cover the parts you expect to write
+at once; boto3 defaults to 10.
+
+**Failed writes.** If S3 rejects a write after your client's own retries, the
+PATCH answers `503` and the offset stays where it was; tus clients send those
+bytes again. The upload is only sealed, and `on_upload_complete` only called,
+once the stored size equals the declared `Upload-Length`.
 
 **`on_upload_complete` receives a location, not a path.** With `S3Storage` it
 is `s3://<bucket>/<key>`, so a hook must not assume it can `open()` the value.
@@ -434,15 +450,20 @@ The proposed contribution of tuspyserver to the tus organization is tracked in
 You need [`uv`](https://docs.astral.sh/uv/) to develop the project. The project is setup as a [uv workspace](https://docs.astral.sh/uv/concepts/projects/workspaces/)
 where the root is the [library](https://docs.astral.sh/uv/concepts/projects/init/#libraries) and the example directory is an [unpackaged app](https://docs.astral.sh/uv/concepts/projects/init/#applications)
 
+Run the tests with `uv run pytest`. The S3 storage tests are skipped unless
+credentials are configured. Every pull request runs the same tests on Python
+3.12 and 3.13.
+
 ### Releasing
 
 Releases are fully automated. Every push to `main` runs
 [`.github/workflows/publish.yml`](.github/workflows/publish.yml), which:
 
-1. Computes the next version — takes the higher of the `pyproject.toml` version
+1. Runs the test suite. Nothing is published if a test fails.
+2. Computes the next version — takes the higher of the `pyproject.toml` version
    and the latest release on PyPI, then walks up to the first unused patch. PyPI
    is the source of truth for what has already shipped.
-2. Sets that version, builds, and publishes to PyPI using the `PYPI_API_TOKEN`
+3. Sets that version, builds, and publishes to PyPI using the `PYPI_API_TOKEN`
    repository secret.
 
 So to ship a patch release, just merge to `main` — no manual version bump

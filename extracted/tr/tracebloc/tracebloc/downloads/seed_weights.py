@@ -123,8 +123,8 @@ def _describe(client: SeedClient, stem: str, category: str | None = None) -> See
         which = f"{category}/.../{stem}" if category else stem
         raise APIError(
             404,
-            f"The model zoo has no pretrained seed for template {which!r}. "
-            "Upload the template with weights=False, or with your own "
+            f"There is no pretrained seed for the ready-made model {which!r}. "
+            "Upload the model with weights=False, or with your own "
             f"{stem}_weights file.",
         )
     if not response.ok:
@@ -259,7 +259,7 @@ def fetch_seed_weights(client: SeedClient, template: str, directory: str = ".") 
     # A caller can still pass a non-str ``template`` at runtime.
     if not isinstance(stem, str) or not _STEM.fullmatch(stem):  # pyright: ignore[reportUnnecessaryIsInstance]
         raise ValueError(
-            "template must be a model zoo template's name like 'resnet_18' or "
+            "template must be a ready-made model's name like 'resnet_18' or "
             f"its id like 'image_classification/pytorch/resnet_18', got {template!r}."
         )
     if not os.path.isdir(directory or "."):
@@ -377,7 +377,7 @@ def skipped_seed_warning(client: SeedClient, model_file_path: str) -> str | None
         else f", rename {template}_weights.pkl to {stem}_weights.pkl"
     )
     return (
-        f"Warning: '{stem}' is the model zoo template '{template}', which has "
+        f"Warning: '{stem}' is the ready-made model '{template}', which has "
         "pretrained seed weights, but it was uploaded without them: this model "
         "will train from random weights. To start from the seed, run "
         f"user.fetch_seed_weights({fetch_as!r}, directory={directory!r}){rename}, "

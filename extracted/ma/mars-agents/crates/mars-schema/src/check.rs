@@ -17,7 +17,7 @@ use indexmap::IndexMap;
 use serde::Serialize;
 
 use crate::claude::translate::REPAIRED;
-use crate::diagnostic::{PathSegment, SchemaDiagnostic, Severity, key_path};
+use crate::diagnostic::{PathSegment, SchemaDiagnostic, Severity, child_path, key_path};
 use crate::discover::{Boundary, basename, holds_file, join, kept_skill_containers};
 use crate::item::{DefinitionKind, ItemKind};
 use crate::prepare::{Classification, Prepared, PreparedDefinition};
@@ -79,6 +79,9 @@ pub fn check(
     ) {
         found.changes(prepared);
         found.requirement(prepared);
+        if let Some(diagnostic) = primary_agent(prepared) {
+            found.rule(MANIFEST, diagnostic);
+        }
         found.definition_names(prepared);
         for (path, diagnostic) in skill_variants(source, prepared) {
             found.rule(&path, diagnostic);
@@ -102,6 +105,43 @@ pub fn check(
         missing_dependencies,
         unreadable_dependencies,
     }
+}
+
+/// `package.primary-agent`: a `[package.primary] agent` that is not an Agent of `prepared`. Like
+/// [`skill_variants`], for callers that read a package without running [`check`].
+pub fn primary_agent(prepared: &Prepared) -> Option<SchemaDiagnostic> {
+    let package = prepared
+        .manifest
+        .as_ref()?
+        .reading
+        .package
+        .fields
+        .as_ref()?;
+    let name = package.primary_agent()?;
+    let (path, written) = match package.primary {
+        Some(_) => (
+            [child_path("package", "primary"), key_path("agent")].concat(),
+            format!("[package.primary] agent = \"{name}\""),
+        ),
+        None => (
+            child_path("package", "primary-agent"),
+            format!("[package] primary-agent = \"{name}\""),
+        ),
+    };
+    let shipped = prepared
+        .definitions
+        .iter()
+        .any(|definition| definition.kind == DefinitionKind::Agent && definition.slug == name);
+    (!shipped).then(|| {
+        SchemaDiagnostic::new(
+            "package.primary-agent",
+            Severity::Error,
+            path,
+            format!(
+                "`{written}` names no agent this package ships, so it sets no default; use the file name of one of the package's own agents, without `.md`"
+            ),
+        )
+    })
 }
 
 /// `skill.variant-invalid`: each harness variant of `prepared`'s skills that cannot be read, by

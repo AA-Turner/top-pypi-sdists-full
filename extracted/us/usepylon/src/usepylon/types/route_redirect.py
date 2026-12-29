@@ -30,12 +30,17 @@ class RouteRedirect(UniversalBaseModel):
 
     object_id: str = pydantic.Field()
     """
-    The ID of the object to redirect to. Empty when object_type is knowledgebase.
+    The ID of the object to redirect to. Empty when object_type is knowledgebase or external_url.
     """
 
     object_type: str = pydantic.Field()
     """
-    The type of the object to redirect to: article, collection, or knowledgebase for the knowledge base homepage.
+    The type of the object to redirect to: article, collection, knowledgebase for the knowledge base homepage, or external_url for an external URL.
+    """
+
+    to_url: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    The external URL to redirect to when object_type is external_url.
     """
 
     if IS_PYDANTIC_V2:

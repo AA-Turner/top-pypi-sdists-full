@@ -74,6 +74,7 @@ from bitfab.integration_fixture import (
     create_integration_fixture_context,
     has_integration_fixture,
 )
+from bitfab.invariants import InvariantsClient
 from bitfab.mock_matching import (
     MATCHER,
     OTHER_ARGUMENTS,
@@ -1866,6 +1867,7 @@ class Bitfab:
         self.http_client.stop_simulation_plan = self._simulation_plan.stop
         self.datasets = DatasetsClient(self.http_client)
         self.categories = CategoriesClient(self.http_client)
+        self.invariants = InvariantsClient(self.http_client)
         self.organization_members = OrganizationMembersClient(self.http_client)
         self.traces = TracesClient(self.http_client)
         self.properties = PropertiesClient(self.http_client)

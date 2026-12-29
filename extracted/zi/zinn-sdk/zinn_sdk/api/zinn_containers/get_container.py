@@ -67,7 +67,8 @@ def sync_detailed(
     """One container app, with its readiness read from the cluster.
 
      Gated on `sites.view`. `status` moves `deploying` → `running` once every replica of the current
-    release is ready.
+    release is ready. A deleted app answers `404` with the code `CONTAINER_DELETED` to a caller who may
+    read that account; anything else is `NOT_FOUND`.
 
     Args:
         app_id (UUID):
@@ -99,7 +100,8 @@ def sync(
     """One container app, with its readiness read from the cluster.
 
      Gated on `sites.view`. `status` moves `deploying` → `running` once every replica of the current
-    release is ready.
+    release is ready. A deleted app answers `404` with the code `CONTAINER_DELETED` to a caller who may
+    read that account; anything else is `NOT_FOUND`.
 
     Args:
         app_id (UUID):
@@ -126,7 +128,8 @@ async def asyncio_detailed(
     """One container app, with its readiness read from the cluster.
 
      Gated on `sites.view`. `status` moves `deploying` → `running` once every replica of the current
-    release is ready.
+    release is ready. A deleted app answers `404` with the code `CONTAINER_DELETED` to a caller who may
+    read that account; anything else is `NOT_FOUND`.
 
     Args:
         app_id (UUID):
@@ -156,7 +159,8 @@ async def asyncio(
     """One container app, with its readiness read from the cluster.
 
      Gated on `sites.view`. `status` moves `deploying` → `running` once every replica of the current
-    release is ready.
+    release is ready. A deleted app answers `404` with the code `CONTAINER_DELETED` to a caller who may
+    read that account; anything else is `NOT_FOUND`.
 
     Args:
         app_id (UUID):

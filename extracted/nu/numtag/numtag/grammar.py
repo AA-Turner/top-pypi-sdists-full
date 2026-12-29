@@ -39,6 +39,7 @@ _ZERO = re.compile(r"[-\u2212]?0(?:[.,]0+)?")
 ONE = Rational("1")
 HALF = Rational("1", "2")
 LESS_A_QUARTER = Rational("1", "4", True)
+A_QUARTER = Rational("1", "4")
 # The power of ten of "mil" and "thousand": the only scale whose cardinal
 # counts a larger scale noun ("mil milhões", "mil biliões", "a thousand million").
 THOUSAND = 3
@@ -165,6 +166,8 @@ class Count:
     half_top: int = 0
     # The word for one to nine that a joiner puts after the thousands: "2" in "mil e dois".
     joined_unit: str = ""
+    # The count ends in a half with its article ("två och en halv"), so a singular noun takes it.
+    article_half: bool = False
     parts: Pieces = field(default=(), compare=False)
 
 
@@ -543,16 +546,16 @@ class Grammar:
                 and (other := re.fullmatch(rf"([0-9]+){re.escape(mark)}([0-9]{{1,2}})", text)):
             return end, Rational.from_decimal(other[1], other[2]), True
         if not match:
-            # where the comma marks decimals, a point that cannot group digits
-            # marks them: "1.5", "3.14159", "0.500". A time of day also takes
-            # the point, so an hour and minutes ("14.30") read no number.
-            # Spanish reads them as a decimal, and so does any locale for an
-            # hour of "0" ("0.25") and before a scale word ("1.25 Millionen"),
-            # unless a clock word stands beside them.
+            # Where the comma marks decimals, a point that cannot group digits marks them: "1.5", "3.14159", "0.500".
+            # An hour and minutes with a point ("14.30") are a time and read no number.
+            # They are an amount with their own sign or a percent phrase: "um 1.25 %".
+            # With no clock word beside them, they are one in Spanish, with an hour of "0" ("0.25") and before a scale
+            # word ("1.25 Millionen").
             point = re.fullmatch(r"(0|[1-9][0-9]*)\.([0-9]+)", text) if self.lex.decimal_mark != "." else None
             if point is None or (re.fullmatch(r"[1-9][0-9]{0,2}", point[1]) and len(point[2]) == 3):
                 return None
-            if re.fullmatch(r"(?:1?[0-9]|2[0-3])\.[0-5][0-9]|24\.00", text):
+            amount = token.sign or any(self._is_phrase(end, p) for p in self.lex.percent_phrases)
+            if not amount and re.fullmatch(r"(?:1?[0-9]|2[0-3])\.[0-5][0-9]|24\.00", text):
                 clocked = (i > 0 and self.tokens[i - 1].norm in self.lex.clock_before) \
                     or (end < len(self.tokens) and self.tokens[end].norm in self.lex.clock_after)
                 value = Rational.from_decimal(point[1], point[2])
@@ -1077,7 +1080,9 @@ class Grammar:
             # "two and a half million", "zweieinhalb Millionen", "iki buçuk milyon"
             if value != "0":
                 found += [Count(e, Rational(value) + self._half_of(Rational(value), end), needs_multiplier=True,
-                                parts=whole + half) for half, e in self._halves_after(end)]
+                                article_half=self._has_article(half), parts=whole + half) for half, e in self._halves_after(end)]
+            found += [Count(e, Rational(value) + A_QUARTER, needs_multiplier=True, parts=whole + part)
+                      for part, e in self._phrases_at(end, self.lex.and_a_quarter, Role.COUNT, A_QUARTER)]
         found += [count(end, Rational(value), needs_multiplier=True) for end, value in self._bound_units(i)]
         # "δυόμισι": a unit and a half in one word; "साढ़े तीन": a prefix addend and a number
         found += [count(i + 1, Rational(e.value) + HALF) for e in self._readings(i, "unit_and_half")]
@@ -1094,11 +1099,17 @@ class Grammar:
             # "2 and a half million": digits before the half, as words are
             if not decimal and not value.is_zero():
                 whole = _piece(Role.COUNT, i, end, value)
+                found += [Count(e, value + A_QUARTER, needs_multiplier=True, parts=whole + part)
+                          for part, e in self._phrases_at(end, self.lex.and_a_quarter, Role.COUNT, A_QUARTER)]
                 # only a half after a joiner or a word that adds a half ("2 buçuk milyon"): a year before "полмиллиона" is
                 # its own number
-                found += [Count(e, value + HALF, needs_multiplier=True, parts=whole + half)
-                          for half, e in [h for h in self._halves_after(end) if h[0][0][0] == Role.JOINER]
-                          + self._phrases_at(end, self.lex.and_a_half, Role.HALF, HALF)]
+                # "100.000 och en halv miljon" is two numbers
+                found += [Count(e, value + HALF, needs_multiplier=True, parts=whole + half,
+                                article_half=len(_whole(value)) <= 3 and self._has_article(half))
+                          for half, e in [h for h in self._halves_after(end) if h[0][0][0] == Role.JOINER
+                                          # id "2 setengah juta", but "2003 setengah juta" is a year and 500000
+                                          or self.lex.joiner_before_half == Joiner.NEVER and len(_whole(value)) <= 3]
+                          + self._fixed_halves(end)]
             # a counted hundred noun takes digits below a thousand as it takes
             # a word count: "3 מאות" is 300, as "שלוש מאות" is; digits glued
             # to the scale word before them continue its number: "7千6百"
@@ -1242,7 +1253,7 @@ class Grammar:
                     if count.explicit and dual:
                         continue
                     value = Rational(dual) if dual else count.value
-                    if not self._agrees(noun, plural, value, words=not self.tokens[i].is_digits):
+                    if not count.article_half and not self._agrees(noun, plural, value, words=not self.tokens[i].is_digits):
                         continue
                     # "five hundred thousand and two million" is two numbers, because English has "billion".
                     # It is one where the noun takes no such unit alone: "um milhões", or a singular in ar, where the
@@ -1349,11 +1360,18 @@ class Grammar:
         """The part and end of each of ``phrases`` at ``i``: one part of ``value``."""
         return [(_piece(role, i, i + len(phrase), value), i + len(phrase)) for phrase in phrases if self._is_phrase(i, phrase)]
 
+    def _fixed_halves(self, i: int) -> list[tuple[Pieces, int]]:
+        """Parts and end of "einhalb", "ar pusi", "su puse" at ``i``."""
+        limit = self.lex.and_a_half_digit_limit
+        if limit and self.tokens[i - 1].is_digits and not 0 < len(self.tokens[i - 1].norm.lstrip("-−0")) <= limit:
+            return []  # nor does 0 take a half: sr "2:0 и по правилу"
+        return self._phrases_at(i, self.lex.and_a_half, Role.HALF, HALF)
+
     def _halves_after(self, i: int) -> list[tuple[Pieces, int]]:
         """Parts and end of "e meia", "and a half", "einhalb", "ar pusi" and a
         bound half ("buçuk") at ``i``."""
         alone = _piece(Role.HALF, i, i + 1, HALF)
-        found = self._phrases_at(i, self.lex.and_a_half, Role.HALF, HALF)
+        found = self._fixed_halves(i)
         for j in self._after_joiner(i, self.lex.joiner_before_half):
             k = j + 1 if self._is_word(j, self.lex.articles) else j
             # "hundrede og en halv": an article at the end of the whole belongs to the half
@@ -1366,6 +1384,10 @@ class Grammar:
                       for _ in self._readings(k, "half")[:1]]
         return found + [(alone, i + 1) for half in self._readings(i, "half") if half.bound][:1]
 
+    def _has_article(self, half: Pieces) -> bool:
+        """The half has its article: sv "två och en halv miljon" keeps the singular noun of "en halv miljon"."""
+        return self._is_word(half[-1][1], self.lex.articles)
+
     def _half_of(self, count: Rational, end: int) -> Rational:
         """The half after a count below a thousand that ends at ``end``. Where the last word takes the next lower
         place, it is half of the last place word: vi "một trăm rưỡi" is 150 and "hai chục rưỡi" is 25."""
@@ -1376,10 +1398,20 @@ class Grammar:
                 return Rational("50")
         return HALF
 
+    def _after_counted_unit(self, i: int) -> bool:
+        """A count and a unit of ``units_before_half`` stand before ``i``: vi "hai tháng" before "rưỡi". A cued word
+        counts where its cue or a joiner makes it a number: vi "năm tuần", "một trăm lẻ năm ngày"."""
+        if i < 2 or not self._is_word(i - 1, self.lex.units_before_half):
+            return False
+        count, entries = self.tokens[i - 2], self._readings(i - 2, "unit")
+        if any(e.cued for e in entries) and not self._is_word(i - 3, self.lex.joiners):
+            return self.lex.cue(entries, self.tokens[i - 3] if i > 2 else None, self.tokens[i - 1]) == "number"
+        return count.is_digits or any(e.role != "half" for e in self.lex.readings.get(count.norm, ()))
+
     def _lone_half(self, i: int) -> tuple[Pieces, int] | None:
         """Parts and end of "e meia" / "and a half" / "einhalb" at ``i`` when
         no number word follows."""
-        for parts, end in self._phrases_at(i, self.lex.and_a_half, Role.HALF, HALF):
+        for parts, end in self._fixed_halves(i):
             if not self.starts_number(end):
                 return parts, end
         for parts, end in self._halves_after(i):
@@ -1815,6 +1847,11 @@ class Grammar:
                     continue
                 if ordinal_after_article:
                     continue
+                # nl "de drie derde landen": as many parts as the whole has count things, but for "drie derde van het land"
+                if self.lex.whole_fraction_before and entry.invariant and numerator == entry.value \
+                        and self._readings(end, "ordinal") and not self._ends_part(end + 1) \
+                        and not self._is_word(end + 1, self.lex.whole_fraction_before):
+                    continue
                 # "fünf Halbe" is 5/2; in "drei halbe Brote" the half is an adjective
                 adjective = entry.plural and entry.ambiguous and self._readings(end, "half")
                 if adjective and (self.tokens[i].glued or not self._half_is_part(end)):
@@ -2214,7 +2251,7 @@ class Grammar:
     def half_numbers(self, i: int) -> list[Parse]:
         """"meia dúzia" and "meia dúzia de milhar", "dúzia e meia", and a
         half alone."""
-        halves = [half for half in self._readings(i, "half") if not half.bound]
+        halves = [half for half in self._readings(i, "half") if not half.bound or self._after_counted_unit(i)]
         half_part = _piece(Role.HALF, i, i + 1, HALF)
         clock = self.lex.clock_half and self.starts_number(i + 1)
         found = [] if clock else [Parse(i + 1, HALF, ambiguous=half.ambiguous, parts=half_part) for half in halves]
@@ -2379,10 +2416,7 @@ class Grammar:
             elif entry.standalone and self.tokens[j].gap != "-":
                 continue  # "dix premiers" is 10 and 1st, never 11th
             elif self.lex.ordinal_style == "last_word" \
-                    and (_room_for(prefix, value) or (teens and _teen(value))) \
-                    and (self.lex.ten_joins_unit_ordinal
-                         or not (len(value) == 1 and prefix.numerator.endswith("10"))):
-                # a unit ordinal joins no "ten": "ten third" is 10 and 3rd
+                    and (self._takes_ordinal(prefix, value) or (teens and _teen(value))):
                 found.append(Parse(end, prefix + Rational(value), Kind.ORDINAL,
                                    parts=_add_count(before, j, end, Rational(value))))
             elif self.lex.ordinal_style == "first_word" and _whole(prefix).endswith("00") \
@@ -2396,10 +2430,16 @@ class Grammar:
                                   ambiguous=rest.ambiguous or single and rest.end == end)
                           for rest in self._ordinal_rest(end, Rational(value), entry.ambiguous,
                                                          _piece(Role.COUNT, j, end, Rational(value)))]
-            elif self.lex.ordinal_style == "tail_words" and _room_for(prefix, value):
+            elif self.lex.ordinal_style == "tail_words" and self._takes_ordinal(prefix, value):
                 found += self._ordinal_rest(end, prefix + Rational(value), False,
                                             _add_count(before, j, end, Rational(value)))
         return found
+
+    def _takes_ordinal(self, count: Rational, value: str) -> bool:
+        """An ordinal word adds to ``count``. Where the teen ordinals are words of their own, a unit ordinal
+        joins no "ten": "ten third" is 10 and 3rd."""
+        return _room_for(count, value) and (self.lex.ten_joins_unit_ordinal
+                                            or not (len(value) == 1 and count.numerator.endswith("10")))
 
     def _ordinal_rest(self, j: int, value: Rational, ambiguous: bool, parts: Pieces) -> list[Parse]:
         """The parse so far, and in "every_word" and "tail_words" style each
@@ -2418,7 +2458,7 @@ class Grammar:
                           for ten in self._readings(k, "ten") if _round_ten(ten.value)]
         if self.lex.ordinal_style in ("every_word", "tail_words"):
             for entry in self._readings(j, "ordinal"):
-                if _room_for(value, entry.value):
+                if self._takes_ordinal(value, entry.value):
                     found += self._ordinal_rest(j + 1, value + Rational(entry.value), False,
                                                 _add_count(parts, j, j + 1, Rational(entry.value)))
         if self.lex.scale_ordinal_after_count and self.lex.ordinal_style == "every_word":
@@ -2551,7 +2591,9 @@ class Grammar:
             # it also splits where the number after it reaches past the
             # longest reading: "cem e um milhão" is no number, so "entre cem
             # e um milhão" is 100 and 1000000, not 101 and a bare "milhão"
-            if inner and k != default and not any(p.end > default for p in right):
+            # "mellem hundrede og en halv million" is 100 and 500000: the half with its article starts the second number
+            half = self._is_word(k + 1, self.lex.articles) and bool(self._readings(k + 2, "half"))
+            if inner and k != default and not any(p.end > default or half and k + 3 < p.end == default for p in right):
                 continue
             left = [p for p in self.prefix(k)._numbers(i) if p.end == k]
             if not (left and right):

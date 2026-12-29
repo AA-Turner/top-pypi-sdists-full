@@ -97,7 +97,9 @@ def sync_detailed(
     organisation (403 `ndaRequired`). One open offer per organisation per listing (409
     `offerAlreadyOpen`). `amount_minor` is a positive integer in the listing's currency — a float is
     refused. `valid_days` 1-30, default 7; an expiry timer marks the offer expired when it lapses.
-    Audited as `marketplace.offer.made`. No money moves.
+    Audited as `marketplace.offer.made`. No money moves. New business here has moved to Zinn Hub®: `422`
+    with detail code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`,
+    with no address, for a branded reseller's client).
 
     Args:
         listing_id (UUID):
@@ -135,7 +137,9 @@ def sync(
     organisation (403 `ndaRequired`). One open offer per organisation per listing (409
     `offerAlreadyOpen`). `amount_minor` is a positive integer in the listing's currency — a float is
     refused. `valid_days` 1-30, default 7; an expiry timer marks the offer expired when it lapses.
-    Audited as `marketplace.offer.made`. No money moves.
+    Audited as `marketplace.offer.made`. No money moves. New business here has moved to Zinn Hub®: `422`
+    with detail code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`,
+    with no address, for a branded reseller's client).
 
     Args:
         listing_id (UUID):
@@ -168,7 +172,9 @@ async def asyncio_detailed(
     organisation (403 `ndaRequired`). One open offer per organisation per listing (409
     `offerAlreadyOpen`). `amount_minor` is a positive integer in the listing's currency — a float is
     refused. `valid_days` 1-30, default 7; an expiry timer marks the offer expired when it lapses.
-    Audited as `marketplace.offer.made`. No money moves.
+    Audited as `marketplace.offer.made`. No money moves. New business here has moved to Zinn Hub®: `422`
+    with detail code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`,
+    with no address, for a branded reseller's client).
 
     Args:
         listing_id (UUID):
@@ -204,7 +210,9 @@ async def asyncio(
     organisation (403 `ndaRequired`). One open offer per organisation per listing (409
     `offerAlreadyOpen`). `amount_minor` is a positive integer in the listing's currency — a float is
     refused. `valid_days` 1-30, default 7; an expiry timer marks the offer expired when it lapses.
-    Audited as `marketplace.offer.made`. No money moves.
+    Audited as `marketplace.offer.made`. No money moves. New business here has moved to Zinn Hub®: `422`
+    with detail code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`,
+    with no address, for a branded reseller's client).
 
     Args:
         listing_id (UUID):

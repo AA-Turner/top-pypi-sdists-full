@@ -901,7 +901,7 @@ class BillingUpdateCustomize(BaseModel):
         return m
 
 
-BillingUpdateIssueMethod = Literal[
+BillingUpdateInvoiceModeIssueMethod = Literal[
     "draft",
     "finalize",
     "send",
@@ -929,7 +929,7 @@ class BillingUpdateInvoiceModeTypedDict(TypedDict):
     r"""Deprecated: use the top-level enable_plan on attach, billing.update and set_plans. If true, enables the plan before the invoice is paid: once a draft is finalized, now when the invoice is issued straight away, or before a future starts_at."""
     finalize: NotRequired[bool]
     r"""Deprecated: use issue_method. true sends the invoice (issue_method: send), false keeps it as a draft (issue_method: draft). Defaults to true. Ignored when issue_method is set. Like issue_method, rejected on a request that creates no invoice now."""
-    issue_method: NotRequired[BillingUpdateIssueMethod]
+    issue_method: NotRequired[BillingUpdateInvoiceModeIssueMethod]
     r"""How far the invoice created now advances. draft leaves it editable for manual review. finalize opens it without Stripe emailing, reminding or charging (auto_advance off), for invoices collected outside Stripe. send opens it and lets Stripe email it. Defaults to send. Requires enabled: true. Only applies to an invoice the request creates right away ($0 and credit invoices included): a request that invoices nothing now, such as a future starts_at or an end-of-cycle change, rejects it. Renewal invoices follow the customer's config.renewal_issue_method."""
     invoice_template_id: NotRequired[str]
     r"""ID of an invoice template (configured in billing settings) whose footer (e.g. bank details) is applied to the invoice."""
@@ -961,7 +961,7 @@ class BillingUpdateInvoiceMode(BaseModel):
     ] = None
     r"""Deprecated: use issue_method. true sends the invoice (issue_method: send), false keeps it as a draft (issue_method: draft). Defaults to true. Ignored when issue_method is set. Like issue_method, rejected on a request that creates no invoice now."""
 
-    issue_method: Optional[BillingUpdateIssueMethod] = None
+    issue_method: Optional[BillingUpdateInvoiceModeIssueMethod] = None
     r"""How far the invoice created now advances. draft leaves it editable for manual review. finalize opens it without Stripe emailing, reminding or charging (auto_advance off), for invoices collected outside Stripe. send opens it and lets Stripe email it. Defaults to send. Requires enabled: true. Only applies to an invoice the request creates right away ($0 and credit invoices included): a request that invoices nothing now, such as a future starts_at or an end-of-cycle change, rejects it. Renewal invoices follow the customer's config.renewal_issue_method."""
 
     invoice_template_id: Optional[str] = None
@@ -985,6 +985,61 @@ class BillingUpdateInvoiceMode(BaseModel):
                 "payment_method_types",
             ]
         )
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+BillingUpdateMarketplaceModeIssueMethod = Literal[
+    "send",
+    "draft",
+]
+r"""Send releases the offer so the buyer can accept it immediately; draft leaves it in draft. Defaults to send."""
+
+
+class BillingUpdateMarketplaceModeTypedDict(TypedDict):
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
+
+    marketplace: Literal["aws"]
+    r"""The marketplace that issues the private offer."""
+    issue_method: NotRequired[BillingUpdateMarketplaceModeIssueMethod]
+    r"""Send releases the offer so the buyer can accept it immediately; draft leaves it in draft. Defaults to send."""
+    expires_in_days: NotRequired[int]
+    r"""How many days the buyer has to accept the offer. Defaults to the organization's default net terms, or 30."""
+    auto_renew: NotRequired[bool]
+    r"""Whether the offer renews automatically. Defaults to true; false omits the RenewalTerm so the agreement doesn't auto-renew."""
+
+
+class BillingUpdateMarketplaceMode(BaseModel):
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
+
+    marketplace: Annotated[
+        Annotated[Literal["aws"], AfterValidator(validate_const("aws"))],
+        pydantic.Field(alias="marketplace"),
+    ] = "aws"
+    r"""The marketplace that issues the private offer."""
+
+    issue_method: Optional[BillingUpdateMarketplaceModeIssueMethod] = "send"
+    r"""Send releases the offer so the buyer can accept it immediately; draft leaves it in draft. Defaults to send."""
+
+    expires_in_days: Optional[int] = None
+    r"""How many days the buyer has to accept the offer. Defaults to the organization's default net terms, or 30."""
+
+    auto_renew: Optional[bool] = None
+    r"""Whether the offer renews automatically. Defaults to true; false omits the RenewalTerm so the agreement doesn't auto-renew."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["issue_method", "expires_in_days", "auto_renew"])
         serialized = handler(self)
         m = {}
 
@@ -1623,6 +1678,8 @@ class UpdateSubscriptionParamsTypedDict(TypedDict):
     r"""Customize the plan to attach. Can override the price, items, licenses, free trial, or a combination."""
     invoice_mode: NotRequired[BillingUpdateInvoiceModeTypedDict]
     r"""Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately. This uses Stripe's send_invoice collection method."""
+    marketplace_mode: NotRequired[BillingUpdateMarketplaceModeTypedDict]
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
     enable_plan: NotRequired[BillingUpdateEnablePlan]
     r"""When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags."""
     proration_behavior: NotRequired[BillingUpdateProrationBehavior]
@@ -1692,6 +1749,9 @@ class UpdateSubscriptionParams(BaseModel):
 
     invoice_mode: Optional[BillingUpdateInvoiceMode] = None
     r"""Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately. This uses Stripe's send_invoice collection method."""
+
+    marketplace_mode: Optional[BillingUpdateMarketplaceMode] = None
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
 
     enable_plan: Optional[BillingUpdateEnablePlan] = None
     r"""When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags."""
@@ -1765,6 +1825,7 @@ class UpdateSubscriptionParams(BaseModel):
                 "bill_upfront",
                 "customize",
                 "invoice_mode",
+                "marketplace_mode",
                 "enable_plan",
                 "proration_behavior",
                 "redirect_mode",
@@ -1904,6 +1965,79 @@ class BillingUpdateRequiredAction(BaseModel):
     r"""A human-readable explanation of why this action is required."""
 
 
+BillingUpdateStatus = Union[
+    Literal[
+        "creating",
+        "draft",
+        "sent",
+        "failed",
+    ],
+    UnrecognizedStr,
+]
+r"""The status of the marketplace private offer."""
+
+
+class BillingUpdateMarketplaceOfferTypedDict(TypedDict):
+    r"""The marketplace private offer created for this request. Only present for marketplace billing."""
+
+    status: BillingUpdateStatus
+    r"""The status of the marketplace private offer."""
+    marketplace: Literal["aws"]
+    r"""The marketplace that holds the private offer."""
+    offer_id: NotRequired[Nullable[str]]
+    r"""The marketplace private offer ID, or null while it is still being created."""
+    failure_reason: NotRequired[str]
+    r"""Why the marketplace private offer failed, when status is failed."""
+
+
+class BillingUpdateMarketplaceOffer(BaseModel):
+    r"""The marketplace private offer created for this request. Only present for marketplace billing."""
+
+    status: BillingUpdateStatus
+    r"""The status of the marketplace private offer."""
+
+    marketplace: Annotated[
+        Annotated[Literal["aws"], AfterValidator(validate_const("aws"))],
+        pydantic.Field(alias="marketplace"),
+    ] = "aws"
+    r"""The marketplace that holds the private offer."""
+
+    offer_id: OptionalNullable[str] = None
+    r"""The marketplace private offer ID, or null while it is still being created."""
+
+    failure_reason: Optional[str] = None
+    r"""Why the marketplace private offer failed, when status is failed."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["offer_id", "failure_reason"])
+        nullable_fields = set(["offer_id"])
+        null_default_fields = set(["offer_id"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
 class BillingUpdateResponseTypedDict(TypedDict):
     r"""OK"""
 
@@ -1923,6 +2057,8 @@ class BillingUpdateResponseTypedDict(TypedDict):
     r"""Only returned when redirect_mode is 'elements': Autumn's publishable key to load Stripe.js with when stripe_account_id is set. Null when your own Stripe secret key owns the session, or for Autumn platform orgs; the Stripe Elements guide lists which key to use then."""
     required_action: NotRequired[BillingUpdateRequiredActionTypedDict]
     r"""Details about any action required to complete the payment. Present when the payment could not be processed automatically."""
+    marketplace_offer: NotRequired[BillingUpdateMarketplaceOfferTypedDict]
+    r"""The marketplace private offer created for this request. Only present for marketplace billing."""
 
 
 class BillingUpdateResponse(BaseModel):
@@ -1952,6 +2088,9 @@ class BillingUpdateResponse(BaseModel):
     required_action: Optional[BillingUpdateRequiredAction] = None
     r"""Details about any action required to complete the payment. Present when the payment could not be processed automatically."""
 
+    marketplace_offer: Optional[BillingUpdateMarketplaceOffer] = None
+    r"""The marketplace private offer created for this request. Only present for marketplace billing."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -1963,6 +2102,7 @@ class BillingUpdateResponse(BaseModel):
                 "stripe_account_id",
                 "stripe_publishable_key",
                 "required_action",
+                "marketplace_offer",
             ]
         )
         nullable_fields = set(
@@ -2005,5 +2145,13 @@ except NameError:
     pass
 try:
     BillingUpdateCreditSchemaUpsertLicense1.model_rebuild()
+except NameError:
+    pass
+try:
+    BillingUpdateMarketplaceMode.model_rebuild()
+except NameError:
+    pass
+try:
+    BillingUpdateMarketplaceOffer.model_rebuild()
 except NameError:
     pass

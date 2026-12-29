@@ -16,8 +16,8 @@ Moved from skills/github-ship-watch/scripts/gh_call.py, as it was, into shipmill
 (spec 148, S-148-4), and from there into forge, as it was (spec 166, F-6), its patterns into
 `forge.gh_output` (F-9). The skill's file keeps the guard and a shim, and so does
 shipmill.scripts.gh_call, which is this module: a skill script that loads it by its path,
-registered as `shipmill_gh_call`, gets this module's names as the same objects, and the package
-reaches it through shipmill.gh_call, so the rule and its tests live in one place.
+gets this module's names as the same objects, and the package reaches it through
+`forge.call`, so the rule and its tests live in one place.
 docs/retry-policy.md (D-174) is the policy its retries and waits follow.
 """
 
@@ -322,17 +322,19 @@ def run(
     runs once more; a longer wait, or a second refusal, ends its stderr naming the wait.
     `execute` stands in for spawn (a test, a caller's own runner), else the one `executing`
     placed; `pause` waits, else the one `executing` placed, the real sleep outside it; `clock`
-    is the epoch time. Spec 155: a gh call with neither execute goes to shipmill.gh_call.run,
-    which passes the host's state folder to `forge.call` (F-5), which runs it through spec 114's
-    budget once, its ledger line naming caller when given; these rules are for a caller's own
-    runner"""
+    is the epoch time. Spec 155: a gh call with neither execute goes to `forge.call` with the
+    host's budget folder (F-5), which runs it through spec 114's budget once, its ledger line
+    naming caller when given; these rules are for a caller's own runner"""
     words = list(cmd)
     pause = _Place.pause if pause is None else pause
     if execute is None and _Place.execute is None and words and is_gh(words[0]):
-        from shipmill import gh_call as package  # here: shipmill.gh_call imports this module (ALLOWED)
+        from shipmill.forge.call_ledger import host_records  # here: both import this module
+        from shipmill.forge.call_path import call
 
         where = None if cwd is None else Path(cwd)
-        return package.run(words, where, env, stdin, timeout, pause=pause, caller=caller)
+        return call(
+            words, where, env, stdin, timeout, None, pause, caller=caller, folder=lambda e: host_records(e, Path.home())
+        )
     once: Execute = execute or _Place.execute or (lambda c: spawn(c, cwd, env, stdin, timeout))
     proc = once(words)
     wait = limit_wait(words, proc, clock())

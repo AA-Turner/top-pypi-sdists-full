@@ -27,7 +27,7 @@ from shipmill.policy import legacy
 from shipmill.policy.autonomy import AutonomyPolicy
 from shipmill.policy.refused_key import KeyCode, RefusedKey
 from shipmill.policy.sandbox import SandboxConfig
-from shipmill.policy.table import CONFIG_PATH, Table, raw
+from shipmill.policy.table import CONFIG_PATH, LooseTable, Table, raw
 
 _MAX_HOURS = 7 * 24  # a week
 _PRUNE_HOURS = 6  # the gate's prune runs this often by default (spec 045, D-56)
@@ -633,7 +633,10 @@ class ProductConfig:
         if "product" not in raw:
             return None
         top = Table(raw, where)
-        app_id = AgentsConfig.parse(top.table("agents")).app_id if "agents" in raw else None
+        app_id = None
+        if "agents" in raw:  # its undeclared keys are read past, as `judged` reads them
+            agents = top.table("agents")
+            app_id = read_agents(LooseTable(agents.raw, agents.where, [])).app_id
         return cls.read(top, app_id)
 
     def refuse_outside(self, repo: str, origin: str | None, what: str) -> None:
@@ -737,3 +740,15 @@ def checked(
         return agents
 
     return read
+
+
+def identity_choices(repo: str) -> list[str]:
+    """S-082-4, S-082-10: the three choices of whom agents write as, and the setup that records
+    one; the setup line names owner/name, a placeholder where the repo has none"""
+    command = cli_command()  # #236: the form the person can run, as every hint names it
+    slug = repo if is_plain_repo(repo) else "<owner/name>"
+    return [
+        f"choose whom agents write as here, in [agents] of {CONFIG_PATH}: the App (app_id = <id>, from "
+        f'`{command} app-create`), your own login (identity = "host"), or nobody (identity = "none")',
+        f"or let setup ask once and record it: /shipmill:shipmill-setup {slug}",
+    ]

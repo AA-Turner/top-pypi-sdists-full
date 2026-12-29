@@ -4,19 +4,19 @@ from pathlib import Path
 import pytest
 
 from shipmill import UVX, cli_command
-from shipmill.cli import main
 from shipmill.config import config_path
-from shipmill.doctor import doctor
+from shipmill.domain.errors import ShipmillError
 from shipmill.domain.release.changelog import fragment_entries
-from shipmill.errors import ReleaseError
 from shipmill.host.git import Git
-from shipmill.init import init
 from shipmill.policy import Lane, Policy, Style
+from shipmill.policy.roadmap import RoadmapConfig
 from shipmill.policy.upgrade_catalogue import FRAGMENTS_README
-from shipmill.roadmap import RoadmapConfig
 
 from .conftest import Repo
+from .connecting import init, main
+from .doctoring import doctor
 from .moved_commands import ran, text
+from .release_commands import release as released
 
 CI = """\
 name: CI
@@ -66,7 +66,7 @@ def test_init_writes_a_policy_doctor_accepts(repo: Repo) -> None:
     assert "      actions: read #" in prepare_job
     checks = {c.name: c.status for c in doctor(repo.root)}
     assert checks["policy"] == checks["workflow"] == checks["ci"] == checks["changelog"] == "PASS"
-    with pytest.raises(ReleaseError, match="shipmill.toml, .github/workflows/release.yml exist; pass --force"):
+    with pytest.raises(ShipmillError, match="shipmill.toml, .github/workflows/release.yml exist; pass --force"):
         init(repo.root, "ci.yml", force=False)
 
 
@@ -97,7 +97,7 @@ def test_s013_13_init_writes_fragments_unless_told_not_to_and_doctor_passes(
     checks = {c.name: c.status for c in doctor(repo.root)}
     assert "FAIL" not in checks.values(), checks
     assert checks["policy"] == checks["workflow"] == checks["ci"] == checks["changelog"] == "PASS"
-    assert main(["--repo", str(repo.root), "plan", "--event", "workflow_dispatch"]) == 0
+    assert released(repo, "plan", "--event", "workflow_dispatch").code == 0
 
 
 def test_s013_13_init_keeps_a_fragments_readme_already_there(repo: Repo) -> None:
@@ -121,7 +121,7 @@ def test_the_policy_loads_from_its_file(repo: Repo) -> None:
     assert repo.policy_file == ".github/shipmill.toml"
     assert repo.policy.name == "demo"
     (repo.root / ".github" / "shipmill.toml").unlink()
-    with pytest.raises(ReleaseError, match="^no release policy at .*shipmill.toml$"):
+    with pytest.raises(ShipmillError, match="^no release policy at .*shipmill.toml$"):
         config_path(repo.root)
 
 
@@ -387,46 +387,15 @@ def test_doctor_fails_a_local_uv_source(repo: Repo) -> None:
     assert check.status == "FAIL" and check.detail.endswith(": lib, pkg")
 
 
-def test_cli_plan_and_prepare(repo: Repo, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_plan_and_prepare(repo: Repo, tmp_path: Path) -> None:
     repo.merge(1, "Added", "Feature A")
     out = tmp_path / "out"
-    code = main(
-        [
-            "--repo",
-            str(repo.root),
-            "plan",
-            "--event",
-            "workflow_dispatch",
-            "--lane",
-            "rc",
-            "--now",
-            "2026-10-06T08:00:00+00:00",
-            "--github-output",
-            str(out),
-        ],
-        repo.github,
-    )
-    assert code == 0
-    decision = json.loads(capsys.readouterr().out)
+    argv = ("--event", "workflow_dispatch", "--lane", "rc", "--now", "2026-10-06T08:00:00+00:00")
+    decision = json.loads(text(released(repo, "plan", *argv, "--github-output", str(out))))
     assert (decision["action"], decision["version"]) == ("release", "1.1.0rc1")
     assert "version=1.1.0rc1\n" in out.read_text(encoding="utf-8")
-    code = main(
-        [
-            "--repo",
-            str(repo.root),
-            "prepare",
-            "--lane",
-            "rc",
-            "--version",
-            "1.1.0rc1",
-            "--base",
-            decision["base"],
-            "--date",
-            "2026-10-06",
-        ]
-    )
-    assert code == 0
-    assert "stamped pyproject.toml" in capsys.readouterr().out
+    stamp = ("--lane", "rc", "--version", "1.1.0rc1", "--base", decision["base"], "--date", "2026-10-06")
+    assert "stamped pyproject.toml\n" in text(released(repo, "prepare", *stamp))
     assert 'version = "1.1.0rc1"' in repo.read("pyproject.toml")
 
 
@@ -520,21 +489,14 @@ def test_doctor_694_warns_when_githubs_default_branch_is_not_the_policys(repo: R
     assert check() is None  # no branch in the config: nothing to compare
 
 
-def test_doctor_warns_the_roadmap_is_deprecated_and_names_agents_wip(repo: Repo) -> None:
-    """D-32 (#377): a config with [roadmap] still loads, with a WARN naming [agents] wip"""
-    assert "roadmap" not in {c.name for c in doctor(repo.root)}
+def test_s175_24_doctor_refuses_the_roadmap_in_one_row_and_a_key_the_config_never_had_fails_the_policy(
+    repo: Repo,
+) -> None:
     repo.write(repo.policy_file, repo.read(repo.policy_file) + "\n[roadmap]\nwip = 3\n")
     checks = {c.name: c for c in doctor(repo.root)}
     assert checks["policy"].status == "PASS"
-    assert checks["roadmap"].status == "WARN"
-    assert checks["roadmap"].detail == (
-        "[roadmap] is deprecated (D-32) and read by nothing: the work-in-progress limit is [agents] wip;"
-        " move wip there and delete [roadmap]"
-    )
+    assert checks["refused"].status == "FAIL" and "upgrade --apply drop-roadmap" in checks["refused"].detail
     assert Policy.load(config_path(repo.root)).roadmap == RoadmapConfig(wip=3, cadence=2)
-    repo.write(repo.policy_file, repo.read(repo.policy_file).replace("wip = 3", "wip = 3\ncadence = 1\nteam = 2"))
-    checks = {c.name: c for c in doctor(repo.root)}
-    assert checks["policy"].status == "FAIL" and "[roadmap]: unknown keys ['team']" in checks["policy"].detail
 
 
 def test_init_hints_name_the_installed_form_and_the_file_the_uvx_one(

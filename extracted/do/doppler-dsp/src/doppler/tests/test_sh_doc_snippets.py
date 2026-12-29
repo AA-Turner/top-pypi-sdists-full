@@ -84,8 +84,10 @@ from doppler.tests._docs_snippet_common import (
     REPO,
     iter_fences,
     page_segments,
+    page_text,
     resolve_snippets,
 )
+from doppler.tests._repo import HANG_S
 
 pytestmark = pytest.mark.docs_snippets
 
@@ -671,12 +673,12 @@ def _check_fence(
         start_new_session=True,
     )
     try:
-        _, err_b = proc.communicate(timeout=120)
+        _, err_b = proc.communicate(timeout=HANG_S)
     except subprocess.TimeoutExpired:
         os.killpg(proc.pid, signal.SIGKILL)
         proc.wait()
         raise AssertionError(
-            f"{blockid} timed out after 120 s (process group "
+            f"{blockid} still running after {HANG_S} s (process group "
             f"killed):\n--- fence ---\n{code}"
         ) from None
     stderr = err_b.decode(errors="replace")
@@ -772,10 +774,7 @@ def test_sh_page_fences(
 
 def test_discovery_nonempty() -> None:
     total = sum(
-        len(
-            list(iter_fences(p.read_text(encoding="utf-8"), "sh|bash|console"))
-        )
-        for p in PAGES
+        len(list(iter_fences(page_text(p), "sh|bash|console"))) for p in PAGES
     )
     assert total > 50, f"only {total} shell fences found -- regex broken?"
 

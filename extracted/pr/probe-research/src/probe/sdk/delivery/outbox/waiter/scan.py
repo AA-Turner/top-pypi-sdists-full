@@ -39,6 +39,8 @@ class RunView:
     best_effort_aside: int = 0
     #: The finished run's log copies still here (`RunCount.after_finish`; counted from the folders only).
     after_finish: int = 0
+    #: Its big captured outputs still here (`RunCount.after_close`; counted from the folders only).
+    after_close: int = 0
     delivered_total: int = 0
     last_progress_at: float | None = None
     unreachable_since: float | None = None
@@ -60,7 +62,8 @@ class RunView:
 
     @property
     def to_send(self) -> int:
-        """The run's writes still to send, in line or set aside, whether anything waits for them or not."""
+        """The run's writes still to send, in line or set aside, whether anything waits for them or not. Not its big
+        captured outputs: the run already shows where each is."""
         return self.pending + self.held + self.best_effort + self.best_effort_aside
 
 
@@ -149,6 +152,7 @@ def count_run(
         view.best_effort += run.best_effort
         view.best_effort_aside += run.best_effort_aside
         view.after_finish += run.after_finish
+        view.after_close += run.after_close
     return view
 
 
@@ -163,7 +167,7 @@ def has_nothing_left(journal: Any, run_ref: str, *, min_epoch: int | None = None
     if any(read_unlanded_rows(queue.dir)[1] for queue in queues):
         return False  # logged rows only a newer release can read: they may be this run's
     return not (left.pending or left.held or left.best_effort or left.best_effort_aside or left.after_finish
-                or left.failed or left.set_aside)
+                or left.after_close or left.failed or left.set_aside)
 
 
 @dataclass

@@ -70,7 +70,7 @@ def sync_detailed(
      Share your Zinn® Deploy link or a README button carrying `ref=<code>`. When someone who came through
     it signs up and pays their first invoice, your organisation gets hosting credit on its account once
     per new customer; an invoice paid wholly with free credit earns nothing and your own organisation
-    never counts. The code is created on first read.
+    never counts. The code is created on first read. Gated on `sites.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -104,7 +104,7 @@ def sync(
      Share your Zinn® Deploy link or a README button carrying `ref=<code>`. When someone who came through
     it signs up and pays their first invoice, your organisation gets hosting credit on its account once
     per new customer; an invoice paid wholly with free credit earns nothing and your own organisation
-    never counts. The code is created on first read.
+    never counts. The code is created on first read. Gated on `sites.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -133,7 +133,7 @@ async def asyncio_detailed(
      Share your Zinn® Deploy link or a README button carrying `ref=<code>`. When someone who came through
     it signs up and pays their first invoice, your organisation gets hosting credit on its account once
     per new customer; an invoice paid wholly with free credit earns nothing and your own organisation
-    never counts. The code is created on first read.
+    never counts. The code is created on first read. Gated on `sites.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -165,7 +165,7 @@ async def asyncio(
      Share your Zinn® Deploy link or a README button carrying `ref=<code>`. When someone who came through
     it signs up and pays their first invoice, your organisation gets hosting credit on its account once
     per new customer; an invoice paid wholly with free credit earns nothing and your own organisation
-    never counts. The code is created on first read.
+    never counts. The code is created on first read. Gated on `sites.view`.
 
     Args:
         org_id (UUID | Unset):

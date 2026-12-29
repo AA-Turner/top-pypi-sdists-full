@@ -255,7 +255,8 @@ test_slot_exhaustion_is_refused (void)
 
 #else /* _WIN32 */
 
-/* Windows: a real Ctrl+C, and who hears it (doppler#4132).
+/* Windows: a real Ctrl+C, and who hears it (doppler#4132), and a console
+ * window that is closed (doppler#4134).
  *
  * A console event goes to every process on the console, and the outcome
  * under test is whether the process DIES, so each case is this program run
@@ -265,7 +266,8 @@ test_slot_exhaustion_is_refused (void)
  *
  * Sabotage: `return FALSE` always in dp_win_ctrl_handler() and every "armed
  * alone" case dies; `return TRUE` always and the signal() handlers are no
- * longer heard. */
+ * longer heard. Return from it at all on a close and "the window is closed,
+ * armed" dies, and the program that never looks is ended too soon. */
 #define WIN_DIED 0xC000013Aul
 #define WIN_LIVED(flag, heard) (0x100ul | (flag) << 4 | (heard))
 
@@ -276,7 +278,11 @@ enum win_other
   OTHER_IGNORE_BEFORE,
   OTHER_CONSOLE_BEFORE,
   OTHER_CONSOLE_AFTER,
-  OTHER_SIGNAL_AFTER
+  OTHER_SIGNAL_AFTER,
+  OTHER_ANSWERS_AFTER, /* a console handler that returns TRUE */
+  OTHER_BREAK_BEFORE,  /* signal(SIGBREAK, ...), for an event that is not */
+  OTHER_BREAK_AFTER,   /*   Ctrl+Break */
+  OTHER_NEVER_LOOKS    /* the program itself, which ignores the flag */
 };
 
 static const struct win_case
@@ -310,6 +316,20 @@ static const struct win_case
     WIN_LIVED (1, 0) },
   { "Ctrl+Break, after a signal() handler", SIGBREAK, OTHER_SIGNAL_BEFORE, 1,
     0, 1, WIN_LIVED (1, 1) },
+  { "the window is closed, nothing armed", SIGTERM, OTHER_NONE, 0, 0, 1,
+    WIN_DIED },
+  { "the window is closed, armed", SIGTERM, OTHER_NONE, 1, 0, 1,
+    WIN_LIVED (1, 0) },
+  { "the window is closed, and the program never looks", SIGTERM,
+    OTHER_NEVER_LOOKS, 1, 0, 1, WIN_DIED },
+  { "the window is closed, before a console handler that passes it on",
+    SIGTERM, OTHER_CONSOLE_AFTER, 1, 0, 1, WIN_LIVED (1, 1) },
+  { "the window is closed, before a console handler that answers", SIGTERM,
+    OTHER_ANSWERS_AFTER, 1, 0, 1, WIN_DIED },
+  { "the window is closed, after a SIGBREAK handler", SIGTERM,
+    OTHER_BREAK_BEFORE, 1, 0, 1, WIN_LIVED (1, 0) },
+  { "the window is closed, before a SIGBREAK handler", SIGTERM,
+    OTHER_BREAK_AFTER, 1, 0, 1, WIN_DIED },
 };
 #define WIN_CASES (sizeof win_cases / sizeof *win_cases)
 
@@ -330,6 +350,46 @@ win_on_event (DWORD type)
   return FALSE;
 }
 
+static BOOL WINAPI
+win_answers_event (DWORD type)
+{
+  (void)type;
+  InterlockedIncrement (&win_heard);
+  return TRUE;
+}
+
+/* The least a program that never looks must last. Windows allows it 5,000 ms
+   by default, and ended it at once when our handler returned. A lower bound
+   only: a slow machine adds to it. */
+#define WIN_HELD_MS 3000
+
+/* Longer than Windows gives a closed window's program, so that a program
+   still here after it was not ended. */
+#define WIN_CLOSE_MS 15000
+
+/* Close this program's own console window, as its X button does, and finish
+   as a program with files to close would: some time after the flag. */
+static int
+win_close_child (const struct win_case *c)
+{
+  const HWND window = GetConsoleWindow ();
+  if (!window || !PostMessageA (window, WM_CLOSE, 0, 0))
+    return 4;
+  for (int ms = 0; ms < WIN_CLOSE_MS; ms += 10)
+    {
+      if (dp_interrupted () && c->other != OTHER_NEVER_LOOKS)
+        {
+          Sleep (1000);
+          if (dp_restore_signal (c->sig) != DP_OK)
+            return 3;
+          return (int)WIN_LIVED ((unsigned long)dp_interrupted (),
+                                 (unsigned long)win_heard);
+        }
+      Sleep (10);
+    }
+  return 5;
+}
+
 static int
 win_child (const struct win_case *c)
 {
@@ -340,16 +400,24 @@ win_child (const struct win_case *c)
     signal (c->sig, win_on_signal);
   if (c->other == OTHER_IGNORE_BEFORE)
     signal (c->sig, SIG_IGN);
+  if (c->other == OTHER_BREAK_BEFORE)
+    signal (SIGBREAK, win_on_signal);
   if (c->other == OTHER_CONSOLE_BEFORE)
     SetConsoleCtrlHandler (win_on_event, TRUE);
   if (c->arm && dp_interrupt_on_signal (c->sig) != DP_OK)
     return 2;
   if (c->other == OTHER_SIGNAL_AFTER)
     signal (c->sig, win_on_signal);
+  if (c->other == OTHER_BREAK_AFTER)
+    signal (SIGBREAK, win_on_signal);
   if (c->other == OTHER_CONSOLE_AFTER)
     SetConsoleCtrlHandler (win_on_event, TRUE);
+  if (c->other == OTHER_ANSWERS_AFTER)
+    SetConsoleCtrlHandler (win_answers_event, TRUE);
   if (c->restore && dp_restore_signal (c->sig) != DP_OK)
     return 3;
+  if (c->sig == SIGTERM)
+    return win_close_child (c);
 
   /* What the case must end with. Only the flag grows after the first press:
      the CRT drops the signal() handler as it calls it. */
@@ -389,6 +457,7 @@ test_a_real_console_event (void)
       si.dwFlags              = STARTF_USESHOWWINDOW;
       si.wShowWindow          = SW_HIDE;
       snprintf (cmd, sizeof cmd, "\"%s\" %zu", exe, i);
+      const ULONGLONG t0 = GetTickCount64 ();
       if (!CreateProcessA (NULL, cmd, NULL, NULL, FALSE, CREATE_NEW_CONSOLE,
                            NULL, NULL, &si, &pi))
         {
@@ -398,12 +467,19 @@ test_a_real_console_event (void)
       if (WaitForSingleObject (pi.hProcess, 30000) != WAIT_OBJECT_0)
         TerminateProcess (pi.hProcess, 1);
       WaitForSingleObject (pi.hProcess, INFINITE);
+      const ULONGLONG ms = GetTickCount64 () - t0;
       GetExitCodeProcess (pi.hProcess, &got);
       CloseHandle (pi.hThread);
       CloseHandle (pi.hProcess);
       if (got != win_cases[i].want)
         printf ("  exit 0x%lX, expected 0x%lX\n", got, win_cases[i].want);
       DP_CHECK_MSG (got == win_cases[i].want, win_cases[i].what);
+      if (win_cases[i].other == OTHER_NEVER_LOOKS)
+        {
+          if (ms < WIN_HELD_MS)
+            printf ("  ended after %llu ms\n", ms);
+          DP_CHECK_MSG (ms >= WIN_HELD_MS, "the window was held open");
+        }
     }
 }
 

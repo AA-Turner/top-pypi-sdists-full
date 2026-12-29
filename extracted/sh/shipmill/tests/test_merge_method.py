@@ -7,12 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from shipmill.agents import AgentsConfig, MergeMethod, gh_identity_of
-from shipmill.config import CONFIG_PATH, Table
+from shipmill.domain.errors import ShipmillError
 from shipmill.domain.items.credit import Message, Messages
-from shipmill.errors import ReleaseError
 from shipmill.forge.gh_merge import with_body
-from shipmill.github import MergeMethods
+from shipmill.forge.merge_settings import MergeMethods
+from shipmill.host.checkout import gh_identity
+from shipmill.policy.agents import AgentsConfig, MergeMethod
+from shipmill.policy.table import CONFIG_PATH, Table
 
 from .conftest import POLICY, Repo
 from .test_app import REPO
@@ -50,21 +51,21 @@ def test_s072_1_merge_reads_as_squash_without_the_key_and_as_set_with_it(tmp_pat
     assert AgentsConfig.parse(agents("merge")).merge_method is MergeMethod.MERGE
     (tmp_path / CONFIG_PATH).parent.mkdir()
     (tmp_path / CONFIG_PATH).write_text(POLICY + WITH_APP, encoding="utf-8")
-    assert gh_identity_of(tmp_path).merge_method is MergeMethod.SQUASH
+    assert gh_identity(tmp_path).merge_method is MergeMethod.SQUASH
     (tmp_path / CONFIG_PATH).write_text(POLICY + WITH_APP + MERGE, encoding="utf-8")
-    assert gh_identity_of(tmp_path).merge_method is MergeMethod.MERGE
+    assert gh_identity(tmp_path).merge_method is MergeMethod.MERGE
 
 
 @pytest.mark.parametrize("value", ["rebase", "Merge", "", "squash-merge", True, 1, ["merge"]])
 def test_s072_1_any_other_merge_fails_to_load_naming_the_key_and_both_values(tmp_path: Path, value: object) -> None:
-    with pytest.raises(ReleaseError) as raised:  # cli.run prints it and exits 2
+    with pytest.raises(ShipmillError) as raised:  # cli.run prints it and exits 2
         AgentsConfig.parse(agents(value))
     message = str(raised.value)
     assert '[agents] merge must be "squash" or "merge"' in message and repr(value) in message
     (tmp_path / CONFIG_PATH).parent.mkdir()
     (tmp_path / CONFIG_PATH).write_text(POLICY + WITH_APP + 'merge = "rebase"\n', encoding="utf-8")
-    with pytest.raises(ReleaseError, match=r'\[agents\] merge must be "squash" or "merge"'):
-        gh_identity_of(tmp_path)
+    with pytest.raises(ShipmillError, match=r'\[agents\] merge must be "squash" or "merge"'):
+        gh_identity(tmp_path)
 
 
 # -- S-072-6: a method the repo doesn't allow ------------------------------------------------------
@@ -75,7 +76,7 @@ def test_s072_6_merge_under_merge_where_merge_commits_are_off_exits_2_before_any
 ) -> None:
     key = connected(repo, tmp_path, POLICY + WITH_APP + MERGE)
     reads, runner = FakeReads((CODE,), allowed=MergeMethods(squash=True, merge=False)), Runner(capsys)
-    with pytest.raises(ReleaseError) as raised:
+    with pytest.raises(ShipmillError) as raised:
         gh(repo, tmp_path, key, ["pr", "merge", "7", "--merge"], runner, merge=reads)
     message = str(raised.value)
     assert '[agents] merge = "merge"' in message and "allow_merge_commit" in message and "D-96" in message
@@ -88,7 +89,7 @@ def test_s072_6_squash_under_squash_where_squash_merges_are_off_exits_2(
 ) -> None:
     key = connected(repo, tmp_path, POLICY + WITH_APP + SQUASH)
     reads, runner = FakeReads((CODE,), allowed=MergeMethods(squash=False, merge=True)), Runner(capsys)
-    with pytest.raises(ReleaseError) as raised:
+    with pytest.raises(ShipmillError) as raised:
         gh(repo, tmp_path, key, ["pr", "merge", "7", "-s"], runner, merge=reads)
     message = str(raised.value)
     assert '[agents] merge = "squash"' in message and "allow_squash_merge" in message
@@ -115,7 +116,7 @@ def test_s072_6_any_named_method_the_repo_doesnt_allow_exits_2_naming_its_settin
 ) -> None:
     key = connected(repo, tmp_path, POLICY + config)
     runner = Runner(capsys)
-    with pytest.raises(ReleaseError, match=f"is refused: .*{names}.*D-96"):
+    with pytest.raises(ShipmillError, match=f"is refused: .*{names}.*D-96"):
         gh(repo, tmp_path, key, args, runner, merge=FakeReads((CODE,), allowed=allowed))
     assert runner.calls == []
 
@@ -162,7 +163,7 @@ def test_s072_6_the_repos_settings_parse_strictly(found: object, message: str | 
     if message is None:
         assert MergeMethods.parse(found) == MergeMethods(squash=True, merge=False)
         return
-    with pytest.raises(ReleaseError, match=message):
+    with pytest.raises(ShipmillError, match=message):
         MergeMethods.parse(found)
 
 
@@ -184,7 +185,7 @@ def test_s072_7_the_api_merge_refusal_names_the_settings_method(
 ) -> None:
     key = connected(repo, tmp_path, POLICY + config)
     runner = Runner(capsys)
-    with pytest.raises(ReleaseError) as raised:
+    with pytest.raises(ShipmillError) as raised:
         gh(repo, tmp_path, key, API_MERGE, runner, CreditReader(FakeCredit()))
     assert f"gh pr merge 7 {method}` instead" in str(raised.value)
     assert runner.calls == []
@@ -203,7 +204,7 @@ def test_s072_7_a_merge_naming_no_method_is_told_the_settings_method(
 ) -> None:
     key = connected(repo, tmp_path, POLICY + config)
     credit, runner = CreditReader(FakeCredit(reviews=[approved("octocat")])), Runner(capsys)
-    with pytest.raises(ReleaseError) as raised:
+    with pytest.raises(ShipmillError) as raised:
         gh(repo, tmp_path, key, ["pr", "merge", "7"], runner, credit)
     assert str(raised.value).endswith(add)
     assert runner.calls == []

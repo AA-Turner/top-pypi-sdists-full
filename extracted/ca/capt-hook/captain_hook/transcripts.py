@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import mmap
 import os
 import re
 import threading
@@ -35,6 +36,8 @@ if TYPE_CHECKING:
 # A session id becomes a filesystem path component via ``ensure_session``; external callers (CLI, MCP)
 # must not smuggle path separators or traversal past that trust boundary.
 INVALID_SESSION_ID = re.compile(r"[/\\]|\x00|^\.\.?$")
+PROSE_ROW = re.compile(rb'"type": ?"(?:user|text|queued_command)"')
+TOOL_RESULT = re.compile(rb'"type": ?"tool_result"')
 ROOT_TAIL_EVENTS = 256
 ROOT_EXCERPT_BYTES = 16 * 1024 * 1024
 REGISTERED_SOURCES: StampedCache[
@@ -106,7 +109,13 @@ def load_transcript(path: str | Path | None) -> Session | RemoteSession:
     from cc_transcript.query import Session
 
     from captain_hook.harness.registry import current_provider
-    from captain_hook.snapshots.client import CURRENT_CLIENT, HOOK_TAIL_BYTES, NATIVE_CLASSIFIER, EvidenceIncomplete
+    from captain_hook.snapshots.client import (
+        CURRENT_CLIENT,
+        HOOK_TAIL_BYTES,
+        NATIVE_CLASSIFIER,
+        EvidenceIncomplete,
+        claude_only_tail,
+    )
 
     if not path:
         return Session(())
@@ -122,7 +131,13 @@ def load_transcript(path: str | Path | None) -> Session | RemoteSession:
 
     tail_bytes = HOOK_TAIL_BYTES if provider in (None, "claude") else None
     try:
-        session = client.acquire(path, tail_bytes=tail_bytes)
+        try:
+            session = client.acquire(path, tail_bytes=tail_bytes)
+        except EvidenceIncomplete as exc:
+            if tail_bytes is None or not claude_only_tail(exc):
+                raise
+            tail_bytes = None
+            session = client.acquire(path, tail_bytes=None)
     except EvidenceIncomplete as exc:
         if exc.status in {"incomplete", "deadline"}:
             client.schedule_root_warm(path, NATIVE_CLASSIFIER, tail_bytes)
@@ -386,6 +401,34 @@ def root_transcript(path: str | Path, events: int) -> LazyTranscript:
         ),
         seed=True,
     )
+
+
+def rows_newest_first(path: Path) -> Iterator[bytes]:
+    with path.open("rb") as source, mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as rows:
+        end = len(rows)
+        while end > 0:
+            start = rows.rfind(b"\n", 0, end - 1) + 1
+            yield rows[start:end]
+            end = start
+
+
+def prose_newest_first(evt: BaseHookEvent) -> Iterator[TranscriptEvent]:
+    """Every prompt, queued message and assistant text of the session, newest first, however far back it sits.
+
+    A hook's own session view stops at a fixed tail of the transcript, which hours of agent traffic fill on
+    their own. This reads a Claude Code transcript backwards from its end and parses only the rows that hold
+    prose, so a caller that stops early reads no further.
+    """
+    from cc_transcript.parser import parse_events_from_bytes
+
+    from captain_hook.harness.registry import current_provider
+
+    if (path := evt.ctx.transcript_path) is None or current_provider() not in (None, "claude"):
+        yield from reversed(evt.ctx.t.events)
+        return
+    for row in rows_newest_first(path):
+        if PROSE_ROW.search(row) and not TOOL_RESULT.search(row):
+            yield from parse_events_from_bytes(row)
 
 
 def needle_forms(needle: str) -> frozenset[bytes]:

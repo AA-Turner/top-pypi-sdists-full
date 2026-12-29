@@ -23,7 +23,10 @@ class ContainerLocation:
         max_mbit (int | None): The top speed of one app's outgoing traffic there, in Mbit/s, on every plan. Null where
             there is no such ceiling.
         refused (ContainerLocationRefused): The plans this location cannot take right now, by plan code, and why:
-            `full`, `closed` (no new apps) or `too_big`. A plan that is not named can be created there.
+            `full`, `closed` (no new apps), `too_big` or `paid_only` (free apps run in Nuremberg only). A plan that is not
+            named can be created there.
+        keeps_files (bool): Whether an app that stores files (`volume`, and every ready-made app) can be created there.
+            Where this is false it is refused with `location_no_files`.
     """
 
     code: str
@@ -31,6 +34,7 @@ class ContainerLocation:
     city: str
     max_mbit: int | None
     refused: ContainerLocationRefused
+    keeps_files: bool
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -45,6 +49,8 @@ class ContainerLocation:
 
         refused = self.refused.to_dict()
 
+        keeps_files = self.keeps_files
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -54,6 +60,7 @@ class ContainerLocation:
                 "city": city,
                 "max_mbit": max_mbit,
                 "refused": refused,
+                "keeps_files": keeps_files,
             }
         )
 
@@ -79,12 +86,15 @@ class ContainerLocation:
 
         refused = ContainerLocationRefused.from_dict(d.pop("refused"))
 
+        keeps_files = d.pop("keeps_files")
+
         container_location = cls(
             code=code,
             country=country,
             city=city,
             max_mbit=max_mbit,
             refused=refused,
+            keeps_files=keeps_files,
         )
 
         container_location.additional_properties = d

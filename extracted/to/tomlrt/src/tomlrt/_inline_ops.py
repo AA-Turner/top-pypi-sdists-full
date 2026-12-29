@@ -3,7 +3,7 @@
 A top-level inline table is a single ``KVSlot`` whose value is an
 ``InlineTableValue``; mutations edit its ``items`` plus the logical dict
 view. Dotted-key entries like ``{a.b = 1}`` live in the outermost inline
-root with multi-component ``key_parts``, so lookups climb ``_parent``
+root with multi-component ``key_parts``, so lookups climb ``_host``
 before splicing.
 
 Structural layout fixes — bracket pads, comma state, EOL comments, and
@@ -12,9 +12,9 @@ trailing-comma policy — are delegated to :mod:`tomlrt._comma_ops`.
 
 from __future__ import annotations
 
-import copy
 from typing import TYPE_CHECKING
 
+from tomlrt import _container
 from tomlrt._comma_ops import (
     _value_indent,
     _value_newline,
@@ -22,7 +22,7 @@ from tomlrt._comma_ops import (
     reorder_owned,
     separator,
     splice_in,
-    splice_out,
+    splice_out_entries,
 )
 from tomlrt._format import set_comma_value_multiline
 from tomlrt._kind import _Kind
@@ -45,9 +45,9 @@ def _inline_location(
     names = []
     while cur._value is None:  # noqa: SLF001
         names.append(cur._name)  # noqa: SLF001
-        parent = cur._parent  # noqa: SLF001
-        assert parent is not None, "internal: inline-dotted-inner without _parent"
-        cur = parent
+        host = cur._host  # noqa: SLF001
+        assert isinstance(host, _container.Container), "dotted keys nest in tables"
+        cur = host
     names.reverse()
     return cur, cur._value, tuple(names)  # noqa: SLF001
 
@@ -85,7 +85,7 @@ def copy_dotted_table(table: Container) -> InlineTableValue:
         item = source.items[i]
         entries.append(
             InlineTableEntry(
-                item.value,
+                item.value.clone(),
                 item.key_parts[depth:],
                 item.key_seps[depth:],
                 item.key_path[depth:],
@@ -106,10 +106,6 @@ def copy_dotted_table(table: Container) -> InlineTableValue:
             indent=_value_indent(source),
             host=None,
         )
-    # Payload copy hooks may change the source, invalidating the indices.
-    memo: dict[int, object] = {}
-    for entry in entries:
-        entry.value = copy.deepcopy(entry.value, memo)
     return value
 
 
@@ -136,6 +132,12 @@ def append_entry(t: Container, key: str, new_value: Value) -> None:
     )
     splice_in(iv, new_entry, separator(iv), root._doc_newline)  # noqa: SLF001
     iv.record_entry(new_entry)
+
+
+def leaf_entry(t: Container, key: str) -> InlineTableEntry:
+    """The entry that spells ``key``, which must not be a dotted prefix."""
+    _, iv, prefix = _inline_location(t)
+    return iv._key_index[*prefix, key]  # noqa: SLF001
 
 
 def overwrite_entry(t: Container, key: str, new_value: Value) -> None:
@@ -201,7 +203,7 @@ def _remove_entries(iv: InlineTableValue, indices: list[int], nl: str) -> None:
         del iv._key_index[iv.items[index].key_path]  # noqa: SLF001
     if not iv._key_index:  # noqa: SLF001
         iv._key_index.clear()  # noqa: SLF001
-    splice_out(iv, indices, nl)
+    splice_out_entries(iv, indices, nl)
 
 
 def reorder_inline(c: Container, new_key_order: list[str]) -> None:

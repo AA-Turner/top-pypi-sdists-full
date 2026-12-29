@@ -6,12 +6,13 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from probe.foundation.service_api.paths import OWN_FALLBACK_ROOT_NAME
+
 from .outbox_root import JOB_OUTBOX_NAME
 
 #: An SDK's own state root beside an older machine service (C1, the D13 pattern): under the
-#: state dir, else (a read-only home) under the outbox root, never the read-only fallback's name.
+#: state dir, else (a read-only home) under the outbox root as `OWN_FALLBACK_ROOT_NAME`.
 OWN_ROOT_NAME = "sdk-service"
-OWN_FALLBACK_ROOT_NAME = ".probe-sdk-service"
 #: `<service dir>/outbox-roots/`: one file per outbox root a process on this machine queued in off the home (D12),
 #: so the machine's service finds one in a temp dir only that process named (a job's own `$TMPDIR`).
 RECORDED_ROOTS_DIRNAME = "outbox-roots"

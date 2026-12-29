@@ -15,11 +15,13 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.container_app_crash_type_0 import ContainerAppCrashType0
     from ..models.container_app_env import ContainerAppEnv
+    from ..models.container_app_flood_guard_limit import ContainerAppFloodGuardLimit
     from ..models.container_app_preview_type_1 import ContainerAppPreviewType1
     from ..models.container_app_processes_item import ContainerAppProcessesItem
     from ..models.container_app_runtime import ContainerAppRuntime
     from ..models.container_app_sleep import ContainerAppSleep
     from ..models.container_app_upgrade_to_type_1 import ContainerAppUpgradeToType1
+    from ..models.container_backup_policy import ContainerBackupPolicy
     from ..models.container_deploy_hook import ContainerDeployHook
     from ..models.container_health_summary import ContainerHealthSummary
 
@@ -48,11 +50,11 @@ class ContainerApp:
             in the customer's language (written by the health sweep; null while it serves). `exited`: the process ended
             right after starting (`exit_code`; 0 means the image ran a command, not a web server); `health_check`: our
             liveness check stopped it because nothing answered on `port` (or `health_path`), whatever exit code that stop
-            left; `out_of_memory`: stopped for using more memory than the plan has; `starting`: first run, up for under two
-            minutes and not answering yet (still booting, not a fault); `not_listening`: it runs but nothing answers on
-            `port`; `image_pull`: the image could not be downloaded; `waiting_room`: our server has no free place for it
-            (`reason` is `full` or `maintenance`, `since` when the wait began), no fault of the app, which starts by itself;
-            `other`: the cluster's own `reason`.
+            left; `out_of_memory`: stopped because of memory: it used more than its plan has (`limit_mb`), or, for an app on
+            the free plan, the server was full; `starting`: first run, up for under two minutes and not answering yet (still
+            booting, not a fault); `not_listening`: it runs but nothing answers on `port`; `image_pull`: the image could not
+            be downloaded; `waiting_room`: our server has no free place for it (`reason` is `full` or `maintenance`, `since`
+            when the wait began), no fault of the app, which starts by itself; `other`: the cluster's own `reason`.
         port (int):
         health_path (str):
         volume (bool):
@@ -80,6 +82,7 @@ class ContainerApp:
         limit_paused (bool | Unset): True when this free-plan app is `suspended` because it used a whole monthly traffic
             meter (requests or bandwidth). Only this app pauses and nothing is deleted; it starts again when it is upgraded
             or on the first day of next month (UTC).
+        backup_policy (ContainerBackupPolicy | Unset): The storage-disk backup entitlement of a container plan (ZDQ-01).
         sleep (ContainerAppSleep | Unset): Sleep when idle. Free apps sleep after `idle_minutes` with no request and
             wake on the next one; paid plans are always on (`sleeps_when_idle` false).
         source (ContainerAppSource | Unset): How the app came to exist: empty for the dashboard, API or MCP form;
@@ -96,6 +99,12 @@ class ContainerApp:
         maintenance_since (datetime.datetime | None | Unset): When maintenance mode was turned on (ZDQ-04 S4); null =
             off. While it is on the app keeps running (workers and cron jobs too) and every address answers our translated
             "down for maintenance" page with 503 and `Retry-After: 300`.
+        flood_guard_since (datetime.datetime | None | Unset): When Flood Guard was turned on; null = off. While it is
+            on, a visitor who goes over `flood_guard_limit` gets 429 with `Retry-After`; everyone else is served as usual.
+            It does not stop a flood that comes from many addresses at once.
+        flood_guard_limit (ContainerAppFloodGuardLimit | Unset): What Flood Guard allows one visitor at most, roughly. A
+            client that sends everything over one connection can be slowed down sooner. People who share one internet
+            connection count as one visitor, and so does a server that calls the app.
         processes (list[ContainerAppProcessesItem] | Unset): The app's cron jobs and background workers (ZDQ-04 S3).
             Their live state is `getContainerProcesses`.
         health_email (bool | Unset): The weekly health e-mail for this app: uptime, errors, speed and the one fix most
@@ -139,12 +148,15 @@ class ContainerApp:
     previous_host_until: datetime.datetime | None | Unset = UNSET
     address_next_change_at: datetime.datetime | None | Unset = UNSET
     limit_paused: bool | Unset = UNSET
+    backup_policy: ContainerBackupPolicy | Unset = UNSET
     sleep: ContainerAppSleep | Unset = UNSET
     source: ContainerAppSource | Unset = UNSET
     auto_deploy: bool | Unset = UNSET
     runtime: ContainerAppRuntime | Unset = UNSET
     deploy_hook: ContainerDeployHook | Unset = UNSET
     maintenance_since: datetime.datetime | None | Unset = UNSET
+    flood_guard_since: datetime.datetime | None | Unset = UNSET
+    flood_guard_limit: ContainerAppFloodGuardLimit | Unset = UNSET
     processes: list[ContainerAppProcessesItem] | Unset = UNSET
     health_email: bool | Unset = UNSET
     pr_previews: bool | Unset = UNSET
@@ -238,6 +250,10 @@ class ContainerApp:
 
         limit_paused = self.limit_paused
 
+        backup_policy: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.backup_policy, Unset):
+            backup_policy = self.backup_policy.to_dict()
+
         sleep: dict[str, Any] | Unset = UNSET
         if not isinstance(self.sleep, Unset):
             sleep = self.sleep.to_dict()
@@ -263,6 +279,18 @@ class ContainerApp:
             maintenance_since = self.maintenance_since.isoformat()
         else:
             maintenance_since = self.maintenance_since
+
+        flood_guard_since: None | str | Unset
+        if isinstance(self.flood_guard_since, Unset):
+            flood_guard_since = UNSET
+        elif isinstance(self.flood_guard_since, datetime.datetime):
+            flood_guard_since = self.flood_guard_since.isoformat()
+        else:
+            flood_guard_since = self.flood_guard_since
+
+        flood_guard_limit: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.flood_guard_limit, Unset):
+            flood_guard_limit = self.flood_guard_limit.to_dict()
 
         processes: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.processes, Unset):
@@ -335,6 +363,8 @@ class ContainerApp:
             field_dict["address_next_change_at"] = address_next_change_at
         if limit_paused is not UNSET:
             field_dict["limit_paused"] = limit_paused
+        if backup_policy is not UNSET:
+            field_dict["backup_policy"] = backup_policy
         if sleep is not UNSET:
             field_dict["sleep"] = sleep
         if source is not UNSET:
@@ -347,6 +377,10 @@ class ContainerApp:
             field_dict["deploy_hook"] = deploy_hook
         if maintenance_since is not UNSET:
             field_dict["maintenance_since"] = maintenance_since
+        if flood_guard_since is not UNSET:
+            field_dict["flood_guard_since"] = flood_guard_since
+        if flood_guard_limit is not UNSET:
+            field_dict["flood_guard_limit"] = flood_guard_limit
         if processes is not UNSET:
             field_dict["processes"] = processes
         if health_email is not UNSET:
@@ -366,11 +400,13 @@ class ContainerApp:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.container_app_crash_type_0 import ContainerAppCrashType0  # noqa: PLC0415
         from ..models.container_app_env import ContainerAppEnv  # noqa: PLC0415
+        from ..models.container_app_flood_guard_limit import ContainerAppFloodGuardLimit  # noqa: PLC0415
         from ..models.container_app_preview_type_1 import ContainerAppPreviewType1  # noqa: PLC0415
         from ..models.container_app_processes_item import ContainerAppProcessesItem  # noqa: PLC0415
         from ..models.container_app_runtime import ContainerAppRuntime  # noqa: PLC0415
         from ..models.container_app_sleep import ContainerAppSleep  # noqa: PLC0415
         from ..models.container_app_upgrade_to_type_1 import ContainerAppUpgradeToType1  # noqa: PLC0415
+        from ..models.container_backup_policy import ContainerBackupPolicy  # noqa: PLC0415
         from ..models.container_deploy_hook import ContainerDeployHook  # noqa: PLC0415
         from ..models.container_health_summary import ContainerHealthSummary  # noqa: PLC0415
 
@@ -497,6 +533,13 @@ class ContainerApp:
 
         limit_paused = d.pop("limit_paused", UNSET)
 
+        _backup_policy = d.pop("backup_policy", UNSET)
+        backup_policy: ContainerBackupPolicy | Unset
+        if isinstance(_backup_policy, Unset):
+            backup_policy = UNSET
+        else:
+            backup_policy = ContainerBackupPolicy.from_dict(_backup_policy)
+
         _sleep = d.pop("sleep", UNSET)
         sleep: ContainerAppSleep | Unset
         if isinstance(_sleep, Unset):
@@ -543,6 +586,30 @@ class ContainerApp:
             return cast(datetime.datetime | None | Unset, data)
 
         maintenance_since = _parse_maintenance_since(d.pop("maintenance_since", UNSET))
+
+        def _parse_flood_guard_since(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                flood_guard_since_type_0 = datetime.datetime.fromisoformat(data)
+
+                return flood_guard_since_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        flood_guard_since = _parse_flood_guard_since(d.pop("flood_guard_since", UNSET))
+
+        _flood_guard_limit = d.pop("flood_guard_limit", UNSET)
+        flood_guard_limit: ContainerAppFloodGuardLimit | Unset
+        if isinstance(_flood_guard_limit, Unset):
+            flood_guard_limit = UNSET
+        else:
+            flood_guard_limit = ContainerAppFloodGuardLimit.from_dict(_flood_guard_limit)
 
         _processes = d.pop("processes", UNSET)
         processes: list[ContainerAppProcessesItem] | Unset = UNSET
@@ -621,12 +688,15 @@ class ContainerApp:
             previous_host_until=previous_host_until,
             address_next_change_at=address_next_change_at,
             limit_paused=limit_paused,
+            backup_policy=backup_policy,
             sleep=sleep,
             source=source,
             auto_deploy=auto_deploy,
             runtime=runtime,
             deploy_hook=deploy_hook,
             maintenance_since=maintenance_since,
+            flood_guard_since=flood_guard_since,
+            flood_guard_limit=flood_guard_limit,
             processes=processes,
             health_email=health_email,
             pr_previews=pr_previews,

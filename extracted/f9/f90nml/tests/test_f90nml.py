@@ -32,7 +32,7 @@ except ImportError:
 sys.path.insert(1, '../')
 import f90nml
 import f90nml.cli
-from f90nml.fpy import pybool
+from f90nml.fpy import pybool, pycomplex, pyfloat
 from f90nml.findex import FIndex
 
 
@@ -240,8 +240,8 @@ class Test(unittest.TestCase):
 
         self.string_multiline_nml = {
             'string_multiline_nml': {
-                'empty': '\n\n',
-                'trailing_whitespace': ' \n \n'
+                'empty': '',
+                'trailing_whitespace': '  '
             }
         }
 
@@ -299,6 +299,147 @@ class Test(unittest.TestCase):
                     {'i': 456},
                     {'i': 789},
                 ],
+            },
+            'dtype_vec_range_nml': {
+                'arr': [
+                    {'foo': 1.0, 'bar': 3.0},
+                    {'foo': 2.0, 'bar': 4.0},
+                ],
+            },
+            'dtype_vec_open_range_nml': {
+                'var': [
+                    {'ele_name': 'P1_PIP5'},
+                    {'ele_name': 'M2_PIP0'},
+                ],
+            },
+            'dtype_vec_open_range_single_nml': {
+                'var': [
+                    {'ele_name': 'O_L1'},
+                ],
+            },
+            'dtype_vec_range_then_single_nml': {
+                'var': [
+                    {'ele_name': 'a', 'attribute': 'p', 'low_lim': 0.001},
+                    {'ele_name': 'b', 'attribute': 'q'},
+                    {'ele_name': 'c', 'attribute': 'r', 'low_lim': 0.001},
+                    {'ele_name': 'd', 'attribute': 's'},
+                    {'ele_name': 'e', 'attribute': 't'},
+                    {'ele_name': 'f', 'attribute': 'u'},
+                ],
+            },
+            'dtype_positional_nml': {
+                'datum': [
+                    ['beta.a', '', '', 'M1', 'target', 4.5, 10.0],
+                    ['alpha.a', '', '', 'M1', 'target', 6.7, 100.0],
+                ],
+            },
+            'dtype_positional_mixed_nml': {
+                'datum': [
+                    ['eta.x', '', 'M1', 'target', 1.2, 100.0],
+                    {
+                        'data_type': 'expression: a - b',
+                        'meas': 0.0,
+                        'weight': 1.0,
+                    },
+                    {
+                        'data_type': 'expression: c - d',
+                        'meas': 0.0,
+                        'weight': 1.0,
+                    },
+                ],
+            },
+            'dtype_positional_then_field_nml': {
+                'design_lattice': [
+                    {
+                        '_positional_row': ['bmad.lat'],
+                        'dynamic_aperture_calc': True,
+                    },
+                ],
+            },
+            'dtype_unindexed_positional_then_field_nml': {
+                'f': {
+                    '_positional_row': ['hello'],
+                    'x': 42,
+                },
+            },
+            'dtype_scatter_over_dt_array_nml': {
+                'var': [
+                    {'ele_name': 'a', 'attribute': 'k1'},
+                    {'ele_name': 'b', 'attribute': 'k2'},
+                    {'ele_name': 'c', 'attribute': 'k3'},
+                ],
+            },
+            'dtype_nested_parent_idx_nml': {
+                'arr': [
+                    {'inner': {'foo': 1.0}},
+                    {'inner': {'foo': 2.0}},
+                ],
+            },
+            'dtype_nested_parent_idx_multi_nml': {
+                'arr': [
+                    {'inner': {'foo': 1.0, 'bar': 3.0}},
+                    {'inner': {'foo': 2.0, 'bar': 4.0}},
+                ],
+            },
+            'dtype_triple_nested_parent_idx_nml': {
+                'arr': [
+                    {'a': {'b': {'c': 1.0}}},
+                    {'a': {'b': {'c': 2.0}}},
+                ],
+            },
+            'dtype_mixed_flat_then_nested_nml': {
+                'arr': [
+                    {'foo': 1.0, 'inner': {'bar': 3.0}},
+                    {'foo': 2.0, 'inner': {'bar': 4.0}},
+                ],
+            },
+            'dtype_strided_parent_idx_nml': {
+                'arr': [
+                    {'foo': 10.0},
+                    None,
+                    {'foo': 30.0},
+                    None,
+                    {'foo': 50.0},
+                ],
+            },
+            'dtype_scatter_partial_nml': {
+                'var': [
+                    {'x': 1},
+                    {'attr': 'a'},
+                    {'attr': 'b'},
+                ],
+            },
+            'dtype_scatter_irregular_nml': {
+                'var': [
+                    {'attr': 'a'},
+                    {'x': 2},
+                    {'attr': 'c'},
+                    {'attr': 'd'},
+                ],
+            },
+            'dtype_scatter_nested_nml': {
+                'var': [
+                    {'x': 1, 'inner': {'foo': 1.0}},
+                    {'x': 2, 'inner': {'foo': 2.0}},
+                ],
+            },
+            'dtype_open_start_parent_idx_nml': {
+                'arr': [
+                    {'inner': {'foo': 1.0}},
+                    {'inner': {'foo': 2.0}},
+                ],
+            },
+            'dtype_positional_gap_nml': {
+                'datum': [['a', 1], None, ['b', 2]],
+            },
+            'config_issue_185': {
+                'settings': [
+                    {'flag': True},
+                    {'flag': False},
+                ]
+            },
+            'config_issue_185_unsectioned': {
+                'settings': {'flag': [True, False]},
             },
         }
 
@@ -427,8 +568,10 @@ class Test(unittest.TestCase):
         }
 
         self.f77_nml = {
+            'f77_nml_dollar': {'x': 123},
             'f77_nml': {'x': 123},
             'next_f77_nml': {'y': 'abc'},
+            'another_f77_nml': {'z': 99},
         }
 
         self.dollar_nml = {'dollar_nml': {'v': 1.}}
@@ -700,10 +843,101 @@ class Test(unittest.TestCase):
         test_nml = f90nml.read('string_multiline.nml')
         self.assertEqual(self.string_multiline_nml, test_nml)
 
+    def test_string_multiline_records(self):
+        for eol in ('\n', '\r\n', '\r'):
+            for quote in ("'", '"'):
+                for left, right in (('A', 'B'), ('A ', ' B')):
+                    text = '&g value={0}{1}{2}{3}{0} /'.format(
+                        quote, left, eol, right)
+                    expected = {'g': {'value': left + right}}
+                    self.assertEqual(f90nml.reads(text), expected)
+                    self.assertEqual(f90nml.read(StringIO(text)), expected)
+
+    def test_string_multiline_patch(self):
+        text = "&g\n value='A \r\n B'\n other=1\n/\n"
+        output = StringIO()
+        nml = f90nml.patch(StringIO(text), {'g': {'other': 2}}, output)
+        self.assertEqual(nml, {'g': {'value': 'A  B', 'other': 2}})
+        self.assertEqual(output.getvalue(), text.replace('other=1', 'other=2'))
+
+    def test_string_multiline_roundtrip(self):
+        nml = f90nml.Namelist({'g': {'value': 'ABCD'}})
+        nml.split_strings = True
+        nml.column_width = 14
+        output = StringIO()
+        nml.write(output)
+        self.assertIn("'A\nBCD'", output.getvalue())
+        self.assertEqual(f90nml.reads(output.getvalue()), nml)
+
     def test_dtype(self):
         test_nml = f90nml.read('dtype.nml')
         self.assertEqual(self.dtype_nml, test_nml)
         self.assert_write(test_nml, 'dtype_target.nml')
+
+    def test_array_section_component_forms(self):
+        cases = {
+            's(1:2)%flag = .true., .false.':
+                [{'flag': True}, {'flag': False}],
+            's(:)%flag = .true., .false.':
+                [{'flag': True}, {'flag': False}],
+            's(1:5:2)%x = 10.0, 30.0, 50.0':
+                [{'x': 10.0}, None, {'x': 30.0}, None, {'x': 50.0}],
+            's(1:2)%inner%foo = 1.0, 2.0':
+                [{'inner': {'foo': 1.0}}, {'inner': {'foo': 2.0}}],
+        }
+        for text, expected in cases.items():
+            nml = f90nml.reads("&g\n  {0}\n/\n".format(text))
+            self.assertEqual({'g': {'s': expected}}, nml, msg=text)
+
+    def test_array_section_component_null_update(self):
+        for values, expected in [(', 2', [10, 2]),
+                                 ('2*', [10, 20]),
+                                 ('0,', [0, 20])]:
+            nml = f90nml.reads(
+                '&g s(1:2)%foo = 10, 20 s(1:2)%FOO = {0} /'
+                .format(values))
+            self.assertEqual(
+                {'g': {'s': [{'foo': v} for v in expected]}}, nml)
+            self.assertEqual(nml, f90nml.reads(str(nml)))
+
+    def test_array_section_component_nested_null_update(self):
+        nml = f90nml.reads(
+            '&g s(1:3)%inner%foo = 10, 20, 30 '
+            's(1:3:2)%inner%foo = , 0 /')
+        self.assertEqual(
+            {'g': {'s': [{'inner': {'foo': v}} for v in [10, 20, 0]]}},
+            nml)
+        self.assertEqual(nml, f90nml.reads(str(nml)))
+
+    def test_array_section_component_logical_null_update(self):
+        nml = f90nml.reads(
+            '&g s(1:2)%flag = .true., .true. '
+            's(1:2)%flag = , .false. /')
+        self.assertEqual(
+            {'g': {'s': [{'flag': True}, {'flag': False}]}}, nml)
+        self.assertEqual(nml, f90nml.reads(str(nml)))
+
+    def test_array_section_component_unset_null(self):
+        nml = f90nml.reads('&g s(1:2)%foo = , 2 /')
+        self.assertEqual(
+            {'g': {'s': [{'foo': None}, {'foo': 2}]}}, nml)
+
+    def test_array_section_component_edge_cases(self):
+        # Higher index first -> lower index second
+        nml = f90nml.reads(
+            '&g\n'
+            "  v(2)%x = 2\n"
+            "  v(1)%attr = 'a'\n"
+            '/\n'
+        )
+        self.assertEqual({'g': {'v': [{'attr': 'a'}, {'x': 2}]}}, nml)
+
+        # Indexing an intermediate component of a section is unsupported.
+        self.assertRaises(
+            ValueError,
+            f90nml.reads,
+            '&g\n  a(1:2)%inner(3)%foo = 1.0, 2.0\n/\n',
+        )
 
     def test_ieee(self):
         test_nml = f90nml.read('ieee.nml')
@@ -835,6 +1069,61 @@ class Test(unittest.TestCase):
         cg_patch = [1, 2, 3]
         self.assertRaises(NotImplementedError,
                 cogrp_nml['cogroup_nml'].update, cg_patch)
+
+    def test_cogroup_patch_cogrp(self):
+        cogrp_nml = f90nml.Namelist()
+        cogrp_nml['cogroup_nml'] = {'x': 1}
+        cg_patch = f90nml.Namelist()
+        cg_patch.create_cogroup('cogroup_nml')
+        cg_patch.add_cogroup('cogroup_nml', {'x': 3})
+        cg_patch.add_cogroup('cogroup_nml', {'x': 4})
+        cogrp_nml.patch(cg_patch)
+        self.assertEqual([{'x': 3}, {'x': 4}], cogrp_nml['cogroup_nml'])
+
+    def test_cogroup_patch_plain_group(self):
+        # A one-group cogroup patch over a plain group of the target updates
+        #   it, rather than leaving it beside an empty duplicate.
+        nml = f90nml.reads('&foo x = 1 /')
+        cg_patch = f90nml.reads('&foo x = 2 /')
+        cg_patch.create_cogroup('foo')
+        nml.patch(cg_patch)
+        self.assertEqual([{'x': 2}], nml['foo'])
+
+    def test_cogroup_patch_nml(self):
+        cogrp_nml = f90nml.read('cogroup.nml')
+        cg_patch = f90nml.Namelist(cogroup_nml={'x': 3})
+        cogrp_nml.patch(cg_patch)
+        # NOTE: Cogroup equivalence still broken, this is a weaker test.
+        self.assertEqual({'x': 3}, cogrp_nml['cogroup_nml'][1])
+
+    def test_cogroup_patch_path(self):
+        cg_patch = f90nml.Namelist()
+        cg_patch.create_cogroup('cogroup_nml')
+        cg_patch.add_cogroup('cogroup_nml', {'x': 3})
+        cg_patch.add_cogroup('cogroup_nml', {'x': 4})
+        f90nml.patch('cogroup.nml', cg_patch, 'tmp.nml')
+        test_nml = f90nml.read('tmp.nml')
+        ref_nml = f90nml.Namelist()
+        ref_nml['cogroup_nml'] = {'x': 3}
+        ref_nml.add_cogroup('cogroup_nml', {'x': 4})
+        ref_nml['case_check_nml'] = {'y': 1}
+        ref_nml.add_cogroup('case_check_nml', {'y': 2})
+        try:
+            self.assertEqual(ref_nml, test_nml)
+        finally:
+            os.remove('tmp.nml')
+
+    def test_cogroup_patch_new_group(self):
+        # cogroup.nml has no &new_nml, so the whole patch is left over.
+        cg_patch = f90nml.Namelist()
+        cg_patch.create_cogroup('new_nml')
+        cg_patch.add_cogroup('new_nml', {'a': 1})
+        cg_patch.add_cogroup('new_nml', {'a': 2})
+        test_nml = f90nml.patch('cogroup.nml', cg_patch, 'tmp.nml')
+        try:
+            self.assertEqual([{'a': 1}, {'a': 2}], test_nml['new_nml'])
+        finally:
+            os.remove('tmp.nml')
 
     def test_key_repeat(self):
         test_nml = f90nml.read('key_repeat.nml')
@@ -990,10 +1279,106 @@ class Test(unittest.TestCase):
         test_nml = parser.read('global_index.nml')
         self.assertEqual(self.global_index_nml, test_nml)
 
+    def test_parser_default_index_multidimensional(self):
+        for start in (0, -2, 3):
+            for row_major in (False, True):
+                for sparse in (False, True):
+                    parser = f90nml.Parser()
+                    parser.default_start_index = start
+                    parser.row_major = row_major
+                    parser.sparse_arrays = sparse
+                    text = '&n a({0}:{1},:)=1,2,3,4 /'.format(
+                        start, start + 1)
+                    nml = parser.reads(text)
+                    expected = ([[1, 3], [2, 4]] if row_major else
+                                [[1, 2], [3, 4]])
+                    self.assertEqual(nml['n']['a'], expected)
+
+    def test_parser_default_index_implicit_first_axis(self):
+        for start in (0, -2, 3):
+            parser = f90nml.Parser()
+            parser.default_start_index = start
+            text = '&n a(:{1},{0}:{1})=1,2,3,4 /'.format(start, start + 1)
+            nml = parser.reads(text)
+            self.assertEqual(nml['n']['a'], [[1, 2], [3, 4]])
+
+    def test_parser_default_index_three_dimensions(self):
+        parser = f90nml.Parser()
+        parser.default_start_index = 0
+        nml = parser.reads('&n a(0:1,:1,:)=1,2,3,4,5,6,7,8 /')
+        self.assertEqual(nml['n']['a'],
+                         [[[1, 2], [3, 4]], [[5, 6], [7, 8]]])
+
+    def test_parser_default_index_explicit_bounds(self):
+        for start in (0, -2, 3):
+            parser = f90nml.Parser()
+            parser.default_start_index = start
+            nml = parser.reads('&n a(1:2,2:3)=1,2,3,4 /')
+            self.assertEqual(nml['n']['a'], [[1, 2], [3, 4]])
+            self.assertEqual(nml['n'].start_index['a'], [1, 2])
+
+    def test_parser_default_index_global_padding(self):
+        parser = f90nml.Parser()
+        parser.default_start_index = 0
+        parser.global_start_index = -1
+        nml = parser.reads('&n a(0:1,:1)=1,2,3,4 /')
+        self.assertEqual(nml['n']['a'],
+                         [[None, None, None], [None, 1, 2], [None, 3, 4]])
+        self.assertEqual(nml['n'].start_index['a'], [-1, -1])
+
+    def test_findex_default_index(self):
+        bounds = [(None, 2, None), (None, 2, None)]
+        fidx = FIndex(bounds, default_start_index=0)
+        self.assertEqual(list(fidx), [[0, 0], [1, 0], [0, 1], [1, 1]])
+        self.assertEqual(fidx.first, [None, None])
+        self.assertEqual(list(FIndex(bounds)), [[1, 1]])
+
     def test_namelist_default_index(self):
         d = {'x_nml': {'x': [1, 2, 3]}}
         test_nml = f90nml.Namelist(d, default_start_index=1)
         # TODO: Check value
+
+    def test_namelist_default_index_multidimensional(self):
+        data = [[0, 1, 2], [3, 4, 5]]
+        for start in (-2, -1, 0, 1, 3):
+            nml = f90nml.Namelist({'n': {'a': data}},
+                                  default_start_index=start)
+            expected = ('&n\n    a({0}:{1},{0}) = 0, 1, 2\n'
+                        '    a({0}:{1},{2}) = 3, 4, 5\n/').format(
+                            start, start + 2, start + 1)
+            self.assertEqual(str(nml), expected)
+            parsed = f90nml.reads(str(nml))
+            self.assertEqual(parsed['n']['a'], data)
+            self.assertEqual(parsed['n'].start_index['a'], [start, start])
+
+    def test_namelist_default_index_three_dimensions(self):
+        data = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]
+        for start in (-2, 0, 3):
+            nml = f90nml.Namelist({'n': {'a': data}},
+                                  default_start_index=start)
+            parsed = f90nml.reads(str(nml))
+            self.assertEqual(parsed['n']['a'], data)
+            self.assertEqual(parsed['n'].start_index['a'], [start] * 3)
+
+    def test_namelist_default_index_explicit_bounds(self):
+        nml = f90nml.reads('&n a(4:5,-2:-1)=1,2,3,4 /')
+        original = str(nml)
+        nml.default_start_index = 0
+        self.assertEqual(str(nml), original)
+
+    def test_namelist_default_index_missing_bounds(self):
+        for text, expected in (('&n a(:2,4:5)=1,2,3,4 /', [None, 4]),
+                               ('&n a(4:5,:)=1,2,3,4 /', [4, 0])):
+            nml = f90nml.reads(text)
+            nml.default_start_index = 0
+            parsed = f90nml.reads(str(nml))
+            self.assertEqual(parsed['n']['a'], [[1, 2], [3, 4]])
+            self.assertEqual(parsed['n'].start_index['a'], expected)
+
+    def test_namelist_default_index_unset(self):
+        nml = f90nml.Namelist({'n': {'a': [[1, 2], [3, 4]]}})
+        self.assertEqual(str(nml),
+                         '&n\n    a(:,1) = 1, 2\n    a(:,2) = 3, 4\n/')
 
     def test_index_syntax(self):
         self.assertRaises(ValueError, f90nml.read, 'index_empty.nml')
@@ -1159,6 +1544,38 @@ class Test(unittest.TestCase):
         finally:
             os.remove('tmp.nml')
 
+    def test_todict_preserves_complex_array(self):
+        nml = f90nml.reads('&config values = (1, 2), (3, 4) /')
+        group = nml['config']
+        original = str(nml)
+
+        converted = group.todict(complex_tuple=True)
+
+        self.assertEqual(converted, {
+            'values': [[1.0, 2.0], [3.0, 4.0]],
+            '_complex': ['values'],
+        })
+        self.assertEqual(group['values'], [1+2j, 3+4j])
+        self.assertEqual(group.todict(complex_tuple=True), converted)
+        self.assertEqual(str(nml), original)
+        self.assertEqual(f90nml.Namelist(converted), group)
+
+    def test_todict_preserves_derived_type_array(self):
+        nml = f90nml.reads('&config points(1)%x = 1, points(3)%x = 3 /')
+        group = nml['config']
+        points = list(group['points'])
+        original = str(nml)
+
+        converted = group.todict()
+
+        self.assertEqual(converted['points'], [{'x': 1}, None, {'x': 3}])
+        self.assertNotIsInstance(converted['points'][0], f90nml.Namelist)
+        for actual, expected in zip(group['points'], points):
+            self.assertIs(actual, expected)
+        self.assertEqual(group.todict(), converted)
+        self.assertEqual(str(nml), original)
+        self.assertEqual(f90nml.Namelist(converted), group)
+
     def test_del_item(self):
         test_nml = f90nml.read('types.nml')
         del1 = copy.deepcopy(self.types_nml)
@@ -1295,6 +1712,14 @@ class Test(unittest.TestCase):
             target_str = target.read()
             self.assertEqual(source_str, target_str)
 
+    def test_cli_dtype_roundtrip(self):
+        cmd = ['f90nml', 'dtype.nml']
+        source_str = self.get_cli_output(cmd)
+
+        with open('dtype_target.nml') as target:
+            target_str = target.read()
+            self.assertEqual(source_str, target_str)
+
     def test_cli_gen(self):
         cmd = ['f90nml', '-g', 'gen_nml', '-v', 'x=1']
         source_str = self.get_cli_output(cmd)
@@ -1326,6 +1751,14 @@ class Test(unittest.TestCase):
         with open('types_cli_set.nml') as target:
             target_str = target.read()
             self.assertEqual(source_str, target_str)
+
+    def test_cli_variable_requires_group(self):
+        expected = ('f90nml: error: no namelist groups in input; '
+                    'specify a group with --group.\n')
+        for input_args in ([], ['empty_file']):
+            cmd = ['f90nml', '-v', 'foo=1'] + input_args
+            self.assertEqual(self.get_cli_output(cmd, get_stderr=True),
+                             expected)
 
     def test_cli_replace_write(self):
         cmd = ['f90nml', '-g', 'types_nml', '-v', 'v_integer=5',
@@ -1595,6 +2028,11 @@ class Test(unittest.TestCase):
         line2 = out.readline()
         self.assertEqual(line2.lstrip(), "b = 2*.true., .false.\n")
 
+    def test_end_uppercase(self):
+        test_nml = f90nml.read('end_uppercase.nml')
+        self.assertEqual(test_nml, {'end_token_uppercase': {'a': 1},
+                                    'last_grp': {'a': 1}})
+
     # Failed namelist parsing
     # NOTE: This is a very weak test, since '& x=1' / will pass
     def test_grp_token_end(self):
@@ -1611,6 +2049,58 @@ class Test(unittest.TestCase):
 
     def test_file_grp_no_end(self):
         self.assertRaises(ValueError, f90nml.read, 'grp_no_end.nml')
+
+    def test_file_first_grp_no_end(self):
+        self.assertRaises(ValueError, f90nml.read, 'first_grp_no_end.nml')
+
+    def test_file_first_grp_no_end_dollar(self):
+        self.assertRaises(ValueError, f90nml.read, 'first_grp_no_end_dollar.nml')
+
+    def test_findex_str(self):
+        idx = FIndex(bounds=[(1, 4, 1)])
+        s = str(idx)
+        self.assertIn('FIndex', s)
+        self.assertIn('start=', s)
+
+    def test_join_attr_unexpected_kwarg(self):
+        from f90nml.namelist import _join_attr
+        self.assertRaises(TypeError, _join_attr, 'a', 'b', bogus=1)
+
+    def test_get_array_stride(self):
+        from f90nml.namelist import _get_array_stride
+        # len < 2
+        self.assertIsNone(_get_array_stride([0]))
+        # stride <= 1
+        self.assertIsNone(_get_array_stride([0, 1]))
+        # irregular
+        self.assertIsNone(_get_array_stride([0, 2, 3]))
+        # valid stride
+        self.assertEqual(_get_array_stride([0, 2, 4]), 2)
+
+    def test_complex_signed_imag(self):
+        nml_str = (
+            '&complex_nml\n'
+            '    z_neg = (1.0, -2.0)\n'
+            '    z_pos = (1.0, +2.0)\n'
+            '    z_nospace = (-1.0,-2.0)\n'
+            '    z_exp = (1.0d0, -2.5d-3)\n'
+            '    z_no_e = (1.0-100, -2.0-100)\n'
+            '/\n'
+        )
+        nml = f90nml.reads(nml_str)
+        self.assertEqual(nml['complex_nml']['z_neg'], complex(1.0, -2.0))
+        self.assertEqual(nml['complex_nml']['z_pos'], complex(1.0, 2.0))
+        self.assertEqual(nml['complex_nml']['z_nospace'], complex(-1.0, -2.0))
+        self.assertEqual(nml['complex_nml']['z_exp'], complex(1.0, -2.5e-3))
+        self.assertEqual(nml['complex_nml']['z_no_e'],
+                         complex(1e-100, -2e-100))
+
+        self.assertEqual(pyfloat(' -2.0 '), -2.0)
+        self.assertEqual(pycomplex('( -1.0, -2.0 )'), complex(-1.0, -2.0))
+
+        out = StringIO()
+        nml.write(out)
+        self.assertEqual(f90nml.reads(out.getvalue()), nml)
 
 
 if __name__ == '__main__':

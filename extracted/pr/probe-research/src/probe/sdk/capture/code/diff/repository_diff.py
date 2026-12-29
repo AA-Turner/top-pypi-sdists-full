@@ -206,10 +206,14 @@ class DiffBuilder:
         for path in change.paths:
             is_tracked = path not in self.tree.new_paths
             is_key_file = self.rules.is_name_held(path, is_tracked=is_tracked)
+            if is_key_file and change.new_file_oid is None:
+                self.rules.mark_in_removed(path)
             if is_key_file and change.new_file_oid is None and not self.holds.is_keeping:
                 self.left_out.setdefault(change.path, NOT_SAVED_WORDS["secret"])  # as `_should_hold`: never a hold
                 continue
-            reason = self.rules.find_stop(path, is_tracked=is_tracked, now_at=change.path)
+            reason = self.rules.find_stop(
+                path, is_tracked=is_tracked, now_at=change.path, is_in_removed=self._has_other_old_bytes(change)
+            )
             if reason is not None:
                 self.left_out.setdefault(change.path, NOT_SAVED_WORDS.get(reason, reason))
             elif path in self.left_out:
@@ -233,13 +237,21 @@ class DiffBuilder:
             # limit goes nowhere.
             is_read = found.cause is not HoldCause.NAME and (is_large_text or self.sizes.get(change.new_oid, 0) <= MAX_FILE_BYTES)
             sha256 = self._read_sha256(change) if is_read else None
+            # Only a scan of the content says which lines: any other cause is as much the old version's. A hit there also
+            # ends the scan before the opt-in policy is asked of the old version.
+            is_told_apart = found.cause is HoldCause.CONTENT and not is_block_policy_on()
+            is_in_removed = found.is_in_removed if is_told_apart else self._has_other_old_bytes(change)
             is_held = self.holds.should_hold(
-                replace(found, sha256=sha256, size=self.sizes.get(change.new_oid)), change.path,
+                replace(found, sha256=sha256, size=self.sizes.get(change.new_oid), is_in_removed=is_in_removed), change.path,
                 read_sha256=lambda: sha256 or self._read_sha256(change), is_tracked=change.path not in self.tree.new_paths,
             )  # fmt: skip
         if is_held:
             self.left_out.setdefault(change.path, NOT_SAVED_WORDS.get(found.reason, found.reason))
         return is_held
+
+    @staticmethod
+    def _has_other_old_bytes(change: FileChange) -> bool:
+        return change.old_file_oid not in (None, change.new_oid)
 
     def _read_sha256(self, change: FileChange) -> str | None:
         if change.new_file_oid is None:

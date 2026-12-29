@@ -1,6 +1,7 @@
 """A group's inputs and outputs: the concepts each group reads and publishes."""
 
 from trilogy.core import graph as nx
+from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.condition_implication import _pinned_values
 from trilogy.core.models.build.conditions import BoolExpr
@@ -139,6 +140,21 @@ def _pinned_by_host(host: str, ctx: _InputPass) -> set[str]:
         if relation & pinned:
             pinned |= relation
     return pinned
+
+
+def _held_for_the_gate(gid: str, fact: GroupFacts, ctx: _InputPass) -> set[str]:
+    """Columns the WHERE `gid` applies put on the rows it groups, one value to
+    each group: read back off a scan, each costs a join
+    (`tree_form` beside a count by `species` under `sum(x) by tree_form = 2`)."""
+    if fact.derivation not in GROUPING_DERIVATIONS or not fact.grain:
+        return set()
+    gate = {
+        address
+        for atom in ctx.attrs[gid].condition_atoms
+        for arg in atom.row_arguments
+        for address in (arg.address, *arg.grain.components)
+    }
+    return gate & strict_fd_closure(ctx.demand.environment, fact.grain)
 
 
 def _split_null_group_changes_values(gid: str, ctx: _InputPass) -> bool:
@@ -306,6 +322,13 @@ def _group_outputs(gid: str, fact: GroupFacts, ctx: _InputPass) -> set[str]:
     if fact.derivation in GROUPING_DERIVATIONS:
         outs |= fact.grain & cap_gid
         _grain_axis_mate_outputs(fact, cap_gid, outs, ctx.demand)
+    if outs <= {ALL_ROWS_ADDRESS}:
+        # a gate read for its row alone shows what it tests: a literal has none
+        outs |= {
+            arg.address
+            for atom in attrs[gid].condition_atoms
+            for arg in atom.row_arguments
+        } & cap_gid
     return outs
 
 
@@ -322,6 +345,7 @@ def _final_outputs(
     mand = _offered_to_final(cap_gid & ctx.mandatory_alias_addresses, fact, environment)
     mand |= _held_off_joined_rows(gid, ctx)
     mand |= _rowset_columns_fixed_here(gid, ctx)
+    mand |= _held_for_the_gate(gid, fact, ctx) & cap_gid & ctx.mandatory_alias_addresses
     for desc in nx.descendants(ctx.lineage_sub, gid):
         if facts[desc].derivation in GROUPING_DERIVATIONS:
             mand -= ctx.io.outputs[desc]
@@ -401,11 +425,46 @@ def _sibling_grain_outputs(
         # `csk, year`). Without the axis the merge cross-joins
         # every dimension row onto every fact row.
         sibling_fact = ctx.facts[sibling]
+        if _pairs_on_coarser_grain(gid, sibling, fact, ctx):
+            outs |= sibling_fact.grain
+            continue
         if sibling_fact.grain == fact.grain or (
             fact.grain < sibling_fact.grain and fact.grain <= ctx.io.capability[sibling]
         ):
             outs |= fact.grain & ctx.io.capability[gid]
             break
+
+
+def _feeds_a_set(gid: str, ctx: _InputPass) -> bool:
+    """A value a membership's set is built from (`tag in (tag ? sum(x) by
+    city > 1)`): it is joined below the set, not beside the select's groups."""
+    return any(
+        edge_kind(ctx.group_edges, step, reader) == EdgeKind.EXISTENCE
+        for step in ctx.group_graph.successors(gid)
+        for reader in ctx.group_graph.successors(step)
+    )
+
+
+def _pairs_on_coarser_grain(
+    gid: str, sibling: str, fact: GroupFacts, ctx: _InputPass
+) -> bool:
+    """A grouping pairs with a coarser one through that one's keys
+    (`count(tree_id)` by `tree_id` beside `count(tag) by city`), which the
+    rows both group already hold."""
+    coarser = ctx.facts[sibling]
+    rows, sibling_rows = (
+        set(row_parents(ctx.group_graph, ctx.group_edges, g)) for g in (gid, sibling)
+    )
+    return (
+        rows == sibling_rows
+        and fact.derivation in GROUPING_DERIVATIONS
+        and coarser.derivation in GROUPING_DERIVATIONS
+        and bool(coarser.grain)
+        and not coarser.grain <= fact.grain
+        and coarser.grain <= ctx.io.capability[gid]
+        and not _feeds_a_set(gid, ctx)
+        and not _feeds_a_set(sibling, ctx)
+    )
 
 
 def _cross_stream_outputs(

@@ -11,8 +11,9 @@ check read off the file, and answers with the stored name the experiment
 starts with.
 
 A library entry (``library_model_id=`` with ``library_version=`` and, to start
-from weights, ``weights_file_id=``) is fetched and checked the same way and
-linked by its ids: the backend runs the upload checks on it again for the
+from weights, ``weights_file_id=``; the model and weights file by the key the
+library lists, or by numeric id) is fetched and checked the same way and
+linked by what was given: the backend runs the upload checks on it again for the
 dataset and answers with the stored name of the copy those checks keep.
 
 Pure helpers, no ``User`` state: the user module keeps the orchestration.
@@ -29,6 +30,7 @@ from typing import Any, Protocol, cast
 
 from ..api.responses import error_code, error_text
 from ..exceptions import DatasetLinkingError
+from .library import LibraryRef
 
 
 #: ``fetch_model``'s ``{"model": path, "weights": path | None, "tokenizer": path | None}``.
@@ -48,9 +50,9 @@ class Fetcher(Protocol):
 
     def fetch_library_model(
         self,
-        library_model_id: int,
+        library_model_id: LibraryRef,
         library_version: int,
-        weights_file_id: int | None = None,
+        weights_file_id: LibraryRef | None = None,
         directory: str = ".",
     ) -> Paths: ...
 
@@ -82,7 +84,7 @@ LIBRARY_REFUSAL_HINTS = {
 #: Uploading from the notebook again (``REUPLOAD_HINT``) is not the way back.
 STORED_MODEL_HINT = (
     "The platform has no live check of this model of yours: check it again in "
-    "the Run tab, then link it."
+    "the Run drawer, then link it."
 )
 
 
@@ -90,8 +92,10 @@ def library_pick(
     library_model_id: Any, library_version: Any, weights_file_id: Any
 ) -> Reference | None:
     """The link reference to a library entry, or ``None`` when none is named.
-    A version or weights file without its model, or a model without its
-    version, is a :class:`DatasetLinkingError`."""
+    The model and weights file go as given, key or id: the backend takes
+    either in ``library_model_id`` / ``weights_file_id``. A version or weights
+    file without its model, or a model without its version, is a
+    :class:`DatasetLinkingError`."""
     if library_model_id is None:
         if library_version is not None or weights_file_id is not None:
             raise DatasetLinkingError(

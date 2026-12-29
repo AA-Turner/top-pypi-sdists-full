@@ -406,8 +406,8 @@ class TabularFamily:
         except _UnwritableError as unwritable:
             raise ConversionRefusedError(
                 RefusalCause.NO_SOURCE,
-                f"{estimator} holds a {type(unwritable.args[0]).__name__} parameter the "
-                f"template cannot write; set it to a plain value and fit again",
+                f"{estimator} holds a {type(unwritable.args[0]).__name__} parameter that "
+                f"cannot be written into the model file; set it to a plain value and fit again",
             ) from None
         lines = [f"from {module} import {name}" for module, name in sorted(imports)]
         body = "\n".join(lines) + f"\n\n\ndef MyModel():\n    return {built}\n"

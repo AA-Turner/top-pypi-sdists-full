@@ -10,8 +10,21 @@ from typing import Any
 
 from openpyxl.chart.data_source import MultiLevelStrRef, NumRef, StrRef
 from openpyxl.descriptors.serialisable import Serialisable
-from openpyxl.formula import Tokenizer
 from openpyxl.formula.tokenizer import Token
+
+from excel_mcp.calc.parser import MAX_FORMULA_LENGTH
+from excel_mcp.errors import LimitExceededError
+from excel_mcp.formula_tokens import FormulaTokenizer
+
+
+def within_limit(rewritten: str, formula: str) -> str:
+    """The rewritten formula, refused if that made it longer than Excel allows."""
+    if len(rewritten) > max(MAX_FORMULA_LENGTH, len(formula)):
+        raise LimitExceededError(
+            f"A formula would be longer than {MAX_FORMULA_LENGTH:,} characters, the limit in "
+            "Excel, with its references written out. Use shorter names, or split the formula."
+        )
+    return rewritten
 
 
 class ReferenceRewriter(ABC):
@@ -23,7 +36,7 @@ class ReferenceRewriter(ABC):
 
     def formula(self, formula: str, host: str) -> str:
         """Rewrite a formula that starts with "=" ."""
-        tokenizer = Tokenizer(formula)
+        tokenizer = FormulaTokenizer(formula)
         for token in tokenizer.items:
             if token.subtype == Token.RANGE:
                 token.value = self.reference(token.value, host)

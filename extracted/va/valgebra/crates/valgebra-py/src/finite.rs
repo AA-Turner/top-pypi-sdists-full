@@ -2,11 +2,11 @@
 //!
 //! `t ⊆ s` holds exactly where no value of `t` lies outside `s` [FCB08, §4.1],
 //! so a subject of finitely many values is related by the membership of each:
-//! a value outside refutes the pair, and every value inside proves it. The
-//! relation asks this where the rules decline, before the readings past them,
-//! of a subject built from constants -- a literal, `None`, `bool`, and fixed
-//! sequences, closed records and unions of them -- the shape JSON Schema means
-//! by `const` and `enum`.
+//! a value outside refutes the pair, and every value inside proves it where the
+//! values walked stand for all the subject holds. The relation asks this where
+//! the rules decline, before the readings past them, of a subject built from
+//! constants -- a literal, `None`, `bool`, and fixed sequences, closed records and
+//! unions of them -- the shape JSON Schema means by `const` and `enum`.
 //!
 //! A value stands for its literal's whole set only where the constant is that
 //! set alone (`docs/explanation/soundness.md`, "A literal is its constant's class under
@@ -17,6 +17,11 @@
 //! attribute, no constant past those types, and no bound or step but an exact
 //! `int`, `bool` or `float` or the standard library's `Fraction` or `Decimal`,
 //! since another number's comparison runs code of its own ([`walked_alike`]).
+//!
+//! A container built here is not its shape's whole set. `tuple[None]` holds every
+//! instance of a `tuple` subclass whose one item is `None`, and a closed record the
+//! dict whose key is an instance of a `str` subclass. Containers inside prove the pair
+//! only where the supertype reads no type ([`stand_for_their_shapes`]).
 //!
 //! A refutation asks less. A value of `t` outside `s` is one whatever a predicate
 //! of either answers, where it is in `t` with that predicate refusing every value
@@ -31,8 +36,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
 use rustc_hash::{FxHashMap, FxHashSet};
 use valgebra_core::{
-    Atom, ClassIx, Constraint, DefIx, Field, LeafRelations as _, Polarity, PredIx, Relation,
-    Schema, SeqKind,
+    Atom, ClassIx, ConstIx, Constraint, DefIx, Field, LeafRelations as _, Polarity, PredIx,
+    Relation, Schema, SeqKind,
 };
 
 use crate::oracle::{PoolRelations, is_exact_rational};
@@ -366,6 +371,51 @@ pub(crate) fn walked_alike(
     })
 }
 
+/// Whether what `supertype` answers of `values` it answers of every value the shapes they
+/// were built from denote, `supertype` being one a walk reads alike ([`walked_alike`]).
+///
+/// The basic type of a constant is a singleton [FCB08, p. 17], and a container's shape is
+/// not one: it holds the instances of the container's subclasses, and a field's name every
+/// key equal to it. A walk reads an item, a length and a bound off what a value holds, so
+/// two atoms alone tell those from the value built: a class, and a constant where a clause
+/// reads a key.
+pub(crate) fn stand_for_their_shapes(
+    values: &[Bound<'_, PyAny>],
+    supertype: &Schema,
+    definitions: &[Schema],
+) -> bool {
+    let is_a_container = |value: &Bound<'_, PyAny>| {
+        value.is_instance_of::<PyTuple>()
+            || value.is_instance_of::<PyList>()
+            || value.is_instance_of::<PyDict>()
+    };
+    !values.iter().any(is_a_container) || !reads_a_type(supertype, definitions)
+}
+
+/// Whether a class stands in `schema`, or a constant in the key of a clause, through every
+/// definition a reference reaches.
+fn reads_a_type(schema: &Schema, definitions: &[Schema]) -> bool {
+    let mut pending = vec![(schema, false)];
+    let mut seen = FxHashSet::default();
+    let mut parts = Vec::new();
+    while let Some((node, in_a_key)) = pending.pop() {
+        match node {
+            Schema::Instance(_) => return true,
+            Schema::Literal(_) if in_a_key => return true,
+            Schema::Ref(at) if seen.insert((*at, in_a_key)) => {
+                parts.extend(definitions.get(at.get()));
+            }
+            Schema::KeyedMap { defaults, .. } => {
+                pending.extend(defaults.iter().map(|clause| (&clause.key, true)));
+            }
+            _ => {}
+        }
+        pushed_children(node, &mut parts);
+        pending.extend(parts.drain(..).map(|part| (part, in_a_key)));
+    }
+    false
+}
+
 /// The bound of `schema` on the side a pair read for a refuting value takes it: its atoms
 /// that are facts about a value as they are ([`an_atom_is_a_fact`]), and every other cut to
 /// the bound `side` names ([`Schema::materialized`]), a reference among them where its
@@ -416,6 +466,13 @@ pub(crate) fn bounded_by_facts(
 /// stands, for a decider to ask where it reads one. Code may answer two calls apart, so what
 /// it answered here is no proof.
 ///
+/// A refutation stands on a value too. One inside the subject at its least and outside the
+/// supertype at its most, with each place both sides hold at its own bound, is a value of the
+/// difference whatever else the code takes: `{"on": True, "n": True}` is in `{"on": bool,
+/// "n": int}` and outside `{"on": bool, "n": P}` for a `P` that refuses `True`. No decider
+/// asks `P` of an `int`, which names no constant, so the pair as it stands is left open past
+/// every reading, for twenty times what the value takes.
+///
 /// The pairs that part it hold none of the code, so the rules and the values mostly answer
 /// them, for less than the readings past the rules spend to decline the pair. A meet they
 /// leave open is asked them again below what it leaves out as well
@@ -447,15 +504,15 @@ pub(crate) fn read_at_the_bounds_of_its_code(
         let above = places_of_code(supertype);
         shared.retain(|place| bounds.contains_key(&place.0) && above.contains(place));
     }
-    let pair_at = |the_most: bool, to_stand: bool| {
+    let pair_at = |the_most: bool, shared_is_one_set: bool, asked_stands: bool| {
         [(subject, true), (supertype, false)].map(|(side, grows)| {
             let set_of = |atom: Atom<'_>, inside: bool| {
                 let code = Code::of(atom)?;
                 let sets = bounds.get(&code)?;
-                if to_stand && *sets != any_set {
+                if asked_stands && *sets != any_set {
                     return None;
                 }
-                let is_one_set = !to_stand && shared.contains(&(code, inside));
+                let is_one_set = shared_is_one_set && shared.contains(&(code, inside));
                 let takes_most = (is_one_set || grows != inside) == the_most;
                 let [least, most] = sets;
                 Some(if takes_most { most } else { least }.clone())
@@ -475,7 +532,7 @@ pub(crate) fn read_at_the_bounds_of_its_code(
         }
     };
     let read_at = |the_most: bool, to_stand: bool, past_the_rules: bool| {
-        let pair = pair_at(the_most, to_stand);
+        let pair = pair_at(the_most, !to_stand, to_stand);
         let mut answer = by_rules_and_values(&pair)?;
         let [below, above] = &pair;
         if answer == Relation::Unknown
@@ -496,8 +553,14 @@ pub(crate) fn read_at_the_bounds_of_its_code(
         // and its own readings follow.
         Ok::<_, PyErr>(asked < bounds.len() && read_at(the_most, true, past_the_rules)? == answer)
     };
+    let refuted_by_a_value = || {
+        let [below, above] = pair_at(false, false, false);
+        Ok::<_, PyErr>(by_values(&below, &above)? == Relation::Fails)
+    };
     let at_the_least = read_at(false, false, false)?;
-    if at_the_least == Relation::Fails && stands(false, false, Relation::Fails)? {
+    if at_the_least == Relation::Fails
+        && (stands(false, false, Relation::Fails)? || refuted_by_a_value()?)
+    {
         return Ok(Some(Relation::Fails));
     }
     if at_the_least == Relation::Unknown {
@@ -513,6 +576,86 @@ pub(crate) fn read_at_the_bounds_of_its_code(
         (Relation::Holds, Relation::Fails) | (Relation::Fails, Relation::Holds)
     );
     Ok(are_parted.then_some(Relation::Unknown))
+}
+
+/// The answer of a pair with `bool`, and each class whose instances are its listed values,
+/// written as the union of its constants; `None` where neither side holds one, or where each
+/// atom of the two answers a walk as it answers a proof.
+///
+/// Each constant has a type of its own [FCB08, §4.2], and a finite set is the union of its
+/// constants', so the pair is the same pair, and `bool` is related as `Literal[True, False]`. The deciders ask code
+/// of the caller's of the constants a schema names, and `bool` names none: `{"c": bool}`
+/// below `{"c": P}` puts no question to `P`, where the record of the two literals puts both.
+/// Every reading is asked of the pair written so, and its answer is the pair's.
+///
+/// A definition keeps its `bool`, which its recursion reads whole.
+pub(crate) fn read_by_the_constants_of(
+    py: Python<'_>,
+    oracle: &PoolRelations<'_, '_>,
+    pair: [&Schema; 2],
+    literals: &[Py<PyAny>],
+    definitions: &[Schema],
+    ask: impl FnOnce([&Schema; 2], &[Py<PyAny>]) -> PyResult<Relation>,
+) -> PyResult<Option<Relation>> {
+    let mut named = BTreeSet::new();
+    let mut pending = pair.to_vec();
+    while let Some(node) = pending.pop() {
+        if matches!(node, Schema::Bool | Schema::Instance(_)) {
+            named.insert(node);
+        }
+        pushed_children(node, &mut pending);
+    }
+    let mut finite = Vec::new();
+    for node in named {
+        let values = match node {
+            Schema::Instance(at) => literals
+                .get(at.get())
+                .and_then(|class| the_values_of(oracle, class.bind(py))),
+            node => values_of(py, node, literals)?,
+        };
+        let values = values.filter(|values| values.len() <= FINITE_VALUES);
+        finite.extend(values.map(|values| (node, values)));
+    }
+    let alike = |side: &&Schema| walked_alike(py, oracle, side, literals, definitions);
+    if finite.is_empty() || pair.iter().all(alike) {
+        return Ok(None);
+    }
+    // Each is one object, so the slot of one the pool holds is found by identity.
+    let mut pool: Vec<_> = literals.iter().map(|one| one.clone_ref(py)).collect();
+    let mut constant = |value: &Bound<'_, PyAny>| {
+        let held = pool.iter().position(|one| one.is(value));
+        Schema::Literal(ConstIx::new(held.unwrap_or_else(|| {
+            pool.push(value.clone().unbind());
+            pool.len() - 1
+        })))
+    };
+    let listed: FxHashMap<&Schema, Schema> = finite
+        .into_iter()
+        .map(|(node, values)| (node, Schema::union(values.iter().map(&mut constant))))
+        .collect();
+    let constants_of = |atom: Atom<'_>, _: bool| match atom {
+        Atom::Node(node) => listed.get(node).cloned(),
+        Atom::Constraint(_) => None,
+    };
+    let written = pair.map(|side| side.assigned(&constants_of));
+    let [below, above] = &written;
+    let [subject, supertype] = pair;
+    let below = below.as_ref().unwrap_or(subject);
+    let above = above.as_ref().unwrap_or(supertype);
+    ask([below, above], &pool).map(Some)
+}
+
+/// The values of a class whose instances are listed: the members of an enumeration that is
+/// their union, and the one instance of the type of `...` and of `NotImplemented`.
+fn the_values_of<'py>(
+    oracle: &PoolRelations<'py, '_>,
+    class: &Bound<'py, PyAny>,
+) -> Option<Vec<Bound<'py, PyAny>>> {
+    let py = class.py();
+    let alone = [py.Ellipsis(), py.NotImplemented()].map(|one| one.into_bound(py));
+    let one = alone.into_iter().find(|one| class.is(one.get_type()));
+    one.map(|one| vec![one])
+        .or_else(|| oracle.enum_members(class))
 }
 
 /// Code of the caller's that an atom asks about a value: a predicate, or a class, whose
@@ -686,10 +829,8 @@ fn constants_named<'a, 'py>(
             }
             Schema::Instance(at) => {
                 if let Some(class) = object_at(at.get()) {
-                    let alone = [py.Ellipsis(), py.NotImplemented()].map(|one| one.into_bound(py));
-                    let alone = alone.into_iter().filter(|one| class.is(one.get_type()));
-                    let members = oracle.enum_members(class).into_iter().flatten();
-                    constants.extend(alone.chain(members).map(|one| (None, one)));
+                    let values = the_values_of(oracle, class).into_iter().flatten();
+                    constants.extend(values.map(|one| (None, one)));
                 }
             }
             _ => {}

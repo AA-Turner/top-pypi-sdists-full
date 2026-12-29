@@ -1,8 +1,8 @@
 import io
 import csv
-import sys
 import shutil
 import pathlib
+import tempfile
 from collections import OrderedDict
 
 import pytest
@@ -75,21 +75,7 @@ def test_UnicodeWriter(tmp_path, row, expected):
 
 @pytest.mark.parametrize(
     'quoting',
-    [
-        pytest.param(
-            csv.QUOTE_ALL,
-            marks=pytest.mark.xfail(
-                sys.version_info >= (3, 10), reason="https://bugs.python.org/issue44861")),
-        pytest.param(
-            csv.QUOTE_MINIMAL,
-            marks=pytest.mark.xfail(
-                sys.version_info >= (3, 10), reason="https://bugs.python.org/issue44861")),
-        pytest.param(
-            csv.QUOTE_NONNUMERIC,
-            marks=pytest.mark.xfail(
-                sys.version_info >= (3, 10), reason="https://bugs.python.org/issue44861")),
-        csv.QUOTE_NONE,
-    ],
+    [csv.QUOTE_ALL, csv.QUOTE_MINIMAL, csv.QUOTE_NONNUMERIC, csv.QUOTE_NONE],
     ids=QUOTING)
 def test_roundtrip_escapechar(tmp_path, quoting, escapechar='\\', row=['\\spam', 'eggs']):
     filename = tmp_path / 'spam.csv'
@@ -118,6 +104,29 @@ def test_iterrows_with_bom(tmp_path):
     filepath.write_text('\ufeffcol1,col2\nval1,val2', encoding='utf8')
     rows = list(iterrows(filepath))
     assert rows[0] == ['col1', 'col2']
+
+
+@pytest.mark.parametrize('operation', ['rewrite', 'add_rows'])
+def test_failed_write_removes_temporary_file(tmp_path, monkeypatch, operation):
+    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path))
+    filename = tmp_path / 'data.csv'
+    original = b'a,b\r\n1,2\r\n'
+    filename.write_bytes(original)
+
+    def visit(i, row):
+        if i:
+            raise ValueError('invalid row')
+        return row
+
+    if operation == 'rewrite':
+        with pytest.raises(ValueError, match='invalid row'):
+            rewrite(filename, visit)
+    else:
+        with pytest.raises(csv.Error):
+            add_rows(filename, None)
+
+    assert filename.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [filename]
 
 
 def test_rewrite(tmp_path, tsvname=str(TESTDIR / 'tsv.txt'), csvname=str(TESTDIR / 'csv.txt')):
@@ -162,6 +171,13 @@ def test_UnicodeReader_comments(lines=['1,x,y', ' *1,a,b', 'a,b,c', '*1,1,2']):
     assert reader.comments[0] == (3, '1,1,2')
 
 
+def test_literal_comment_prefix():
+    dialect = Dialect(commentPrefix='//', skipRows=1)
+    with UnicodeReader(['/source', '///usr/local', 'value'], dialect=dialect) as reader:
+        assert list(reader) == [['value']]
+    assert reader.comments == [(0, '/source'), (1, '/usr/local')]
+
+
 def test_iterrows_iterable():
     def lines():
         for _ in range(10):
@@ -199,12 +215,13 @@ def test_UnicodeDictReader_duplicate_columns():
             assert list(r)[0]['a'] == '2'  # last value wins
 
 
-def test_UnicodeReaderWithLineNumber(tmp_path):
+@pytest.mark.parametrize('newline', [b'\n', b'\r\n', b'\r'])
+def test_UnicodeReaderWithLineNumber(tmp_path, newline):
     p = tmp_path / 'test.csv'
-    p.write_text('col1,col2\n"a\n\nb",c')
+    p.write_bytes(newline.join([b'col1,col2', b'"a', b'', b'b",c', b'd,e']))
     with UnicodeReaderWithLineNumber(p) as reader:
         linenos = [item[0] for item in reader]
-        assert linenos == [1, 4]
+        assert linenos == [1, 4, 5]
 
 
 def test_UnicodeReader_R_encodings(tmp_path):

@@ -4,6 +4,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.edit_websocket_trigger_filter_logic import EditWebsocketTriggerFilterLogic
+from ..models.edit_websocket_trigger_mode import EditWebsocketTriggerMode
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -37,6 +38,9 @@ class EditWebsocketTrigger:
             are combined with `filter_logic`.
         can_return_message (bool): If true, the script can return a message to send back through the WebSocket
         can_return_error_result (bool): If true, error results are sent back through the WebSocket
+        mode (Union[Unset, EditWebsocketTriggerMode]): job trigger mode
+        apply_mode (Union[Unset, bool]): Also apply `mode`, which an update of this kind of trigger otherwise ignores. A
+            fork keeps its own mode either way
         filter_logic (Union[Unset, EditWebsocketTriggerFilterLogic]): Logic to apply when evaluating the top-level
             filters. 'and' requires all of them to match, 'or' requires any of them to match. Nested
             `any_of`/`all_of`/`none_of` groups carry their own logic. Default: EditWebsocketTriggerFilterLogic.AND.
@@ -68,6 +72,8 @@ class EditWebsocketTrigger:
     filters: List[Any]
     can_return_message: bool
     can_return_error_result: bool
+    mode: Union[Unset, EditWebsocketTriggerMode] = UNSET
+    apply_mode: Union[Unset, bool] = UNSET
     filter_logic: Union[Unset, EditWebsocketTriggerFilterLogic] = EditWebsocketTriggerFilterLogic.AND
     run_on_filter_error: Union[Unset, bool] = False
     initial_messages: Union[
@@ -98,6 +104,11 @@ class EditWebsocketTrigger:
 
         can_return_message = self.can_return_message
         can_return_error_result = self.can_return_error_result
+        mode: Union[Unset, str] = UNSET
+        if not isinstance(self.mode, Unset):
+            mode = self.mode.value
+
+        apply_mode = self.apply_mode
         filter_logic: Union[Unset, str] = UNSET
         if not isinstance(self.filter_logic, Unset):
             filter_logic = self.filter_logic.value
@@ -156,6 +167,10 @@ class EditWebsocketTrigger:
                 "can_return_error_result": can_return_error_result,
             }
         )
+        if mode is not UNSET:
+            field_dict["mode"] = mode
+        if apply_mode is not UNSET:
+            field_dict["apply_mode"] = apply_mode
         if filter_logic is not UNSET:
             field_dict["filter_logic"] = filter_logic
         if run_on_filter_error is not UNSET:
@@ -208,6 +223,15 @@ class EditWebsocketTrigger:
         can_return_message = d.pop("can_return_message")
 
         can_return_error_result = d.pop("can_return_error_result")
+
+        _mode = d.pop("mode", UNSET)
+        mode: Union[Unset, EditWebsocketTriggerMode]
+        if isinstance(_mode, Unset):
+            mode = UNSET
+        else:
+            mode = EditWebsocketTriggerMode(_mode)
+
+        apply_mode = d.pop("apply_mode", UNSET)
 
         _filter_logic = d.pop("filter_logic", UNSET)
         filter_logic: Union[Unset, EditWebsocketTriggerFilterLogic]
@@ -291,6 +315,8 @@ class EditWebsocketTrigger:
             filters=filters,
             can_return_message=can_return_message,
             can_return_error_result=can_return_error_result,
+            mode=mode,
+            apply_mode=apply_mode,
             filter_logic=filter_logic,
             run_on_filter_error=run_on_filter_error,
             initial_messages=initial_messages,

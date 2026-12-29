@@ -71,6 +71,7 @@ CONSUMER_SUPPLIED: dict[str, str] = {
     "pytest": "application_sdk.testing runs under the app's test runner",
     "pytest-asyncio": "application_sdk.testing fixtures, under the app's test runner",
     "hypothesis": "application_sdk.testing.hypothesis strategies, for the app's tests",
+    "fastavro": "store-assert's Avro RECORDS check reads the Avro the app writes, with the app's fastavro",
     "psycopg": "sql_typecasters attaches to the Postgres driver the app ships",
     "psycopg2-binary": "sql_typecasters attaches to the Postgres driver the app ships",
 }
@@ -98,6 +99,7 @@ PUBLISHED_CVE_FLOORS: dict[str, str] = {
 #: Extra requirements with no import site, and why the extra carries them.
 EXTRA_NO_IMPORT_SITE: dict[str, str] = {
     "dnspython": "[mcp]: published CVE floor on a fastmcp -> email-validator dependency",
+    "fastmcp-slim": "[mcp]: published CVE floor on the package fastmcp wraps",
     "httpx2": "[tests]: starlette's TestClient transport, for the app's own tests",
 }
 

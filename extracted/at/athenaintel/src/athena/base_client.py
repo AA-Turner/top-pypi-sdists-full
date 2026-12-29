@@ -21,9 +21,13 @@ if typing.TYPE_CHECKING:
     from .computer.client import AsyncComputerClient, ComputerClient
     from .connectors.client import AsyncConnectorsClient, ConnectorsClient
     from .databases.client import AsyncDatabasesClient, DatabasesClient
+    from .favorites.client import AsyncFavoritesClient, FavoritesClient
     from .lakehouse_namespaces.client import AsyncLakehouseNamespacesClient, LakehouseNamespacesClient
+    from .mcp_servers.client import AsyncMcpServersClient, McpServersClient
     from .meetings.client import AsyncMeetingsClient, MeetingsClient
+    from .notebooks.client import AsyncNotebooksClient, NotebooksClient
     from .query.client import AsyncQueryClient, QueryClient
+    from .recents.client import AsyncRecentsClient, RecentsClient
     from .semantic_model.client import AsyncSemanticModelClient, SemanticModelClient
     from .sessions.client import AsyncSessionsClient, SessionsClient
     from .tasks.client import AsyncTasksClient, TasksClient
@@ -106,6 +110,7 @@ class BaseAthena:
             else httpx.Client(timeout=_defaulted_timeout),
             timeout=_defaulted_timeout,
         )
+        self._agents: typing.Optional[AgentsClient] = None
         self._aop: typing.Optional[AopClient] = None
         self._approvals: typing.Optional[ApprovalsClient] = None
         self._assets: typing.Optional[AssetsClient] = None
@@ -116,8 +121,12 @@ class BaseAthena:
         self._connectors: typing.Optional[ConnectorsClient] = None
         self._databases: typing.Optional[DatabasesClient] = None
         self._lakehouse_namespaces: typing.Optional[LakehouseNamespacesClient] = None
+        self._mcp_servers: typing.Optional[McpServersClient] = None
         self._users: typing.Optional[UsersClient] = None
+        self._favorites: typing.Optional[FavoritesClient] = None
+        self._recents: typing.Optional[RecentsClient] = None
         self._meetings: typing.Optional[MeetingsClient] = None
+        self._notebooks: typing.Optional[NotebooksClient] = None
         self._query: typing.Optional[QueryClient] = None
         self._semantic_model: typing.Optional[SemanticModelClient] = None
         self._sessions: typing.Optional[SessionsClient] = None
@@ -125,7 +134,14 @@ class BaseAthena:
         self._threads: typing.Optional[ThreadsClient] = None
         self._tools: typing.Optional[ToolsClient] = None
         self._workspaces: typing.Optional[WorkspacesClient] = None
-        self._agents: typing.Optional[AgentsClient] = None
+
+    @property
+    def agents(self):
+        if self._agents is None:
+            from .agents.client import AgentsClient  # noqa: E402
+
+            self._agents = AgentsClient(client_wrapper=self._client_wrapper)
+        return self._agents
 
     @property
     def aop(self):
@@ -208,6 +224,14 @@ class BaseAthena:
         return self._lakehouse_namespaces
 
     @property
+    def mcp_servers(self):
+        if self._mcp_servers is None:
+            from .mcp_servers.client import McpServersClient  # noqa: E402
+
+            self._mcp_servers = McpServersClient(client_wrapper=self._client_wrapper)
+        return self._mcp_servers
+
+    @property
     def users(self):
         if self._users is None:
             from .users.client import UsersClient  # noqa: E402
@@ -216,12 +240,36 @@ class BaseAthena:
         return self._users
 
     @property
+    def favorites(self):
+        if self._favorites is None:
+            from .favorites.client import FavoritesClient  # noqa: E402
+
+            self._favorites = FavoritesClient(client_wrapper=self._client_wrapper)
+        return self._favorites
+
+    @property
+    def recents(self):
+        if self._recents is None:
+            from .recents.client import RecentsClient  # noqa: E402
+
+            self._recents = RecentsClient(client_wrapper=self._client_wrapper)
+        return self._recents
+
+    @property
     def meetings(self):
         if self._meetings is None:
             from .meetings.client import MeetingsClient  # noqa: E402
 
             self._meetings = MeetingsClient(client_wrapper=self._client_wrapper)
         return self._meetings
+
+    @property
+    def notebooks(self):
+        if self._notebooks is None:
+            from .notebooks.client import NotebooksClient  # noqa: E402
+
+            self._notebooks = NotebooksClient(client_wrapper=self._client_wrapper)
+        return self._notebooks
 
     @property
     def query(self):
@@ -278,14 +326,6 @@ class BaseAthena:
 
             self._workspaces = WorkspacesClient(client_wrapper=self._client_wrapper)
         return self._workspaces
-
-    @property
-    def agents(self):
-        if self._agents is None:
-            from .agents.client import AgentsClient  # noqa: E402
-
-            self._agents = AgentsClient(client_wrapper=self._client_wrapper)
-        return self._agents
 
 
 class AsyncBaseAthena:
@@ -361,6 +401,7 @@ class AsyncBaseAthena:
             else httpx.AsyncClient(timeout=_defaulted_timeout),
             timeout=_defaulted_timeout,
         )
+        self._agents: typing.Optional[AsyncAgentsClient] = None
         self._aop: typing.Optional[AsyncAopClient] = None
         self._approvals: typing.Optional[AsyncApprovalsClient] = None
         self._assets: typing.Optional[AsyncAssetsClient] = None
@@ -371,8 +412,12 @@ class AsyncBaseAthena:
         self._connectors: typing.Optional[AsyncConnectorsClient] = None
         self._databases: typing.Optional[AsyncDatabasesClient] = None
         self._lakehouse_namespaces: typing.Optional[AsyncLakehouseNamespacesClient] = None
+        self._mcp_servers: typing.Optional[AsyncMcpServersClient] = None
         self._users: typing.Optional[AsyncUsersClient] = None
+        self._favorites: typing.Optional[AsyncFavoritesClient] = None
+        self._recents: typing.Optional[AsyncRecentsClient] = None
         self._meetings: typing.Optional[AsyncMeetingsClient] = None
+        self._notebooks: typing.Optional[AsyncNotebooksClient] = None
         self._query: typing.Optional[AsyncQueryClient] = None
         self._semantic_model: typing.Optional[AsyncSemanticModelClient] = None
         self._sessions: typing.Optional[AsyncSessionsClient] = None
@@ -380,7 +425,14 @@ class AsyncBaseAthena:
         self._threads: typing.Optional[AsyncThreadsClient] = None
         self._tools: typing.Optional[AsyncToolsClient] = None
         self._workspaces: typing.Optional[AsyncWorkspacesClient] = None
-        self._agents: typing.Optional[AsyncAgentsClient] = None
+
+    @property
+    def agents(self):
+        if self._agents is None:
+            from .agents.client import AsyncAgentsClient  # noqa: E402
+
+            self._agents = AsyncAgentsClient(client_wrapper=self._client_wrapper)
+        return self._agents
 
     @property
     def aop(self):
@@ -463,6 +515,14 @@ class AsyncBaseAthena:
         return self._lakehouse_namespaces
 
     @property
+    def mcp_servers(self):
+        if self._mcp_servers is None:
+            from .mcp_servers.client import AsyncMcpServersClient  # noqa: E402
+
+            self._mcp_servers = AsyncMcpServersClient(client_wrapper=self._client_wrapper)
+        return self._mcp_servers
+
+    @property
     def users(self):
         if self._users is None:
             from .users.client import AsyncUsersClient  # noqa: E402
@@ -471,12 +531,36 @@ class AsyncBaseAthena:
         return self._users
 
     @property
+    def favorites(self):
+        if self._favorites is None:
+            from .favorites.client import AsyncFavoritesClient  # noqa: E402
+
+            self._favorites = AsyncFavoritesClient(client_wrapper=self._client_wrapper)
+        return self._favorites
+
+    @property
+    def recents(self):
+        if self._recents is None:
+            from .recents.client import AsyncRecentsClient  # noqa: E402
+
+            self._recents = AsyncRecentsClient(client_wrapper=self._client_wrapper)
+        return self._recents
+
+    @property
     def meetings(self):
         if self._meetings is None:
             from .meetings.client import AsyncMeetingsClient  # noqa: E402
 
             self._meetings = AsyncMeetingsClient(client_wrapper=self._client_wrapper)
         return self._meetings
+
+    @property
+    def notebooks(self):
+        if self._notebooks is None:
+            from .notebooks.client import AsyncNotebooksClient  # noqa: E402
+
+            self._notebooks = AsyncNotebooksClient(client_wrapper=self._client_wrapper)
+        return self._notebooks
 
     @property
     def query(self):
@@ -533,14 +617,6 @@ class AsyncBaseAthena:
 
             self._workspaces = AsyncWorkspacesClient(client_wrapper=self._client_wrapper)
         return self._workspaces
-
-    @property
-    def agents(self):
-        if self._agents is None:
-            from .agents.client import AsyncAgentsClient  # noqa: E402
-
-            self._agents = AsyncAgentsClient(client_wrapper=self._client_wrapper)
-        return self._agents
 
 
 def _get_base_url(*, base_url: typing.Optional[str] = None, environment: AthenaEnvironment) -> str:

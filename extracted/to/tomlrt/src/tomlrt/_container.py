@@ -8,8 +8,6 @@ Mutations update the slot stream through `_bindings`, `_header`, and
 
 from __future__ import annotations
 
-import contextlib
-import copy
 import sys
 from collections.abc import Mapping
 from datetime import date, datetime, time
@@ -63,11 +61,13 @@ from tomlrt._kind import _Kind
 from tomlrt._paths import validate_path
 from tomlrt._render import render
 from tomlrt._scalar import (
+    ATOMIC_TYPES,
     CHECKED_SCALARS,
     PLAIN_SCALARS,
     SCALAR_TYPES,
-    coerce_scalar,
+    deepcopy_payload,
     is_scalar,
+    scalar_node,
     validate_scalar,
 )
 from tomlrt._typecheck import (
@@ -81,16 +81,15 @@ from tomlrt._values import (
     ArrayValue,
     InlineTableEntry,
     InlineTableValue,
-    is_shareable_scalar,
+    ScalarValue,
     make_keyparts,
     retarget_value_newlines,
 )
-from tomlrt._view import _View, is_inline_value, is_structural
+from tomlrt._view import View, _ViewBase, is_inline_value, is_structural
 
 if TYPE_CHECKING:
     from collections.abc import (
         Callable,
-        Generator,
         Iterable,
         Iterator,
         MutableMapping,
@@ -101,9 +100,8 @@ if TYPE_CHECKING:
     from _typeshed import SupportsKeysAndGetItem, SupportsRichComparison
 
     from tomlrt._format import FormatOptions
-    from tomlrt._layout_ops import _SourceCapture
     from tomlrt._slots import KVSlot, Slot, StructuralHeaderSlot
-    from tomlrt._values import Scalar, Value
+    from tomlrt._values import CommaItem, Scalar, Value
 
 
 _T = TypeVar("_T")
@@ -111,7 +109,7 @@ _T = TypeVar("_T")
 _MISSING = object()
 
 
-class Container(_View, dict[str, Any]):
+class Container(_ViewBase, dict[str, Any]):
     """Dict-typed base for `Document` and `Table` views.
 
     Reads are pure dict operations. Section mutations use `_bindings`,
@@ -134,19 +132,12 @@ class Container(_View, dict[str, Any]):
     def _view_children(self) -> Iterator[object]:
         return iter(dict.values(self))
 
-    @override
-    def _reset_displaced(self) -> None:
-        # The displacement root decides which internal bindings survive.
-        # Per-node reset only forgets document-level attachment.
-        assert self._inline
-        self._layout_root = None
-
     def __init__(self) -> None:
         super().__init__()
         self._layout_root: Document | None = None
         self._name = ""
         self._inline = False
-        self._host: Array | AoT | Container | None = None
+        self._host: View | None = None
         self._bindings: dict[str, KVSlot] = {}
         self._header: StructuralHeaderSlot | None = None
         self._body_tail: Slot | None = None
@@ -166,19 +157,6 @@ class Container(_View, dict[str, Any]):
         return (header.key_path if header is not None else ()) + tuple(names)
 
     @property
-    def _parent(self) -> Container | None:
-        """The path-parent container, or ``None`` for an inline array element.
-
-        An AoT entry's immediate host is its array; its path parent is
-        the container holding that array. Assign :attr:`_host`, not this
-        read-only projection.
-        """
-        host = self._host
-        if isinstance(host, Container):
-            return host
-        return host._host if isinstance(host, AoT) else None  # noqa: SLF001
-
-    @property
     def _kind(self) -> _Kind:
         """The shape this container is in. See :class:`_Kind`."""
         if self._inline:
@@ -192,14 +170,8 @@ class Container(_View, dict[str, Any]):
         return _Kind.IMPLICIT_SECTION
 
     @property
+    @override
     def _needs_layout(self) -> bool:
-        """Whether this is a factory still holding its data in dict storage.
-
-        Such a container owns no slots and no inline value, so it renders
-        nothing and structural edits are pure dict edits. Layout appears
-        when it is attached to a document, or materialised in place by
-        the first comment written on it.
-        """
         if self._inline:
             return self._kind is _Kind.INLINE_FACTORY
         return self._layout_root is None
@@ -399,7 +371,7 @@ class Container(_View, dict[str, Any]):
         self,
         *,
         layout_root: Document | None,
-        parent: Container | AoT | Array | None,
+        parent: View | None,
         name: str | None,
     ) -> None:
         """Set the three common attachment fields shared by every Container.
@@ -502,7 +474,7 @@ class Container(_View, dict[str, Any]):
 
     def to_dict(self) -> dict[str, Any]:
         """Return a deep copy as a plain Python dictionary."""
-        out = _to_python(self)
+        out = _to_python(self, {})
         assert isinstance(out, dict)
         return out
 
@@ -512,7 +484,7 @@ class Container(_View, dict[str, Any]):
         """Synthesise ``value`` for direct storage under ``key`` on ``self``."""
         return _synth_value(value, self._layout_root, self, key)
 
-    def _materialise_layout(self, *, preserve_header: bool = False) -> None:
+    def _materialise_layout(self, *, keep_header: bool = False) -> None:
         """Give a factory backing layout without changing its public identity."""
         assert self._needs_layout
         _validate_input(self, inline_only=self._inline)
@@ -520,7 +492,7 @@ class Container(_View, dict[str, Any]):
             _synth_value(self, None, None)
         else:
             assert isinstance(self, Table)
-            _layout_ops.materialise_section(self, preserve_header=preserve_header)
+            _layout_ops.materialise_section(self, keep_header=keep_header)
 
     def _prepare_comment_write(self, key: str, *, materialize: bool) -> bool:
         """Ready this container's layout for a comment write on ``key``.
@@ -565,21 +537,11 @@ class Container(_View, dict[str, Any]):
         _validate_input(value, inline_only=self._inline, key=key)
         self._setitem_validated(key, value)
 
-    def _setitem_validated(
-        self, key: str, value: TomlInput, capture: _SourceCapture | None = None
-    ) -> None:
-        """Bind ``key`` to a ``value`` already checked for this container.
-
-        The body of `__setitem__` below the validation boundary.
-        `_validate_input` walks a value recursively, so re-entering
-        `__setitem__` from a path that has already validated costs the
-        whole walk again — quadratically so for the `_layout_ops`
-        population loops, which re-enter once per structural child.
-        """
+    def _setitem_validated(self, key: str, value: TomlInput) -> None:
+        """Bind ``key`` to a ``value`` already checked for this container."""
         if key in self and self[key] is value:
             return
-        if capture is None and not isinstance(value, SCALAR_TYPES):
-            value = _independent_of(value, self)
+        value = _independent_of(value, self)
         if self._needs_layout:
             dict.__setitem__(self, key, value)
             return
@@ -587,30 +549,23 @@ class Container(_View, dict[str, Any]):
             self._inline_setitem(key, value)
             return
         if is_structural(value):
-            if isinstance(value, AoT) and value._layout_root is None:  # noqa: SLF001
-                _layout_ops.attach_aot(self, key, value, capture)
-                return
-            if capture is None:
-                departing = dict.get(self, key)
-                capture = _layout_ops._SourceCapture((self,), departing=departing)  # noqa: SLF001
-                value = capture.capture(value)
+            value = _snapshot(value, self)
         if key in self:
-            self._overwrite_existing(key, value, capture)
+            self._overwrite_existing(key, value)
             return
-        self._insert_new(key, value, capture)
+        self._insert_new(key, value)
 
-    def _overwrite_existing(
-        self, key: str, value: TomlInput, capture: _SourceCapture | None = None
-    ) -> None:
+    def _overwrite_existing(self, key: str, value: TomlInput) -> None:
         """Replace the value at an already-bound key.
 
         Uses in-place swaps when the existing binding is a single KV.
-        Structural values take the delete + reinsert + move-to-anchor
-        path so the new view's Python identity becomes the live one.
+        Structural values replace the old binding outright, so the new
+        view's Python identity becomes the live one.
         """
         current = dict.__getitem__(self, key)
-        if is_scalar(current) and is_scalar(value):
-            self._replace_scalar(key, value)
+        if is_scalar(current) and (node := scalar_node(value)) is not None:
+            self._bindings[key].value = node
+            dict.__setitem__(self, key, value)
             return
         if not is_structural(value):
             self._replace_with_inline(key, value)
@@ -620,68 +575,30 @@ class Container(_View, dict[str, Any]):
         # `_validate_input` accepts and the branches above declined is
         # structural.
         assert isinstance(value, (Container, AoT))
-        with _layout_ops.reposition_install(self, key) as replacement:
-            replacement.promotion = self._insert_new(key, value, capture)
+        with _layout_ops.replacing(self, key) as place:
+            self._insert_new(key, value, place)
 
     def _insert_new(
-        self, key: str, value: TomlInput, capture: _SourceCapture | None
-    ) -> _layout_ops.PromotedHeader | None:
-        """Bind ``key`` for the first time at the document tail."""
-        if is_scalar(value):
-            # Deliberately not routed through `append_synth_kv`: that
-            # costs three extra call frames and a duplicated `is_scalar`
-            # test, measured at +6.5% on a scalar insert — the commonest
-            # mutation there is.
-            promotion = _layout_ops.append_direct_kv(self, key, coerce_scalar(value))
-            dict.__setitem__(self, key, value)
-            return promotion
-        if not is_structural(value):
-            return _layout_ops.append_synth_kv(self, key, value)
-        if isinstance(value, AoT):
-            return self._attach_aot(key, value)
-        # `_validate_input` leaves only a section table for this branch.
-        assert isinstance(value, Container)
-        self._attach_section(key, value, capture)
-        return None
-
-    def _attach_aot(self, key: str, value: AoT) -> _layout_ops.PromotedHeader | None:
-        """Install ``value`` (an AoT with layout) under ``key``.
-
-        Detached roots move with their live views; owned sources are copied.
-        """
-        if not _can_adopt(value, self._attached_doc):
-            return _layout_ops.clone_headered_layout(self, key, value)
-        if value:
-            _layout_ops.adopt_private_block(self, key, value)
-            return None
-        return _layout_ops.attach_aot(self, key, value, None)
-
-    def _attach_section(
-        self, key: str, source: Container, capture: _SourceCapture | None = None
+        self, key: str, value: TomlInput, place: _layout_ops.Place | None = None
     ) -> None:
-        """Install ``source`` (a section-flavoured Table) under ``key``.
-
-        As with AoTs, synthesize factories, adopt private layout, and clone
-        public sources.
-        """
-        if source._layout_root is None:
-            assert isinstance(source, Table), "a section factory must be a Table"
-            _layout_ops.attach_section_at(self, (key,), source, capture=capture)
-        elif _can_adopt(source, self._attached_doc):
-            if source._header is not None:
-                _layout_ops.adopt_private_block(self, key, source)
-            else:
-                _layout_ops.adopt_private_implicit(self, key, source)
-        elif source._header is not None or isinstance(source, Document):
-            _layout_ops.clone_headered_layout(self, key, source)
+        """Bind an absent ``key``, a structural value going in ``place`` if it can."""
+        node = scalar_node(value)
+        if node is not None:
+            # Deliberately not routed through `append_synth_kv`: that
+            # costs three extra call frames, measured at +6.5% on a
+            # scalar insert — the commonest mutation there is.
+            _layout_ops.append_direct_kv(self, key, node)
+            dict.__setitem__(self, key, value)
+        elif not is_structural(value):
+            _layout_ops.append_synth_kv(self, key, value)
+        elif value._layout_root is None and isinstance(value, Table):  # noqa: SLF001
+            _layout_ops.attach_section_at(self, (key,), value, place=place)
+        elif value._layout_root is None and isinstance(value, AoT) and value:  # noqa: SLF001
+            _layout_ops.attach_aot(self, key, value, place)
         else:
-            _layout_ops.clone_implicit_section(self, key, source)
-
-    def _replace_scalar(self, key: str, value: Scalar) -> None:
-        """Replace a scalar while preserving its existing KV slot."""
-        slot = self._bindings[key]
-        slot.value = coerce_scalar(value)
-        dict.__setitem__(self, key, value)
+            _layout_ops.install_layout(
+                self, key, value, move=_can_adopt(value), place=place
+            )
 
     def _replace_with_inline(self, key: str, value: TomlInput) -> None:
         """Prepare an inline value before replacing its current binding.
@@ -692,14 +609,8 @@ class Container(_View, dict[str, Any]):
         cst, decoded = self._synth_local_value(key, value)
         old = dict.__getitem__(self, key)
         if is_structural(old):
-            with _layout_ops.reposition_install(self, key) as replacement:
-                replacement.promotion = _layout_ops.append_direct_kv(
-                    self,
-                    key,
-                    cst,
-                    reinstall_as_dotted=replacement.dotted,
-                    replacement=replacement,
-                )
+            with _layout_ops.replacing(self, key) as place:
+                _layout_ops.append_direct_kv(self, key, cst, place=place)
                 dict.__setitem__(self, key, decoded)
             return
         slot = self._bindings[key]
@@ -764,12 +675,10 @@ class Container(_View, dict[str, Any]):
             else:
                 items = list(other)
         items.extend(kwargs.items())
-        # Updating from a mapping must not consume it, and reading it
-        # once up front keeps an install that unbinds one of its keys
-        # from cutting the read short.
-        with _sources_kept_intact(self._layout_root, (v for _, v in items)):
-            for k, v in items:
-                self[k] = v
+        # Reading the source once up front keeps an install that unbinds
+        # one of its keys from cutting the read short.
+        for k, v in items:
+            self[k] = v
 
     @override
     def setdefault(self, key: str, default: Any = None) -> Any:
@@ -837,6 +746,25 @@ class Container(_View, dict[str, Any]):
         assert isinstance(cloned, Container)
         return cloned
 
+    @override
+    def _deepcopy_scalars(self, memo: dict[int, object]) -> None:
+        for key, child in list(dict.items(self)):
+            if type(child) in ATOMIC_TYPES:
+                continue
+            if isinstance(child, View):
+                child._deepcopy_scalars(memo)  # noqa: SLF001
+                continue
+            new = deepcopy_payload(child, memo)
+            dict.__setitem__(self, key, new)
+            if self._needs_layout:
+                continue
+            holder = (
+                _inline_ops.leaf_entry(self, key)
+                if self._inline
+                else self._bindings[key]
+            )
+            _replace_payload(holder, new)
+
     # ------------------------------------------------------------------
     # Inline-table dispatch
     # ------------------------------------------------------------------
@@ -891,13 +819,10 @@ class Container(_View, dict[str, Any]):
             key=parts[-1],
         )
         value = _independent_of(value, cur)
-        capture = None
         if promote:
-            prefix = parts[:i]
-            _check_table_promotions(self, prefix)
-            capture = _layout_ops._SourceCapture((cur,))  # noqa: SLF001
-            value = capture.capture(value)
-            cur = _promote_tables(self, prefix)
+            _check_table_promotions(self, parts[:i])
+            value = _snapshot(value, cur)
+            cur = _promote_tables(self, parts[:i])
         if i == len(parts) - 1:
             host = cur
         elif cur._inline:  # noqa: SLF001
@@ -912,7 +837,7 @@ class Container(_View, dict[str, Any]):
             host = _layout_ops.ensure_implicit_chain(cur, tuple(parts[i:-1]))
         else:
             host = cur._create_section_chain(parts[i:-1])  # noqa: SLF001
-        host._setitem_validated(parts[-1], value, capture)  # noqa: SLF001
+        host._setitem_validated(parts[-1], value)  # noqa: SLF001
         return host[parts[-1]]
 
     def ensure_table(
@@ -1040,8 +965,8 @@ class Container(_View, dict[str, Any]):
         self[key] = AoT()
         result = dict.__getitem__(self, key)
         assert isinstance(result, AoT)
-        for body in entries:
-            entry = _layout_ops.add_aot_entry(result, {})
+        _layout_ops.insert_aot_entries(result, [{}] * len(entries))
+        for entry, body in zip(result, entries, strict=True):
             _layout_ops.populate_promoted_inline_entries(entry, body)
         # Apply saved leading to the first entry header and saved eol to
         # the last entry's last slot.
@@ -1088,7 +1013,7 @@ def _check_table_promotions(start: Container, parts: Sequence[str]) -> None:
 
 
 def _promote_tables(start: Container, parts: Sequence[str]) -> Container:
-    """Promote a checked path after the caller has captured any input values."""
+    """Promote a checked path."""
     # Promotion can replace descendant views, so resolve each step again.
     cur = start
     for p in parts:
@@ -1268,7 +1193,6 @@ class Document(Container):
         "_head",
         "_newline",
         "_preamble",
-        "_protected_source_roots",
         "_section_blank_separated",
         "_tail",
         "_trailing",
@@ -1284,7 +1208,7 @@ class Document(Container):
         * lists of mappings become ``[[array.of.tables]]`` blocks;
         * everything else is set with ordinary key-value assignment.
 
-        Input values are copied. Existing tomlrt tables and arrays retain
+        Input tables and arrays are copied. Existing tomlrt ones retain
         their form, comments, and formatting in the copy.
 
         To add a newly created table or array without copying, assign it
@@ -1298,7 +1222,6 @@ class Document(Container):
         self._preamble: str = ""
         self._newline: str = DEFAULT_NEWLINE
         self._detached_root: Container | AoT | None = None
-        self._protected_source_roots: dict[int, Document] | None = None
         self._section_blank_separated = True
         self._layout_root = self
         if data is None:
@@ -1404,7 +1327,7 @@ def _detached_inline_value(v: Container | Array) -> Value | None:
     has no value yet, so callers build one from its items instead.
     """
     if v._value is not None:  # noqa: SLF001
-        return copy.deepcopy(v._value)  # noqa: SLF001
+        return v._value.clone()  # noqa: SLF001
     # Arrays always own a value, so only a Table reaches here.
     if v._kind is _Kind.INLINE_DOTTED_INNER:  # noqa: SLF001
         return _inline_ops.copy_dotted_table(v)
@@ -1413,26 +1336,18 @@ def _detached_inline_value(v: Container | Array) -> Value | None:
 
 def _clone_private_layout(value: Container | AoT) -> Table | AoT:
     """Copy structural layout into a private holder without taking its source."""
-    holder = Document()
-    source = value._attached_doc  # noqa: SLF001
-    holder._newline = source._newline  # noqa: SLF001
-    holder._section_blank_separated = source._section_blank_separated  # noqa: SLF001
-    with _sources_kept_intact(holder, (value,)):
-        holder._setitem_validated("", value)  # noqa: SLF001
+    holder = _layout_ops.private_holder(value._attached_doc)  # noqa: SLF001
+    _layout_ops.install_layout(holder, "", value, move=False)
     result = dict.__getitem__(holder, "")
     assert isinstance(result, (Table, AoT))
     holder._detached_root = result  # noqa: SLF001
     return result
 
 
-def _copy_input(value: TomlInput, memo: dict[int, object] | None = None) -> TomlInput:
-    """Deep-copy validated input without creating layout where none exists."""
-    if is_shareable_scalar(value):
-        return value
-    if memo is None:
-        memo = {}
+def _copy_input(value: TomlInput) -> TomlInput:
+    """Copy validated input but not its scalars, creating no new layout."""
     if is_scalar(value):
-        return copy.deepcopy(value, memo)
+        return value
     if is_inline_value(value):
         cst = _detached_inline_value(value)
         if cst is not None:
@@ -1450,22 +1365,48 @@ def _copy_input(value: TomlInput, memo: dict[int, object] | None = None) -> Toml
     if isinstance(value, Container):
         table = Table.inline() if value._inline else Table.section()  # noqa: SLF001
         for key, child in _mapping_items(value):
-            dict.__setitem__(table, key, _copy_input(child, memo))
+            dict.__setitem__(table, key, _copy_input(child))
         return table
     if isinstance(value, AoT):
         aot = AoT()
         for original in value:
-            entry = _copy_input(original, memo)
+            entry = _copy_input(original)
             assert isinstance(entry, Table)
             list.append(aot, entry)
         return aot
     if isinstance(value, Mapping):
-        return {key: _copy_input(child, memo) for key, child in _mapping_items(value)}
+        return {key: _copy_input(child) for key, child in _mapping_items(value)}
     assert isinstance(value, list), "validated compound input expected"
-    return [_copy_input(child, memo) for child in value]
+    return [_copy_input(child) for child in value]
 
 
-def _independent_of(value: TomlInput, site: Container | AoT | Array) -> TomlInput:
+def _snapshot(value: TomlInput, site: Container | AoT) -> TomlInput:
+    """``value``, but with a copy of each table in it that contains ``site``.
+
+    An edit at ``site`` changes only those: it can detach other tables,
+    but leaves them whole. A factory is updated in place, to stay live.
+    Plain mappings and lists are read here too, before the edit begins.
+    """
+    if isinstance(value, SCALAR_TYPES):
+        return value
+    factory = isinstance(value, View)
+    if isinstance(value, View) and not value._needs_layout:  # noqa: SLF001
+        return _copy_input(value) if _layout_ops.contains(value, site) else value
+    if isinstance(value, list):
+        items: list[Any] = [_snapshot(child, site) for child in value]
+        if not factory:
+            return items
+        list.__setitem__(value, slice(None), items)
+        return value
+    entries = {key: _snapshot(child, site) for key, child in _mapping_items(value)}
+    if not factory:
+        return entries
+    assert isinstance(value, Container)
+    dict.update(value, entries)
+    return value
+
+
+def _independent_of(value: TomlInput, site: View) -> TomlInput:
     """``value``, or a copy if it holds ``site`` and ``site`` is detached.
 
     A table has one place, so storing the original would take the table being
@@ -1476,13 +1417,13 @@ def _independent_of(value: TomlInput, site: Container | AoT | Array) -> TomlInpu
     return _copy_input(value) if detached and _holds(value, site) else value
 
 
-def _holds(value: TomlInput, site: Container | AoT | Array) -> bool:
+def _holds(value: TomlInput, site: View) -> bool:
     """Whether validated ``value`` contains ``site``."""
     if value is site:
         return True
     if isinstance(value, SCALAR_TYPES):
         return False
-    if isinstance(value, _View) and value._layout_root is not None:  # noqa: SLF001
+    if isinstance(value, View) and value._layout_root is not None:  # noqa: SLF001
         return _layout_ops.contains(value, site)
     if isinstance(value, list):
         for child in value:
@@ -1495,21 +1436,22 @@ def _holds(value: TomlInput, site: Container | AoT | Array) -> bool:
     return False
 
 
-def _to_python(v: object) -> object:
+def _to_python(v: object, memo: dict[int, object]) -> object:
     """Export independent plain data from views and unmaterialized payloads."""
-    return _to_python_value(v, {})
-
-
-def _to_python_value(v: object, memo: dict[int, object]) -> object:
-    """Walk an export unit without recursing or copying for atomic values."""
     if isinstance(v, (dict, Mapping)):
         return {
-            key: value if is_shareable_scalar(value) else _to_python_value(value, memo)
+            key: value if type(value) in ATOMIC_TYPES else _to_python(value, memo)
             for key, value in _mapping_items(v)
         }
     if isinstance(v, list):
-        return [x if is_shareable_scalar(x) else _to_python_value(x, memo) for x in v]
-    return copy.deepcopy(v, memo) if is_scalar(v) else v
+        return [x if type(x) in ATOMIC_TYPES else _to_python(x, memo) for x in v]
+    return deepcopy_payload(v, memo) if is_scalar(v) else v
+
+
+def _replace_payload(holder: KVSlot | CommaItem, payload: Scalar) -> None:
+    """Give ``holder`` its own scalar node, spelled as before."""
+    assert isinstance(holder.value, ScalarValue)
+    holder.value = ScalarValue(holder.value.lexeme, payload)
 
 
 def _is_section(v: object) -> TypeGuard[Container]:
@@ -1522,67 +1464,10 @@ def _is_inline_table(v: object) -> TypeGuard[Container]:
     return isinstance(v, Container) and v._inline  # noqa: SLF001
 
 
-def _collect_private_roots(value: object, found: dict[int, Document]) -> None:
-    """Record private documents reachable through input wrappers and factories.
-
-    A rooted view's materialized subtree belongs to that one document.
-    Plain containers and rootless factories can borrow views from other
-    documents, including inline descendants of a removed section.
-    """
-    if isinstance(value, _View):
-        root = value._layout_root  # noqa: SLF001
-        if root is not None:
-            if root._detached_root is not None:  # noqa: SLF001
-                found[id(root)] = root
-            return
-    if isinstance(value, Mapping):
-        for _, sub in _mapping_items(value):
-            _collect_private_roots(sub, found)
-    elif isinstance(value, list):
-        for sub in value:
-            _collect_private_roots(sub, found)
-
-
-def _can_adopt(value: Container | AoT, destination: Document | None = None) -> bool:
-    """Whether ``value`` is an unowned structural root available for attachment.
-
-    A private root sharing the destination's document contains the destination,
-    so cannot move there.
-    """
-    source = value._layout_root  # noqa: SLF001
-    if source is None:
-        return value._host is None  # noqa: SLF001
-    if source._detached_root is not value or source is destination:  # noqa: SLF001
-        return False
-    protected = (
-        None if destination is None else destination._protected_source_roots  # noqa: SLF001
-    )
-    return protected is None or id(source) not in protected
-
-
-@contextlib.contextmanager
-def _sources_kept_intact(
-    destination: Document | None, values: Iterable[object]
-) -> Generator[None]:
-    """Protect initial source roots during writes to this destination.
-
-    Newly orphaned roots remain adoptable. Strong references keep the
-    captured identity keys valid until the scope exits.
-    """
-    roots: dict[int, Document] = {}
-    for value in values:
-        _collect_private_roots(value, roots)
-    if destination is None:
-        yield
-        return
-    previous = destination._protected_source_roots  # noqa: SLF001
-    if previous is not None:
-        roots.update(previous)
-    destination._protected_source_roots = roots or None  # noqa: SLF001
-    try:
-        yield
-    finally:
-        destination._protected_source_roots = previous  # noqa: SLF001
+def _can_adopt(value: Container | AoT) -> bool:
+    """Whether a structural ``value`` is free to move rather than be copied."""
+    root = value._layout_root  # noqa: SLF001
+    return value._host is None if root is None else root._detached_root is value  # noqa: SLF001
 
 
 def _has_extractable_layout(data: Mapping[str, object]) -> TypeGuard[Table]:
@@ -1657,6 +1542,9 @@ def _validate_input(
     represent are named in the terminal branch rather than tested for up
     front, so the accepting paths never pay for them.
 
+    A view that owns slots or an inline value was validated when it was
+    built, so only a factory's contents are walked.
+
     The scalar arms are spelled out rather than delegated to
     `is_scalar` + `validate_scalar`: splitting the ladder where
     behaviour actually differs classifies and checks in one pass.
@@ -1670,21 +1558,26 @@ def _validate_input(
         if inline_only:
             msg = f"cannot store an array-of-tables inside an inline {inline_kind}"
             raise TOMLError(msg)
+        if not v._needs_layout:  # noqa: SLF001
+            return
         for entry in v:
             mapping = _require_mapping(entry, label="AoT entry")
             _validate_mapping_items(mapping, inline_only=False)
         return
     # Before the mapping arms: a list is never a mapping, and asking a
     # concrete type is far cheaper than asking the `Mapping` ABC.
+    if isinstance(v, Array):
+        return
     if isinstance(v, list):
         for child in v:
             _validate_input(child, inline_only=True, inline_kind="array")
         return
-    if _is_section(v):
-        if inline_only:
+    if isinstance(v, Container):
+        if inline_only and not v._inline:  # noqa: SLF001
             msg = "cannot store a section-style table inside an inline-style table"
             raise TOMLError(msg)
-        _validate_mapping_items(v, inline_only=False)
+        if v._needs_layout:  # noqa: SLF001
+            _validate_mapping_items(v, inline_only=v._inline)  # noqa: SLF001
         return
     if isinstance(v, Mapping):
         _validate_mapping_items(v, inline_only=True)
@@ -1738,11 +1631,12 @@ def _synth_value(
 ) -> tuple[Value, DecodedValue]:
     """Synthesise validated input at a binding in the captured destination document.
 
-    Retain ``layout_root`` across child conversions: user scalar and copy hooks
-    can reattach the host while an unpublished subtree is being built.
+    Retain ``layout_root`` across child conversions: user mapping and time
+    zone hooks can reattach the host while an unpublished subtree is being built.
     """
-    if is_scalar(v):
-        return coerce_scalar(v), v
+    node = scalar_node(v)
+    if node is not None:
+        return node, node.value
     parent = host if isinstance(host, Container) else None
     cst: Value
     view: Array | Container
@@ -1814,8 +1708,7 @@ def _populate_inline_table(
     table._inline = True  # noqa: SLF001
     table._value = val  # noqa: SLF001
 
-    last = len(items) - 1
-    for i, (k, sub) in enumerate(items):
+    for k, sub in items:
         sub_cst, sub_dec = _synth_value(sub, layout_root, table, k)
         key_path = (k,)
         entry = InlineTableEntry(
@@ -1825,13 +1718,12 @@ def _populate_inline_table(
             key_path,
             " ",
             " ",
-            ", " if i != last else " ",
+            ", ",
         )
         val.items.append(entry)
         val.record_entry(entry)
         dict.__setitem__(table, k, sub_dec)
-    if items:
-        val.opening = val._single_line_pad  # noqa: SLF001
+    val.end_single_line()
     return val, table
 
 
@@ -1846,12 +1738,11 @@ def _fill_inline_array(
     out with canonical single-line spacing.
     """
     val = arr._value  # noqa: SLF001
-    last = len(items) - 1
-    for i, sub in enumerate(items):
+    for sub in items:
         sub_cst, sub_dec = _synth_value(sub, layout_root, arr)
-        item = ArrayItem(sub_cst, ", " if i != last else "")
-        val.items.append(item)
+        val.items.append(ArrayItem(sub_cst, ", "))
         list.append(arr, sub_dec)
+    val.end_single_line()
 
 
 __all__ = ["AoT", "Array", "Container", "Document", "Table", "TomlInput"]

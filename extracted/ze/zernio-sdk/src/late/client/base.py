@@ -121,6 +121,33 @@ def _unsendable_header_message(name: str, value: str) -> str | None:
     )
 
 
+# The characters httpx refuses in a URL.
+_CONTROL_CHAR = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _unsendable_id_message(value: str) -> str | None:
+    bad = _CONTROL_CHAR.search(value)
+    if bad is None:
+        return None
+    return (
+        f"An id in this call has {bad.group()!r} at position {bad.start()}. Ids cannot "
+        "contain line breaks, tabs or other control characters. Nothing was sent; "
+        "send the id again without them."
+    )
+
+
+def _check_path(path: str) -> None:
+    """Raise LateValidationError when an id in ``path`` holds a control character.
+
+    httpx raised an InvalidURL that gave a position in the whole URL, which
+    the caller never sees.
+    """
+    for segment in path.split("/"):
+        message = _unsendable_id_message(segment)
+        if message is not None:
+            raise LateValidationError(message)
+
+
 def _with_request_id(headers: dict[str, str] | None) -> dict[str, str]:
     merged = dict(headers or {})
     for name, value in merged.items():
@@ -149,12 +176,29 @@ _LONG_RUNNING_POST_PATH_PATTERN = re.compile(
     r"/v1/(?:ads/(?:ad-sets/|campaigns/)?[^/]+/duplicate|posts/[^/]+/retry)"
 )
 _LONG_RUNNING_UPDATE_PREFIX = "/v1/ads/"
+_POST_PATH = re.compile(r"/v1/posts(?:/[^/]+)?")
+
+
+def _copies_media(method: str, path: str, data: dict[str, Any] | None) -> bool:
+    """Whether the API copies the post's files before it answers: a video of a
+    few GB takes over a minute."""
+    if method not in ("POST", "PUT") or not _POST_PATH.fullmatch(path):
+        return False
+    if not isinstance(data, dict):
+        return False
+    targets = data.get("platforms")
+    return bool(data.get("mediaItems")) or any(
+        isinstance(target, dict) and target.get("customMedia")
+        for target in (targets if isinstance(targets, list) else ())
+    )
 
 
 def _runs_long_inside_request(
     method: str, path: str, data: dict[str, Any] | None
 ) -> bool:
     if isinstance(data, dict) and data.get("publishNow"):
+        return True
+    if _copies_media(method, path, data):
         return True
     if method == "POST":
         return path in _LONG_RUNNING_POST_PATHS or bool(
@@ -205,7 +249,8 @@ class BaseClient:
             max_retries: Maximum retries for failed requests (default: 3)
             publish_timeout: Timeout in seconds for writes that do their work
                               inside the request and can outlast `timeout`:
-                              publishNow creates and updates, post retries, ad
+                              publishNow creates and updates, creates and
+                              updates of posts with media, post retries, ad
                               creates, updates and duplicates, ad video uploads
                               and media prepares
                               (default: 300)
@@ -376,6 +421,7 @@ class BaseClient:
         # copies this dict per attempt rather than mutating it, so one assignment
         # here is genuinely reused. setdefault keeps a caller-supplied id.
         kwargs["headers"] = _with_request_id(kwargs.get("headers"))
+        _check_path(path)
 
         for attempt in range(self.max_retries):
             try:
@@ -612,6 +658,7 @@ class BaseClient:
             request_headers = self._merge_headers(base, request_headers)
             kwargs.setdefault("timeout", self.timeout)
         kwargs["headers"] = _with_request_id(request_headers)
+        _check_path(path)
         request_url = self._async_request_url(path)
 
         for attempt in range(self.max_retries):

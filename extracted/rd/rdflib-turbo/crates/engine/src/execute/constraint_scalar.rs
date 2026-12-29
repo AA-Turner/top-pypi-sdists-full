@@ -48,8 +48,12 @@ impl CompiledShapes {
                 for slot in values.slots() {
                     let value = slot.term();
                     let mut valid = false;
-                    for class in classes {
-                        valid |= evaluation.is_instance(data, value, class)?;
+                    // A literal always violates (SHACL 1.0, 4.1.1), also when inference
+                    // gave it this type. It can still be a target of the class.
+                    if !matches!(value, Term::Literal(_)) {
+                        for class in classes {
+                            valid |= evaluation.is_instance(data, value, class)?;
+                        }
                     }
                     if !valid {
                         results.push(violation("ClassConstraintComponent", Some(slot))?);
@@ -151,9 +155,9 @@ impl CompiledShapes {
             Constraint::Length { minimum, count } => {
                 for slot in values.slots() {
                     let value = slot.term();
-                    let valid = (*minimum && count.is_zero())
-                        || crate::value::lexical(value)
-                            .is_some_and(|s| count.allows(s.chars().count(), *minimum));
+                    // A blank node has no string, so it never has a valid length, also not zero.
+                    let valid = crate::value::lexical(value)
+                        .is_some_and(|s| count.allows(s.chars().count(), *minimum));
                     if !valid {
                         results.push(violation(
                             if *minimum {

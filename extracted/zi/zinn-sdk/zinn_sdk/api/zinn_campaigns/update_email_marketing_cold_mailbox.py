@@ -98,10 +98,11 @@ def sync_detailed(
     body: EmailMarketingColdMailboxUpdate,
     org_id: UUID | Unset = UNSET,
 ) -> Response[EmailMarketingColdMailbox | Error]:
-    """Change a mailbox's name, daily cap, gap between sends, or pause it.
+    """Change a mailbox's name, daily cap, gap between sends or password, or pause it.
 
      Gated on `email_marketing.manage`. `daily_cap` is 1 to the cap ceiling; a cap above it is refused
-    with `400`.
+    with `400`. A new `password` is stored and the mailbox is checked again at once; it is refused with
+    `400` when the mailbox does not take one (`takes_password` is false).
 
     Args:
         mailbox_id (UUID):
@@ -137,10 +138,11 @@ def sync(
     body: EmailMarketingColdMailboxUpdate,
     org_id: UUID | Unset = UNSET,
 ) -> EmailMarketingColdMailbox | Error | None:
-    """Change a mailbox's name, daily cap, gap between sends, or pause it.
+    """Change a mailbox's name, daily cap, gap between sends or password, or pause it.
 
      Gated on `email_marketing.manage`. `daily_cap` is 1 to the cap ceiling; a cap above it is refused
-    with `400`.
+    with `400`. A new `password` is stored and the mailbox is checked again at once; it is refused with
+    `400` when the mailbox does not take one (`takes_password` is false).
 
     Args:
         mailbox_id (UUID):
@@ -171,10 +173,11 @@ async def asyncio_detailed(
     body: EmailMarketingColdMailboxUpdate,
     org_id: UUID | Unset = UNSET,
 ) -> Response[EmailMarketingColdMailbox | Error]:
-    """Change a mailbox's name, daily cap, gap between sends, or pause it.
+    """Change a mailbox's name, daily cap, gap between sends or password, or pause it.
 
      Gated on `email_marketing.manage`. `daily_cap` is 1 to the cap ceiling; a cap above it is refused
-    with `400`.
+    with `400`. A new `password` is stored and the mailbox is checked again at once; it is refused with
+    `400` when the mailbox does not take one (`takes_password` is false).
 
     Args:
         mailbox_id (UUID):
@@ -208,10 +211,11 @@ async def asyncio(
     body: EmailMarketingColdMailboxUpdate,
     org_id: UUID | Unset = UNSET,
 ) -> EmailMarketingColdMailbox | Error | None:
-    """Change a mailbox's name, daily cap, gap between sends, or pause it.
+    """Change a mailbox's name, daily cap, gap between sends or password, or pause it.
 
      Gated on `email_marketing.manage`. `daily_cap` is 1 to the cap ceiling; a cap above it is refused
-    with `400`.
+    with `400`. A new `password` is stored and the mailbox is checked again at once; it is refused with
+    `400` when the mailbox does not take one (`takes_password` is false).
 
     Args:
         mailbox_id (UUID):

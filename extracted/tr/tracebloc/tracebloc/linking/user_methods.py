@@ -31,6 +31,7 @@ from tracebloc.linking.stored import (
     raise_library_refusal,
     stored_model_identity,
 )
+from tracebloc.linking.library import LibraryRef
 from tracebloc.linking.model_dataset import LinkModelDataset
 from tracebloc.utils.errors import require_login
 
@@ -97,18 +98,19 @@ class UserLinkMethods:
         *,
         model: str | None = None,
         template: str | None = None,
-        library_model_id: int | None = None,
+        library_model_id: LibraryRef | None = None,
         library_version: int | None = None,
-        weights_file_id: int | None = None,
+        weights_file_id: LibraryRef | None = None,
         directory: str | None = None,
     ) -> LinkModelDataset:
         """Link a model to the given dataset and return a training plan.
 
         With no keyword: the model :meth:`upload_model` last uploaded. With
-        ``model`` (the name a model was checked under in the Run tab, as for
-        :meth:`fetch_model`; your own, while live), ``template`` (a zoo template
+        ``model`` (the name a model was checked under in the Run drawer, as for
+        :meth:`fetch_model`; your own, while live), ``template`` (a ready-made model
         checked there for this dataset) or ``library_model_id`` +
-        ``library_version`` [+ ``weights_file_id``] (as :meth:`fetch_library_model`),
+        ``library_version`` [+ ``weights_file_id``] (as :meth:`fetch_library_model`:
+        the model and weights file by their library key, or numeric id),
         the model the backend already stores: fetched into ``directory`` (a new
         temporary one when omitted), checked locally as :meth:`upload_model`
         checks it, and linked by reference. See ``tracebloc.linking.stored``.

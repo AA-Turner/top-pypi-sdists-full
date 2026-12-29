@@ -8,6 +8,7 @@
 #include "doppler/async_dsss_pool/async_dsss_pool_private.h"
 #include "doppler/async_dsss_receiver/async_dsss_receiver_private.h"
 #include "doppler/correlation/correlation_core.h"
+#include "doppler/dsss_receiver/bpsk_only_private.h"
 #include <assert.h>
 #include <limits.h>
 #include <math.h>
@@ -52,17 +53,23 @@ build_workers (dp_async_dsss_pool_state_t *s, int threads)
 }
 
 dp_async_dsss_pool_state_t *
-dp_async_dsss_pool_create (
+dp_async_dsss_pool_create_why (
     const uint8_t *code, size_t code_len, size_t n_receivers, double chip_rate,
     double symbol_rate, double sample_rate, int m, double cn0_dbhz, double pfa,
     double pd, double doppler_uncertainty, size_t segments, size_t sps,
     int differential, double refine_max_error_db,
     size_t refine_samples_per_symbol, double refine_design_margin_db,
     size_t refine_n_fft, size_t refine_zero_pad, bool refine_sequential,
-    size_t refine_max_n_blocks, double carrier_freq_hz, double lost_confirm_s,
+    size_t refine_max_n_blocks, double carrier_freq_hz, double fade_hold_s,
     bool reacquire, double code_only_s, double doppler_rate, int threads,
-    bool refine)
+    bool refine, const char **why)
 {
+  /* The receivers' own rule, asked first so that a refused order is named. */
+  const char *order = dp_bpsk_only_why (m);
+  if (why)
+    *why = order;
+  if (order)
+    return NULL;
   if (n_receivers == 0 || n_receivers > DP_ASYNC_DSSS_POOL_MAX_RECEIVERS
       || threads < 0)
     return NULL;
@@ -81,8 +88,8 @@ dp_async_dsss_pool_create (
           pfa, pd, doppler_uncertainty, segments, sps, differential,
           refine_max_error_db, refine_samples_per_symbol,
           refine_design_margin_db, refine_n_fft, refine_zero_pad,
-          refine_sequential, refine_max_n_blocks, carrier_freq_hz,
-          lost_confirm_s, reacquire, code_only_s, doppler_rate, refine);
+          refine_sequential, refine_max_n_blocks, carrier_freq_hz, fade_hold_s,
+          reacquire, code_only_s, doppler_rate, refine, why);
       if (!s->rx[i])
         {
           dp_async_dsss_pool_destroy (s);
@@ -104,7 +111,7 @@ dp_async_dsss_pool_create (
       pd, doppler_uncertainty, segments, sps, differential,
       refine_max_error_db, refine_samples_per_symbol, refine_design_margin_db,
       refine_n_fft, refine_zero_pad, refine_sequential, refine_max_n_blocks,
-      carrier_freq_hz, lost_confirm_s, reacquire, code_only_s, doppler_rate,
+      carrier_freq_hz, fade_hold_s, reacquire, code_only_s, doppler_rate,
       refine);
   if (!s->search)
     {
@@ -141,19 +148,40 @@ dp_async_dsss_pool_create (
   return s;
 }
 
+dp_async_dsss_pool_state_t *
+dp_async_dsss_pool_create (
+    const uint8_t *code, size_t code_len, size_t n_receivers, double chip_rate,
+    double symbol_rate, double sample_rate, int m, double cn0_dbhz, double pfa,
+    double pd, double doppler_uncertainty, size_t segments, size_t sps,
+    int differential, double refine_max_error_db,
+    size_t refine_samples_per_symbol, double refine_design_margin_db,
+    size_t refine_n_fft, size_t refine_zero_pad, bool refine_sequential,
+    size_t refine_max_n_blocks, double carrier_freq_hz, double fade_hold_s,
+    bool reacquire, double code_only_s, double doppler_rate, int threads,
+    bool refine)
+{
+  return dp_async_dsss_pool_create_why (
+      code, code_len, n_receivers, chip_rate, symbol_rate, sample_rate, m,
+      cn0_dbhz, pfa, pd, doppler_uncertainty, segments, sps, differential,
+      refine_max_error_db, refine_samples_per_symbol, refine_design_margin_db,
+      refine_n_fft, refine_zero_pad, refine_sequential, refine_max_n_blocks,
+      carrier_freq_hz, fade_hold_s, reacquire, code_only_s, doppler_rate,
+      threads, refine, NULL);
+}
+
 /* The pool at the 415.1-B-1 point: each receiver's arguments are
    dp_ccsds_415_rx()'s table, as dp_async_dsss_receiver_create_ccsds415()
    reads them, and a refusal names its cause. */
 dp_async_dsss_pool_state_t *
 dp_async_dsss_pool_create_ccsds415 (const uint8_t *code, size_t code_len,
                                     size_t n_receivers, double carrier_freq_hz,
-                                    double lost_confirm_s, int threads,
+                                    double fade_hold_s, int threads,
                                     bool refine, double sample_rate,
                                     const char **why)
 {
   dp_ccsds_415_rx_t a;
-  if (dp_ccsds_415_rx (&a, code_len, carrier_freq_hz, lost_confirm_s, refine,
-                       sample_rate, why)
+  if (dp_ccsds_415_rx (&a, code_len, carrier_freq_hz, fade_hold_s, refine,
+                       sample_rate, true, why)
       != 0)
     return NULL;
   if (n_receivers < 1 || n_receivers > DP_ASYNC_DSSS_POOL_MAX_RECEIVERS)
@@ -170,16 +198,28 @@ dp_async_dsss_pool_create_ccsds415 (const uint8_t *code, size_t code_len,
         *why = "threads must be >= 0";
       return NULL;
     }
-  dp_async_dsss_pool_state_t *s = dp_async_dsss_pool_create (
+  dp_async_dsss_pool_state_t *s = dp_async_dsss_pool_create_why (
       code, code_len, n_receivers, a.chip_rate, a.symbol_rate, a.sample_rate,
       a.m, a.cn0_dbhz, a.pfa, a.pd, a.doppler_uncertainty, a.segments, a.sps,
       a.differential, a.refine_max_error_db, a.refine_samples_per_symbol,
       a.refine_design_margin_db, a.refine_n_fft, a.refine_zero_pad,
       a.refine_sequential, a.refine_max_n_blocks, a.carrier_freq_hz,
-      a.lost_confirm_s, a.reacquire, a.code_only_s, a.doppler_rate, threads,
-      a.refine);
-  if (!s && why)
-    *why = "dp_async_dsss_pool_create() refused the point's arguments";
+      a.fade_hold_s, a.reacquire, a.code_only_s, a.doppler_rate, threads,
+      a.refine, why);
+  if (!s)
+    {
+      /* A cause the pool names is passed on; most it does not name. */
+      if (why && !*why)
+        *why = "dp_async_dsss_pool_create() refused the point's arguments";
+      return NULL;
+    }
+  /* The link's code-only window, on every receiver, as the single 415
+     receiver has it. The search emits no symbols, so it needs none. The
+     window is a constant the receiver takes, so there is no refusal to
+     handle. */
+  for (size_t i = 0; i < n_receivers; i++)
+    (void)dp_async_dsss_receiver_configure_reference (
+        s->rx[i], DP_CCSDS_415_CODE_ONLY_SYM);
   return s;
 }
 
@@ -269,19 +309,19 @@ hist_clear (dp_async_dsss_pool_state_t *s, size_t i)
   s->hist_len[i] = 0;
 }
 
-/* This step's carrier and code-lock flag into a tracking receiver's ring;
-   any other state clears it, so a ring is always one unbroken track. */
+/* This step's carrier and code-lock flag into a tracking receiver's ring.
+   A track that has ended adds nothing, and its ring is left for the
+   controller, which runs at the group's end: a ring on a receiver that no
+   longer tracks is how it sees one that let go by itself. No receiver starts a
+   track again inside a group, since only the controller seeds one, so a ring
+   is always one unbroken track. */
 static void
 hist_record (dp_async_dsss_pool_state_t *s, size_t i,
              const dp_async_dsss_receiver_status_t *st, size_t pos)
 {
   const size_t w = s->ghost_window;
   if (st->state != DP_ASYNC_DSSS_RX_TRACKING)
-    {
-      if (s->hist_len[i])
-        hist_clear (s, i);
-      return;
-    }
+    return;
   s->car_hist[i * w + pos] = st->doppler_hz;
   s->cl_hist[i * w + pos]  = (uint8_t)(st->code_locked != 0);
   if (s->hist_len[i] < w)
@@ -381,6 +421,12 @@ control (dp_async_dsss_pool_state_t *s)
         {
           dp_async_dsss_receiver_reset (s->rx[i]);
           st[i] = dp_async_dsss_receiver_status (s->rx[i]);
+        }
+      /* A track ended since the last step, and the two rules below reset a
+         receiver only after this: it lost its signal, whether it let go by
+         itself (reacquire) or was reset here. */
+      if (s->hist_len[i] && st[i].state != DP_ASYNC_DSSS_RX_TRACKING)
+        {
           hist_clear (s, i);
           s->released_lost++;
         }
@@ -460,6 +506,9 @@ static void
 feed_period (dp_async_dsss_pool_state_t *s, size_t i, size_t k)
 {
   float _Complex *row = s->sym_buf + i * s->sym_cap;
+  /* The pool holds the samples, so it says where the period lies. */
+  dp_tlm_event_block (s->tlm, &s->rx[i]->tlm_call,
+                      s->feed_place + k * s->period, NULL);
   s->n_sym[i] += dp_async_dsss_receiver_steps (
       s->rx[i], s->feed_x + k * s->period, s->period, row + s->n_sym[i],
       s->sym_cap - s->n_sym[i]);
@@ -494,9 +543,11 @@ count_holders (const dp_async_dsss_pool_state_t *s)
    it stops, and restarts on the period one is free), its tiles fanned
    across the workers; then to every receiver, across the workers when at
    least two hold a signal -- an idle receiver costs nothing, so fanning
-   idle ones out would pay a join for no work; then the controller. */
+   idle ones out would pay a join for no work; then the controller. `place`
+   is x[0]'s on the telemetry's index. */
 static void
-feed_group (dp_async_dsss_pool_state_t *s, const float _Complex *x)
+feed_group (dp_async_dsss_pool_state_t *s, const float _Complex *x,
+            uint64_t place)
 {
   size_t idle = 0;
   for (size_t i = 0; i < s->n_receivers; i++)
@@ -516,8 +567,9 @@ feed_group (dp_async_dsss_pool_state_t *s, const float _Complex *x)
                    "nothing, so it takes every one");
         s->search_periods++;
       }
-  s->feed_x = x;
-  s->feed_n = s->group;
+  s->feed_x     = x;
+  s->feed_n     = s->group;
+  s->feed_place = place;
   /* Across the workers, receiver by receiver; serial, period by period,
      so every receiver reads a period while it is still in cache. The
      receivers are independent inside a group, so the order changes no
@@ -567,25 +619,35 @@ dp_async_dsss_pool_push (dp_async_dsss_pool_state_t *s,
   for (size_t i = 0; i < s->n_receivers; i++)
     s->n_sym[i] = 0;
   s->samples += x_len;
+  /* Where x[0] lies on the telemetry's index. What the carry holds lies
+     before it, and before sample 0 the count wraps: a receiver puts such a
+     record on sample 0. */
+  uint64_t place = 0;
+  if (s->tlm)
+    {
+      dp_tlm_event_take (s->tlm, &s->tlm_push, x_len);
+      place = s->tlm->enables[s->tlm_push.enable].first;
+    }
   /* Every receiver call is exactly one period on the shared grid, so where
      each call starts and ends -- and where a receiver reads its release
-     clock, once per call -- is a position in the stream. The carry first,
+     clock, once a period -- is a position in the stream. The carry first,
      then whole periods straight from x, then the rest into the carry. */
   size_t pos = 0;
   if (s->carry_len)
     {
       const size_t want = s->group - s->carry_len;
       const size_t take = x_len < want ? x_len : want;
+      const size_t held = s->carry_len;
       memcpy (s->carry + s->carry_len, x, take * sizeof *x);
       s->carry_len += take;
       pos = take;
       if (s->carry_len < s->group)
         return count_holders (s);
-      feed_group (s, s->carry);
+      feed_group (s, s->carry, place - held);
       s->carry_len = 0;
     }
   for (; x_len - pos >= s->group; pos += s->group)
-    feed_group (s, x + pos);
+    feed_group (s, x + pos, place + pos);
   s->carry_len = x_len - pos;
   /* The tail, and zeros past it: the blob writes the whole buffer. */
   memcpy (s->carry, x + pos, s->carry_len * sizeof *x);
@@ -669,6 +731,8 @@ static int
 tlm_attach (dp_async_dsss_pool_state_t *s, dp_tlm_t *tlm, const char *p,
             uint32_t decim)
 {
+  if (dp_tlm_event_attach (&s->tlm_push, tlm, DP_TLM_OWN, p, "push") < 0)
+    return DP_ERR_INVALID;
   for (size_t i = 0; i < s->n_receivers; i++)
     {
       char sfx[24], name[DP_TLM_NAME_MAX];

@@ -21,12 +21,16 @@ class EmailMarketingColdSoldBox:
         id (UUID):
         domain_id (UUID):
         email (str):
-        state (EmailMarketingColdSoldBoxState):
+        state (EmailMarketingColdSoldBoxState): `paid` is ordered and being created. An order we cannot create yet stays
+            `paid` and is retried; it is never given back by itself. `refunded` means our team gave the payment back as
+            credit. `ending` = its mailbox was removed by the customer: no further charge, `deleted` within half an hour.
         price_micros (int): Monthly price in USD micros (integer minor units).
         currency (str):  Example: USD.
         paid_through (datetime.datetime):
         first_name (str | Unset):
         last_name (str | Unset):
+        late (bool | Unset): The paid mailbox is taking longer than usual to create. Our team is alerted and there is
+            nothing to do; the first month starts when the mailbox is ready.
         unpaid_since (datetime.datetime | None | Unset):
         created_at (datetime.datetime | None | Unset):
     """
@@ -40,6 +44,7 @@ class EmailMarketingColdSoldBox:
     paid_through: datetime.datetime
     first_name: str | Unset = UNSET
     last_name: str | Unset = UNSET
+    late: bool | Unset = UNSET
     unpaid_since: datetime.datetime | None | Unset = UNSET
     created_at: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -62,6 +67,8 @@ class EmailMarketingColdSoldBox:
         first_name = self.first_name
 
         last_name = self.last_name
+
+        late = self.late
 
         unpaid_since: None | str | Unset
         if isinstance(self.unpaid_since, Unset):
@@ -96,6 +103,8 @@ class EmailMarketingColdSoldBox:
             field_dict["first_name"] = first_name
         if last_name is not UNSET:
             field_dict["last_name"] = last_name
+        if late is not UNSET:
+            field_dict["late"] = late
         if unpaid_since is not UNSET:
             field_dict["unpaid_since"] = unpaid_since
         if created_at is not UNSET:
@@ -123,6 +132,8 @@ class EmailMarketingColdSoldBox:
         first_name = d.pop("first_name", UNSET)
 
         last_name = d.pop("last_name", UNSET)
+
+        late = d.pop("late", UNSET)
 
         def _parse_unpaid_since(data: object) -> datetime.datetime | None | Unset:
             if data is None:
@@ -168,6 +179,7 @@ class EmailMarketingColdSoldBox:
             paid_through=paid_through,
             first_name=first_name,
             last_name=last_name,
+            late=late,
             unpaid_since=unpaid_since,
             created_at=created_at,
         )

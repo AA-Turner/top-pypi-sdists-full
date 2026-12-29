@@ -6,10 +6,12 @@ use pyo3::prelude::*;
 use std::sync::Arc;
 
 use super::canonical::CanonicalCall;
+use super::import::Batch;
 use super::nt_python_output::nt_python_output;
 use super::operations::{Operation, Reply};
 use super::session::Session;
 use super::typed::{QuadInput, TermTuple};
+use crate::document::Document;
 use crate::{error, format};
 
 #[pyclass(frozen, module = "rdflib_turbo._native")]
@@ -20,6 +22,19 @@ pub(crate) struct NativeTransaction {
 impl NativeTransaction {
     pub(crate) fn conformance_request(&self) -> turbo_conformance::Request {
         self.session.policy().request().clone()
+    }
+
+    /// The document in `source`. Bytes that cannot be decoded doom the
+    /// transaction, as every other error of a document does.
+    fn document(&self, source: &Bound<'_, PyAny>, encoding: Option<&str>) -> PyResult<Document> {
+        let document = Document::extract(source, encoding);
+        if document.is_err() && source.is_instance_of::<pyo3::types::PyBytes>() {
+            source
+                .py()
+                .detach(|| self.session.finish(false))
+                .map_err(error)?;
+        }
+        document
     }
 }
 
@@ -58,6 +73,26 @@ impl NativeTransaction {
         .map_err(error)
     }
 
+    /// Insert the rows that `insert_terms` would insert one by one, in one step.
+    fn insert_rows(
+        &self,
+        py: Python<'_>,
+        rows: Vec<(TermTuple, TermTuple, TermTuple, Option<TermTuple>)>,
+    ) -> PyResult<()> {
+        py.detach(|| {
+            let rows = rows
+                .into_iter()
+                .map(|(subject, predicate, object, graph)| {
+                    QuadInput::new(subject, predicate, object, graph)
+                })
+                .collect();
+            self.session
+                .execute(Operation::ImportBatch(Batch::Terms(rows)))
+        })
+        .map(|_| ())
+        .map_err(error)
+    }
+
     #[pyo3(signature = (graph=None, *, into_default=false))]
     fn fork_graph(
         &self,
@@ -78,14 +113,16 @@ impl NativeTransaction {
         })
         .map_err(error)
     }
+    #[pyo3(signature = (source, rdf_format, base, graph, encoding=None))]
+    #[allow(clippy::too_many_arguments)]
     fn load_graph(
         &self,
         py: Python<'_>,
-        source: String,
+        source: &Bound<'_, PyAny>,
         rdf_format: &str,
         base: Option<String>,
         graph: String,
-        single_graph: bool,
+        encoding: Option<&str>,
     ) -> PyResult<String> {
         let format = match format(rdf_format) {
             Ok(format) => format,
@@ -94,13 +131,13 @@ impl NativeTransaction {
                 return Err(cause);
             }
         };
+        let source = self.document(source, encoding)?;
         py.detach(|| {
             match self.session.execute(Operation::LoadGraph {
                 source,
                 format,
                 base,
                 graph,
-                single_graph,
             })? {
                 Reply::Text(text) => Ok(text),
                 _ => unreachable!("native graph load reply type"),
@@ -163,7 +200,7 @@ impl NativeTransaction {
     fn load(
         &self,
         py: Python<'_>,
-        source: String,
+        source: &Bound<'_, PyAny>,
         rdf_format: &str,
         base: Option<String>,
     ) -> PyResult<Vec<String>> {
@@ -174,6 +211,7 @@ impl NativeTransaction {
                 return Err(cause);
             }
         };
+        let source = self.document(source, None)?;
         py.detach(|| {
             self.session
                 .execute(Operation::Load {
@@ -275,18 +313,20 @@ impl NativeTransaction {
         publisher.complete(py, result)
     }
 
-    #[pyo3(signature = (source, bindings=None, graph=None))]
+    #[pyo3(signature = (source, bindings=None, graph=None, union=false))]
     fn update(
         &self,
         py: Python<'_>,
         source: String,
         bindings: Option<String>,
         graph: Option<String>,
+        union: bool,
     ) -> PyResult<()> {
         py.detach(|| {
             self.session
                 .execute(match graph {
                     Some(graph) => Operation::UpdateGraph(source, graph, bindings),
+                    None if union => Operation::UpdateUnion(source, bindings),
                     None => Operation::Update(source, bindings),
                 })
                 .map(|_| ())

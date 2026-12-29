@@ -117,7 +117,8 @@ def sync_detailed(
 
      Gated on `email_marketing.manage`. Suppressed leads and leads already in the sequence are skipped
     and counted. Each new lead is given the sequence mailbox with the most room and keeps it for every
-    step.
+    step. An AI assistant cannot add leads to a running sequence that contains text messages (`403`,
+    `coldTextNeedsPerson`), nor switch on its lead autopilot; a person does that in the dashboard.
 
     Args:
         sequence_id (UUID):
@@ -157,7 +158,8 @@ def sync(
 
      Gated on `email_marketing.manage`. Suppressed leads and leads already in the sequence are skipped
     and counted. Each new lead is given the sequence mailbox with the most room and keeps it for every
-    step.
+    step. An AI assistant cannot add leads to a running sequence that contains text messages (`403`,
+    `coldTextNeedsPerson`), nor switch on its lead autopilot; a person does that in the dashboard.
 
     Args:
         sequence_id (UUID):
@@ -192,7 +194,8 @@ async def asyncio_detailed(
 
      Gated on `email_marketing.manage`. Suppressed leads and leads already in the sequence are skipped
     and counted. Each new lead is given the sequence mailbox with the most room and keeps it for every
-    step.
+    step. An AI assistant cannot add leads to a running sequence that contains text messages (`403`,
+    `coldTextNeedsPerson`), nor switch on its lead autopilot; a person does that in the dashboard.
 
     Args:
         sequence_id (UUID):
@@ -230,7 +233,8 @@ async def asyncio(
 
      Gated on `email_marketing.manage`. Suppressed leads and leads already in the sequence are skipped
     and counted. Each new lead is given the sequence mailbox with the most room and keeps it for every
-    step.
+    step. An AI assistant cannot add leads to a running sequence that contains text messages (`403`,
+    `coldTextNeedsPerson`), nor switch on its lead autopilot; a person does that in the dashboard.
 
     Args:
         sequence_id (UUID):

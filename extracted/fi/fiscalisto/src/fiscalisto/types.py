@@ -98,6 +98,8 @@ __all__ = [
     "ApiUsageLiveRequestsManual",
     "ApiUsageLiveServices",
     "ApiUsageLiveServicesItemsItem",
+    "ApiUsageOrderBalance",
+    "ApiUsageOrderBalanceChannelsItem",
     "ApplyAdvanceParams",
     "ApplyAdvanceParamsAdditionalAdvancesItem",
     "ApplyAdvanceParamsRemainder",
@@ -161,6 +163,16 @@ __all__ = [
     "AutomaticJournalEntry",
     "AutomaticJournalEntryLinesItem",
     "AutomaticJournalEntryOriginalLinesItem",
+    "AutomationUsage",
+    "AutomationUsageSimulation",
+    "AutomationUsageSimulationCapacityItem",
+    "AutomationUsageSimulationIntegrationsItem",
+    "AutomationUsageSimulationLimitsItem",
+    "AutomationUsageSimulationPrepaid",
+    "AutomationUsageSimulationPurchasesItem",
+    "AutomationUsageSimulationQuestions",
+    "AutomationUsageSimulationReadings",
+    "AutomationUsageSimulationSales",
     "BacktestRuleParams",
     "Balance",
     "BalanceAutoRecharge",
@@ -1013,6 +1025,7 @@ __all__ = [
     "GetSatAnnualPreloadParams",
     "GetSatCatalogParams",
     "GetSatDeclarationCalendarParams",
+    "GetSatIncomeParams",
     "GetSatInvoiceSummaryParams",
     "GetSatRiskCheckParams",
     "GetScheduleSettingsParams",
@@ -2045,6 +2058,8 @@ __all__ = [
     "SatFindingCounterpartyFindingsItem",
     "SatFindingCounterpartyList",
     "SatFindingList",
+    "SatIncome",
+    "SatIncomeMonthsItem",
     "SatInvoice",
     "SatInvoiceCancellation",
     "SatInvoiceFindingsItem",
@@ -4635,6 +4650,36 @@ class ApiUsageLiveServices(TypedDict):
     """Uso de cada servicio de producción que se mide en timbres."""
 
 
+class ApiUsageOrderBalanceChannelsItem(TypedDict):
+    channel: str
+    """Canal donde se guardó el documento, como api, mcp, dashboard, portal, connector o schedule."""
+    purchases: int
+    """Órdenes de compra nuevas registradas por este canal en el mes."""
+    sales: int
+    """Pedidos de venta nuevos registrados por este canal en el mes."""
+
+
+class ApiUsageOrderBalance(TypedDict):
+    month: str
+    """Mes de consumo en Ciudad de México (AAAA-MM)."""
+    resets_on: str
+    """Primer día del siguiente mes, cuando se renuevan las operaciones incluidas."""
+    included: int
+    """Operaciones incluidas este mes entre órdenes de compra y pedidos de venta."""
+    used: int
+    """Operaciones usadas o reservadas este mes, incluidas las de prepago."""
+    remaining: int
+    """Operaciones del mes aún disponibles, sin contar el prepago."""
+    prepaid: int
+    """Operaciones prepagadas disponibles. No caducan y se usan al agotar las del mes."""
+    threshold: int
+    """Porcentaje de aviso alcanzado sobre las operaciones incluidas (0, 80 o 100)."""
+    channels: list[ApiUsageOrderBalanceChannelsItem]
+    """Altas de esta cuenta y sus emisores por canal. Pueden tardar en aparecer. Para consultar el saldo use remaining y prepaid."""
+    can_buy: bool
+    """Indica si la cuenta admite recargas. Solo un administrador autorizado puede comprar."""
+
+
 class ApiUsageDailyMetricsItem(TypedDict):
     metric: str
     """Nombre del contador, por ejemplo purchase_orders_live para órdenes de compra de producción."""
@@ -4668,8 +4713,126 @@ class ApiUsage(TypedDict):
     """Solicitudes de producción de toda la cuenta en los últimos 30 días, incluido hoy."""
     live_services: ApiUsageLiveServices
     """Servicios de producción del mes en curso que usan timbres sin timbrar. Las emisiones de CFDI se cuentan aparte."""
+    order_balance: ApiUsageOrderBalance | None
+    """Saldo de órdenes y pedidos compartido entre todos los canales. null en pruebas o cuando no aplica el saldo."""
     daily: ApiUsageDaily
     """Límites de operaciones por día de Ciudad de México."""
+
+
+class AutomationUsageSimulationPrepaid(TypedDict):
+    """Unidades de prepago disponibles por servicio activo, sin reservas."""
+    sales: NotRequired[int]
+    """Ventas adicionales disponibles."""
+    readings: NotRequired[int]
+    """Lecturas adicionales disponibles."""
+
+
+class AutomationUsageSimulationCapacityItem(TypedDict):
+    service: str
+    """Servicio de ventas o lecturas."""
+    remaining: int
+    """Unidades disponibles del plan sin reservas."""
+    held: int
+    """Total de unidades en reserva."""
+    forecast_cents: int
+    """Recarga estimada al cierre en centavos de MXN antes de IVA."""
+
+
+class AutomationUsageSimulationLimitsItem(TypedDict):
+    integration: str
+    """Plataforma o clave opaca de tienda."""
+    units: int
+    """Máximo de ventas adicionales al mes."""
+
+
+class AutomationUsageSimulationPurchasesItem(TypedDict):
+    service: str
+    """Servicio de ventas o lecturas."""
+    date: str
+    """Fecha de compra en UTC."""
+    quantity: int
+    """Unidades adquiridas en la recarga."""
+    reversed: int
+    """Unidades retiradas por devolución o disputa."""
+
+
+class AutomationUsageSimulationSales(TypedDict):
+    """Estimación de ventas automatizadas."""
+    used: int
+    """Unidades observadas en el mes."""
+    included: int
+    """Cupo mensual de referencia para este plan."""
+    projected: int
+    """Estimación de unidades al cierre del mes."""
+    threshold: int
+    """Nivel alcanzado del cupo de referencia (0, 50, 80 o 100 %)."""
+
+
+class AutomationUsageSimulationReadings(TypedDict):
+    used: int
+    """Unidades observadas en el mes."""
+    included: int
+    """Cupo mensual de referencia para este plan."""
+    projected: int
+    """Estimación de unidades al cierre del mes."""
+    threshold: int
+    """Nivel alcanzado del cupo de referencia (0, 50, 80 o 100 %)."""
+
+
+class AutomationUsageSimulationQuestions(TypedDict):
+    """Preguntas de IA del plan. El campo used muestra el consumo registrado."""
+    used: int
+    """Unidades observadas en el mes."""
+    included: int
+    """Cupo mensual de referencia para este plan."""
+    projected: int
+    """Estimación de unidades al cierre del mes."""
+    threshold: int
+    """Nivel alcanzado del cupo de referencia (0, 50, 80 o 100 %)."""
+
+
+class AutomationUsageSimulationIntegrationsItem(TypedDict):
+    name: str
+    """Nombre de la integración."""
+    count: int
+    """Ventas automatizadas de la integración."""
+
+
+class AutomationUsageSimulation(TypedDict):
+    mode: Literal["simulation"]
+    """La simulación no descuenta saldo ni genera cobros."""
+    month: str
+    """Mes de consumo en Ciudad de México (AAAA-MM)."""
+    plan: str
+    """Plan de la empresa titular."""
+    prepaid: NotRequired[AutomationUsageSimulationPrepaid]
+    """Unidades de prepago disponibles por servicio activo, sin reservas."""
+    capacity: NotRequired[list[AutomationUsageSimulationCapacityItem]]
+    """Cupo disponible, reservas y recarga proyectada en centavos antes de IVA."""
+    limits: NotRequired[list[AutomationUsageSimulationLimitsItem]]
+    """Topes mensuales de ventas de prepago por plataforma o tienda."""
+    purchases: NotRequired[list[AutomationUsageSimulationPurchasesItem]]
+    """Últimas 20 recargas con las unidades retiradas por devoluciones o disputas."""
+    sales: AutomationUsageSimulationSales
+    """Estimación de ventas automatizadas."""
+    readings: AutomationUsageSimulationReadings | None
+    """Lecturas de documentos con IA. null si no hay una medición confiable."""
+    questions: AutomationUsageSimulationQuestions
+    """Preguntas de IA del plan. El campo used muestra el consumo registrado."""
+    mail: int
+    """Destinatarios estimados de correos opcionales."""
+    integrations: list[AutomationUsageSimulationIntegrationsItem]
+    """Ventas automatizadas por integración."""
+
+
+class AutomationUsage(TypedDict):
+    """Estimación de consumo de automatizaciones para el mes en curso."""
+    object: Literal["automation_usage"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true si la llave es de producción."""
+    simulation: AutomationUsageSimulation | None
+    """Simulación mensual de automatizaciones. Solo para quien administra el plan de la empresa titular en producción. null si no aplica o no está disponible."""
 
 
 class Usage(TypedDict):
@@ -10028,7 +10191,7 @@ class TestClock(TypedDict):
     """Siempre true."""
 
 
-# Una solicitud al SAT de facturas emitidas o recibidas de un emisor, por periodo o por folio fiscal.
+# Una solicitud al SAT de facturas o constancias de retenciones, emitidas o recibidas por un emisor, por periodo o por folio fiscal.
 SatDownload = TypedDict(
     "SatDownload",
     {
@@ -10037,6 +10200,7 @@ SatDownload = TypedDict(
         "object": "Literal[\"sat_download\"]",
         "issuer": "str",
         "origin": "Literal[\"api\", \"manual\", \"scheduled\", \"sync_now\", \"history\", \"review\"]",
+        "document": "Literal[\"invoices\", \"retentions\"]",
         "direction": "Literal[\"received\", \"issued\"]",
         "by_uuid": "bool",
         "from": "str | None",
@@ -11312,6 +11476,39 @@ class SatAnnualPreload(TypedDict):
     """Lo que dice el visor de nómina del SAT: lo que le pagaron sus patrones y el ISR que le retuvieron, según sus recibos de nómina. null si aún no se lee."""
     personal_deductions: SatAnnualPreloadPersonalDeductions | None
     """Lo que dice el visor de deducciones personales del SAT. null si aún no se lee."""
+
+
+class SatIncomeMonthsItem(TypedDict):
+    month: int
+    """El mes (1 a 12)."""
+    subtotal: float
+    """El subtotal de sus CFDI de ingreso vigentes, en pesos, antes de descuentos e impuestos, como lo muestra el SAT."""
+    discount: float
+    """Los descuentos de esos CFDI, en pesos. El subtotal no los resta."""
+    active: int
+    """Cuántos CFDI vigentes cuenta el SAT."""
+    canceled: int
+    """Cuántos CFDI cancelados cuenta el SAT."""
+
+
+class SatIncome(TypedDict):
+    """Los ingresos de una persona moral en un ejercicio, mes por mes, como los suma el SAT de sus CFDI emitidos (visor de ingresos)."""
+    object: Literal["sat_income"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor."""
+    year: int
+    """El ejercicio."""
+    status: Literal["available", "no_figures", "not_read"]
+    """available si el SAT dio las cifras de ese ejercicio, no_figures si contestó sin ellas (hoy solo ofrece este visor al régimen 601) o not_read si aún no se consulta (POST /v1/sat_declarations/refresh). Solo available trae meses."""
+    updated_on: str | None
+    """Hasta qué día tiene procesados el SAT los CFDI (AAAA-MM-DD), o null si no lo dice."""
+    read_at: str | None
+    """Cuándo dio el SAT esas cifras por última vez o, sin ellas, cuándo se le consultó. null si aún no se consulta."""
+    months: list[SatIncomeMonthsItem]
+    """Los meses que publica el SAT, según la fecha de emisión. Un mes que no viene no equivale a cero: el SAT no dio su cifra."""
 
 
 class BranchAddress(TypedDict):
@@ -40040,6 +40237,7 @@ CreateSatDownloadParams = TypedDict(
     "CreateSatDownloadParams",
     {
         "issuer": "NotRequired[str]",
+        "document": "NotRequired[Literal[\"invoices\", \"retentions\"]]",
         "direction": "NotRequired[Literal[\"received\", \"issued\"]]",
         "from": "str",
         "to": "str",
@@ -40628,6 +40826,14 @@ class GetSatAnnualPreloadParams(TypedDict):
     """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
     year: NotRequired[int]
     """El ejercicio, como 2025. Por omisión, el anterior (el que se declara)."""
+
+
+class GetSatIncomeParams(TypedDict):
+    """Los parámetros de GET /v1/sat_declarations/income."""
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+    year: NotRequired[int]
+    """El ejercicio, como 2025. Por omisión, el actual."""
 
 
 class CreateTicketParamsLocalTaxesItem(TypedDict):
@@ -44816,7 +45022,7 @@ class CreateSalesOrderParams(TypedDict):
     confirm: NotRequired[bool]
     """Confirmar aparta lo pedido en el almacén y requiere permiso para editar pedidos. Si omite confirm se guarda un borrador, excepto al convertir una cotización con permiso para confirmar."""
     metadata: NotRequired[dict[str, str]]
-    """Sus propios datos: hasta 50 llaves de 40 caracteres con valores de texto de hasta 500. No van al CFDI; vuelven en el objeto y en los webhooks."""
+    """Al activar ventas automatizadas, envíe store_platform, store_shop y store_order_id al crear el pedido para identificar la misma venta de tienda."""
     use_price_list: NotRequired[bool]
     """true: los conceptos con product y sin unit_price toman el precio del cliente (su lista de precios o la de su grupo, a esa cantidad) y su descuento, como en la app. Por omisión false: el precio del catálogo. No va en lotes ni en facturas recurrentes."""
     currency: NotRequired[str]

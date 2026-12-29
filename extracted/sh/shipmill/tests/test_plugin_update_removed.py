@@ -7,12 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from shipmill.agents import PLUGIN_UPDATE_REMOVED, AgentsConfig, app_id_of
-from shipmill.cli import main
-from shipmill.doctor import doctor
+from shipmill.config import config_path
+from shipmill.host.checkout import gh_identity
+from shipmill.policy import Policy
+from shipmill.policy.agents import AgentsConfig
 from shipmill.refused import PLUGIN_UPDATE
 
 from .conftest import POLICY, Repo
+from .doctoring import doctor
 
 ROOT = Path(__file__).resolve().parents[1]
 AGENTS = '\n[agents]\nprompt = "/shipmill:github-issue-triage {repo} triage the new issues"\n'
@@ -25,17 +27,16 @@ VALUES = ["true", "false", '"yes"', "1"]  # either bool, and a value of the wron
 
 
 def test_the_refusal_keeps_spec_031s_words() -> None:
-    assert PLUGIN_UPDATE_REMOVED == REMOVED  # the line the docs quote
+    assert PLUGIN_UPDATE.removed == REMOVED  # the line the docs quote
 
 
 @pytest.mark.parametrize("value", VALUES)
 def test_every_reader_of_agents_drops_the_key(repo: Repo, value: str) -> None:
-    # the policy (plan, doctor, status, watch), the gate's and launchd's [agents] alone, and app_id_of
+    # the policy (doctor), the gate's and launchd's [agents] alone, and `shipmill gh`'s identity
     repo.write(repo.policy_file, POLICY + AGENTS + f"plugin_update = {value}\n")
     assert AgentsConfig.load(repo.root).refused == (PLUGIN_UPDATE,)
-    assert app_id_of(repo.root) is None
-    # environ={}: plan reads $GITHUB_EVENT_NAME, which CI sets to pull_request, not a plan event
-    assert main(["--repo", str(repo.root), "plan"], github=repo.github, environ={}) == 0
+    assert gh_identity(repo.root).app_id is None
+    assert Policy.load(config_path(repo.root)).refused == (PLUGIN_UPDATE,)
 
 
 def test_a_config_without_the_key_reads_as_before(repo: Repo) -> None:

@@ -8,15 +8,13 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 import pytest
 
 from shipmill.domain.items import triage_context
+from shipmill.domain.reference import ItemRef
 from shipmill.forge import triage_reads
-from shipmill.model import ItemRef
-from shipmill.state import triage as triage_state
 
 from . import threads, verdicts
 from .test_triage_state import comment, first_page, forward, open_issue
@@ -53,11 +51,6 @@ for alias, owner, name, number in found:
     data[alias] = {{"issueOrPullRequest": node}} if node else None
 print(json.dumps({{"data": data}}))
 """
-
-
-@pytest.fixture(scope="module")
-def ts() -> ModuleType:
-    return triage_state
 
 
 def issue_node(state: str = "OPEN", reason: str | None = None) -> dict[str, Any]:

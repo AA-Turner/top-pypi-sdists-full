@@ -313,6 +313,7 @@ __all__ = (
     "GlobalAcceleratorForDirectoryTypeDef",
     "GlobalAcceleratorForWorkSpaceTypeDef",
     "IDCConfigTypeDef",
+    "IamPropertiesTypeDef",
     "ImagePermissionTypeDef",
     "ImageResourceAssociationTypeDef",
     "ImageSourceIdentifierTypeDef",
@@ -370,6 +371,7 @@ __all__ = (
     "ModifyStreamingPropertiesRequestTypeDef",
     "ModifyWorkspaceAccessPropertiesRequestTypeDef",
     "ModifyWorkspaceCreationPropertiesRequestTypeDef",
+    "ModifyWorkspaceIamPropertiesRequestTypeDef",
     "ModifyWorkspacePropertiesRequestTypeDef",
     "ModifyWorkspaceStateRequestTypeDef",
     "NetworkAccessConfigurationTypeDef",
@@ -1107,6 +1109,9 @@ class IDCConfigTypeDef(TypedDict):
     InstanceArn: NotRequired[str]
     ApplicationArn: NotRequired[str]
 
+class IamPropertiesTypeDef(TypedDict):
+    WorkspaceIamRoleArn: NotRequired[str]
+
 class WorkSpaceApplicationSummaryTypeDef(TypedDict):
     ApplicationId: str
     DisplayName: NotRequired[str]
@@ -1203,6 +1208,11 @@ class WorkspaceCreationPropertiesTypeDef(TypedDict):
     UserEnabledAsLocalAdministrator: NotRequired[bool]
     EnableMaintenanceMode: NotRequired[bool]
     InstanceIamRoleArn: NotRequired[str]
+
+class ModifyWorkspaceIamPropertiesRequestTypeDef(TypedDict):
+    ResourceId: str
+    WorkspaceIamRoleArn: NotRequired[str]
+    PropertiesToDelete: NotRequired[Sequence[Literal["WORKSPACE_IAM_ROLE_ARN"]]]
 
 class ModifyWorkspaceStateRequestTypeDef(TypedDict):
     WorkspaceId: str
@@ -2180,6 +2190,7 @@ class WorkspaceRequestOutputTypeDef(TypedDict):
     WorkspaceName: NotRequired[str]
     Ipv6Address: NotRequired[str]
     AgenticPersonaConfigurationId: NotRequired[str]
+    IamProperties: NotRequired[IamPropertiesTypeDef]
 
 class WorkspaceTypeDef(TypedDict):
     WorkspaceId: NotRequired[str]
@@ -2197,6 +2208,7 @@ class WorkspaceTypeDef(TypedDict):
     UserVolumeEncryptionEnabled: NotRequired[bool]
     RootVolumeEncryptionEnabled: NotRequired[bool]
     WorkspaceName: NotRequired[str]
+    IamProperties: NotRequired[IamPropertiesTypeDef]
     WorkspaceProperties: NotRequired[WorkspacePropertiesOutputTypeDef]
     ModificationStates: NotRequired[list[ModificationStateTypeDef]]
     RelatedWorkspaces: NotRequired[list[RelatedWorkspacePropertiesTypeDef]]
@@ -2271,6 +2283,7 @@ class WorkspaceDirectoryTypeDef(TypedDict):
     ActiveDirectoryConfig: NotRequired[ActiveDirectoryConfigTypeDef]
     StreamingProperties: NotRequired[StreamingPropertiesOutputTypeDef]
     WorkspaceOsUserMode: NotRequired[WorkspaceOSUserModeType]
+    IamProperties: NotRequired[IamPropertiesTypeDef]
     ErrorMessage: NotRequired[str]
 
 WorkspaceAccessPropertiesUnionTypeDef = Union[
@@ -2317,6 +2330,7 @@ class WorkspaceRequestTypeDef(TypedDict):
     WorkspaceName: NotRequired[str]
     Ipv6Address: NotRequired[str]
     AgenticPersonaConfigurationId: NotRequired[str]
+    IamProperties: NotRequired[IamPropertiesTypeDef]
 
 class SnapshotPropertyDifferenceTypeDef(TypedDict):
     PropertyName: NotRequired[SnapshotPropertyNameType]

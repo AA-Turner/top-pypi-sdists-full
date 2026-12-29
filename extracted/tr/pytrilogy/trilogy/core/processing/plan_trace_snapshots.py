@@ -218,8 +218,10 @@ def _partial_sources(sources: dict[str, BuildConcept]) -> dict[str, str]:
 def span_scope(scope: SpanScope) -> SpanScopeTrace:
     return SpanScopeTrace(
         unextended=sorted(scope.unextended),
+        totalled=sorted(scope.totalled),
         held=sorted(scope.held),
         reads=sorted(scope.reads),
+        own=sorted(scope.own),
     )
 
 

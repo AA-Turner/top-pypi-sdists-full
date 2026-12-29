@@ -83,7 +83,9 @@ def sync_detailed(
     """Hire directly — open a message thread with a freelancer.
 
      Creates a `direct` marketplace conversation between the caller's org and the freelancer's, with the
-    first message in it. The marketplace contact policy applies.
+    first message in it. The marketplace contact policy applies. New business here has moved to Zinn
+    Hub®: `422` with detail code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/freelancers/
+    (or `CLOSED`, with no address, for a branded reseller's client).
 
     Args:
         slug (str):
@@ -118,7 +120,9 @@ def sync(
     """Hire directly — open a message thread with a freelancer.
 
      Creates a `direct` marketplace conversation between the caller's org and the freelancer's, with the
-    first message in it. The marketplace contact policy applies.
+    first message in it. The marketplace contact policy applies. New business here has moved to Zinn
+    Hub®: `422` with detail code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/freelancers/
+    (or `CLOSED`, with no address, for a branded reseller's client).
 
     Args:
         slug (str):
@@ -148,7 +152,9 @@ async def asyncio_detailed(
     """Hire directly — open a message thread with a freelancer.
 
      Creates a `direct` marketplace conversation between the caller's org and the freelancer's, with the
-    first message in it. The marketplace contact policy applies.
+    first message in it. The marketplace contact policy applies. New business here has moved to Zinn
+    Hub®: `422` with detail code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/freelancers/
+    (or `CLOSED`, with no address, for a branded reseller's client).
 
     Args:
         slug (str):
@@ -181,7 +187,9 @@ async def asyncio(
     """Hire directly — open a message thread with a freelancer.
 
      Creates a `direct` marketplace conversation between the caller's org and the freelancer's, with the
-    first message in it. The marketplace contact policy applies.
+    first message in it. The marketplace contact policy applies. New business here has moved to Zinn
+    Hub®: `422` with detail code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/freelancers/
+    (or `CLOSED`, with no address, for a branded reseller's client).
 
     Args:
         slug (str):

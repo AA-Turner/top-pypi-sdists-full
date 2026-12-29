@@ -1191,11 +1191,12 @@ class MarketMonitor(SingletonMixin, metaclass=SingletonType):
             else:
                 chosenMenu = f"{choiceSegments[-1]}"
             
+            
             result_output = (
-                f"Latest data as of {dbTimestamp}\n"
-                f"<b>[{optionName}] {chosenMenu}</b> [{screenOptions}]\n"
-                f"<pre>{telegram_df_tabulated}</pre>"
-            )
+                                f"🔔 {dbTimestamp} IST <b>[{optionName}]\n"
+                                f"{chosenMenu}</b>\n"
+                                f"<pre>{telegram_df_tabulated}</pre>"
+                            )
             
             # Save to file if in Telegram mode
             if telegram:

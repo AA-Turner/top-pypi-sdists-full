@@ -1,13 +1,13 @@
 Metadata-Version: 2.5
 Name: aa-inactivity
-Version: 3.1.0
-Summary: An app for monitoring game activity of members with Member Audit and Alliance Auth.
-Author-email: Erik Kalkoken <kalkoken87@gmail.com>, Rebecca Murphy <rebecca@rcmurphy.me>
+Version: 3.2.0
+Summary: Keep track of inactive members and manage leaves of absence. Built for Alliance Auth.
+Author-email: Erik Kalkoken <erik.kalkoken@gmail.com>, Rebecca Murphy <rebecca@rcmurphy.me>
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown
+License-Expression: GPL-3.0-only
 Classifier: Environment :: Web Environment
 Classifier: Framework :: Django
-Classifier: Framework :: Django :: 4.2
 Classifier: Framework :: Django :: 5.2
 Classifier: Intended Audience :: End Users/Desktop
 Classifier: Operating System :: OS Independent
@@ -15,77 +15,74 @@ Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Internet :: WWW/HTTP
 Classifier: Topic :: Internet :: WWW/HTTP :: Dynamic Content
 License-File: LICENSE
-Requires-Dist: aa-memberaudit>=5
-Requires-Dist: allianceauth-app-utils>=1.32
+Requires-Dist: aa-memberaudit>=5.5
+Requires-Dist: allianceauth>=5,<6
+Requires-Dist: allianceauth-app-utils>=1.35
 Requires-Dist: django-multiselectfield
-Requires-Dist: py-cord>=2.4.1
-Requires-Dist: pytz>=2023.3
+Requires-Dist: py-cord>=2.8
 Requires-Dist: humanize>=4.7
 Requires-Dist: coverage ; extra == "test"
-Requires-Dist: factory_boy ; extra == "test"
+Requires-Dist: factory_boy>=3.3,<4 ; extra == "test"
 Project-URL: Homepage, https://github.com/AllianceAuth-Apps/aa-inactivity
 Provides-Extra: test
 Import-Name: inactivity
 
-# AA Inactivity
+<div align="center">
 
-An app for monitoring game activity of members with Member Audit and Alliance Auth.
+<h1>Inactivity</h1>
+
+Keep track of inactive members and manage leaves of absence.<br>
+Built for Alliance Auth.
 
 [![release](https://img.shields.io/pypi/v/aa-inactivity?label=release)](https://pypi.org/project/aa-inactivity/)
 [![python](https://img.shields.io/pypi/pyversions/aa-inactivity)](https://pypi.org/project/aa-inactivity/)
-[![django](https://img.shields.io/pypi/djversions/aa-inactivity?label=django)](https://pypi.org/project/aa-inactivity/)
-[![CI/CD Pipeline](https://github.com/AllianceAuth-Apps/aa-inactivity/actions/workflows/ci-cd.yaml/badge.svg)](https://github.com/AllianceAuth-Apps/aa-inactivity/actions/workflows/ci-cd.yaml)
+[![alliance auth](https://img.shields.io/badge/alliance_auth-5.x-blue)](https://gitlab.com/allianceauth/allianceauth)
+[![CI/CD](https://github.com/AllianceAuth-Apps/aa-inactivity/actions/workflows/ci-cd.yaml/badge.svg)](https://github.com/AllianceAuth-Apps/aa-inactivity/actions/workflows/ci-cd.yaml)
 [![codecov](https://codecov.io/github/AllianceAuth-Apps/aa-inactivity/graph/badge.svg?token=Ul05hiVwxK)](https://codecov.io/github/AllianceAuth-Apps/aa-inactivity)
-[![license](https://img.shields.io/badge/license-GNU%20GPLv3%20-green)](https://github.com/AllianceAuth-Apps/aa-inactivity#GPL-3.0-1-ov-file)
-[![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit&logoColor=white)](https://github.com/pre-commit/pre-commit)
-[![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
-[![chat](https://img.shields.io/discord/790364535294132234)](https://discord.gg/zmh52wnfvM)
 
-## Content
+**[Installation](#installation)** · **[User Guide](#user-guide)** · **[Discord](https://discord.gg/zmh52wnfvM)**
 
-- [Features](#features)
-- [Screenshots](#screenshots)
-- [Installation](#installation)
-- [Permissions](#permissions)
-- [Settings](#settings)
+<img src="https://raw.githubusercontent.com/AllianceAuth-Apps/aa-inactivity/main/assets/inactive_users.png" width="700" alt="Inactivity list of inactive users">
+<br><br>
+
+</div>
 
 ## Features
 
-- Automatically notify users who become inactive.
-- Automatically notify managers when users become inactive.
-- Approval process for leave of absence requests
-- Can inform managers about various events via Discord webhook
-- List of inactive users
-- Define through policies after how many days a user of absence a user is considered inactive
-- Fetching the last login dates from Member Audit to determine how long a user has been inactive
+- **Inactive users**: See which members have become inactive and when they last logged in
+- **Automatic notifications**: Members are automatically notified when they become inactive
+- **Leave of absence**: Members can request a leave, which managers approve or deny
+- **Inactivity policies**: Define after how many days members count as inactive, with different rules for different groups and states
+- **Discord alerts**: Keep managers informed on Discord about inactive members and leave requests
 
-> [!TIP]
-> Users are notified on Alliance Auth. If you want those notifications to be forwarded as DM on Discord, please check out this app: [Discord Notify](https://github.com/AllianceAuth-Apps/aa-discordnotify).
+> [!NOTE]
+> Inactivity is an app for [Alliance Auth](https://gitlab.com/allianceauth/allianceauth), the popular community platform for managing EVE Online groups. You need a running Alliance Auth installation to use it.
 
-## Screenshots
+Manage requests | Create request
+:--: | :--:
+[![Manage requests](https://raw.githubusercontent.com/AllianceAuth-Apps/aa-inactivity/main/assets/manage_requests.png)](https://raw.githubusercontent.com/AllianceAuth-Apps/aa-inactivity/main/assets/manage_requests.png) | [![Create request](https://raw.githubusercontent.com/AllianceAuth-Apps/aa-inactivity/main/assets/create_request.png)](https://raw.githubusercontent.com/AllianceAuth-Apps/aa-inactivity/main/assets/create_request.png)
+**My requests** | **Deny request**
+[![My requests](https://raw.githubusercontent.com/AllianceAuth-Apps/aa-inactivity/main/assets/my_requests.png)](https://raw.githubusercontent.com/AllianceAuth-Apps/aa-inactivity/main/assets/my_requests.png) | [![Deny request](https://raw.githubusercontent.com/AllianceAuth-Apps/aa-inactivity/main/assets/deny_request.png)](https://raw.githubusercontent.com/AllianceAuth-Apps/aa-inactivity/main/assets/deny_request.png)
 
-A user creating a new leave of absence request:
+*All users and requests shown are fake.*
 
-![request](https://imgpile.com/images/9oMUiC.png)
+### Related apps
 
-A manager reviewing a leave of absence request:
-
-![pending](https://imgpile.com/images/9oKyoP.png)
-
-A manager looking through the list of currently inactive and notified users:
-
-![notified](https://imgpile.com/images/9oMIrx.png)
+- [Member Audit](https://github.com/AllianceAuth-Apps/aa-memberaudit): Provides the login dates of your members. Required for this app.
+- [Discord Notify](https://github.com/AllianceAuth-Apps/aa-discordnotify): Forwards the notifications for members as direct messages on Discord
 
 ## Installation
 
-### Step 0 - Requirements
+### Step 1 - Check prerequisites
 
-This app needs [Member Audit](https://github.com/AllianceAuth-Apps/aa-memberaudit) to function. Please make sure it is installed before continuing.
+Inactivity needs [Member Audit](https://github.com/AllianceAuth-Apps/aa-memberaudit) to work. Please make sure it is installed and running before you continue.
 
-### Step 1 - Install the Package
+### Step 2 - Install app
 
 Make sure you are in the virtual environment (venv) of your Alliance Auth installation. Then install the newest release from PyPI:
 
@@ -93,41 +90,141 @@ Make sure you are in the virtual environment (venv) of your Alliance Auth instal
 pip install aa-inactivity
 ```
 
-### Step 2 - Config
+### Step 3 - Configure settings
 
-Add `inactivity` to your `INSTALLED_APPS`, and add the following task definition:
+Add `'inactivity'` to `INSTALLED_APPS`.
+
+Add the following lines to your `local.py` to enable the periodic task:
 
 ```python
-CELERYBEAT_SCHEDULE['inactivity_check_inactivity'] = {
-    'task': 'inactivity.tasks.check_inactivity',
-    'schedule': crontab(minute=0, hour=0),
+CELERYBEAT_SCHEDULE["inactivity_check_inactivity"] = {
+    "task": "inactivity.tasks.check_inactivity",
+    "schedule": 3600,  # 1 hour
 }
 ```
 
-### Step 3 - Finalize App Installation
+You can add additional settings if you want to change any defaults. See [Settings](#settings) for the full list.
 
-Run migrations:
+### Step 4 - Finalize installation
+
+Run migrations & copy static files:
 
 ```bash
 python manage.py migrate
-python manage.py collectstatic
+python manage.py collectstatic --noinput
 ```
 
-Restart your supervisor services for Auth
+Restart your supervisor services for Auth.
+
+### Step 5 - Set up permissions
+
+Give your users access to the app. See [Permissions](#permissions) for details.
+
+### Step 6 - Define a policy
+
+Finally, define your first inactivity policy on the admin site. See [Inactivity policies](#inactivity-policies) for details.
+
+Congratulations! You are now ready to use Inactivity!
+
+## Updating
+
+```bash
+pip install -U aa-inactivity
+
+python manage.py migrate
+
+python manage.py collectstatic --noinput
+```
+
+Finally restart your AA supervisor services.
+
+## User Guide
+
+The app is called "Leave of Absence" in the Auth sidebar.
+
+### Inactivity policies
+
+A policy defines after how many days a user counts as inactive. You need at least one policy to find inactive users. Create your policies on the admin site under **Inactivity / Inactivity policies**.
+
+Name | Description
+-- | --
+Name | Name of the policy, shown on the "Inactive Users" page and in Discord messages
+Days | Number of days without activity after which a user counts as inactive
+Text | Text of the notification for the user
+Groups | Groups the policy applies to. Leave it empty for all groups.
+States | States the policy applies to. Leave it empty for all states.
+
+If you select both groups and states, the policy only applies to users who have one of the groups and one of the states.
+
+> [!TIP]
+> You can create several policies to react in stages, e.g. a friendly reminder after 30 days and a warning after 90 days.
+
+### Inactivity checks
+
+The app checks all users who have at least one character registered in Member Audit. Users become inactive when none of their registered characters has been online for the number of days set in a policy, e.g. 30 days.
+
+When a user becomes inactive, the app notifies the user, sends a message to your [Discord webhooks](#discord-webhooks) and adds the user to the **Inactive Users** page. This happens only once per policy. Users are removed from the page when they become active again or go on leave.
+
+The checks run every hour. They also run right after:
+
+- You add a policy or change its days, groups or states: all users are checked
+- A manager approves a leave request: only the user who requested the leave is checked
+
+A user is not reported as inactive:
+
+- During an approved leave of absence
+- While Member Audit is still loading the online status of one of their characters
+
+After an approved leave, the days are counted from the end of the leave.
+
+### Leave requests
+
+Users request a leave on the **My Requests** page with **Create Request**. They can leave the end date empty if they don't know when they will be back. Pending requests can be canceled.
+
+Managers approve or deny requests on the **Manage Requests** page. Denying a request needs a reason. The user gets a notification about the decision, which includes the reason if the request was denied.
+
+Requests that nobody has processed before their end date are shown as "expired" under **Closed**.
+
+### Discord webhooks
+
+Webhooks inform your managers in a Discord channel. Create them on the admin site under **Inactivity / Webhooks**.
+
+Name | Description
+-- | --
+Name | Name of the webhook
+Notification types | Which messages are sent: inactive users, created leave requests and approved leave requests
+Ping configs | Only send messages about users these policies apply to. For inactive users, only messages for these policies are sent. Leave it empty for all policies.
+Url | URL of the webhook, which you can create in the settings of your Discord channel
+Webhook type | Always "Discord Webhook"
+Is active | Turn this off to pause the webhook
+
+To check that a webhook works, select it in the list and run the action "Send test message to selected webhooks".
 
 ## Permissions
 
-This app uses permissions to control access to features.
-
 Name | Purpose | Code
 -- | -- | --
-general - Can access this app | Enabling the app for a user. This permission should be enabled for everyone who is allowed to use the app | `basic_access`
-general - Can manage leave of absence requests | Allows a user to approve/deny loa requests. | `manage_leave`
+Can access this app | Access the app and request a leave of absence. Everyone who should use the app needs this permission, e.g. the Member state. | `inactivity.basic_access`
+Can manage leave of absence requests | Approve and deny leave requests, and view the "Inactive Users" page. Managers also need the permission to access the app. | `inactivity.manage_leave`
 
 ## Settings
 
+You can change these settings by adding them to your `local.py`. All settings are optional.
+
 Name | Description | Default
 -- | -- | --
-`INACTIVITY_NOTIFY_USER` | Whether inactive users receive a direct in-app notification. Disable this to stop users from being tipped off that they have been detected as inactive, e.g. to prevent them from logging in solely to dodge detection. | `True`
+`INACTIVITY_NOTIFY_USER` | Whether users are notified when they become inactive. Turn this off if they should not know that they were detected, e.g. so that they don't log in only to avoid it. Managers are still informed. | `True`
 `INACTIVITY_TASKS_DEFAULT_PRIORITY` | Default priority for all tasks. | `6`
+
+## Support & Contribution
+
+For bugs and feature requests, please open an [issue](https://github.com/AllianceAuth-Apps/aa-inactivity/issues). For questions, join our [Discord](https://discord.gg/zmh52wnfvM) server.
+
+Contributions are welcome! Please discuss your idea on Discord first.
+
+## Credits
+
+Many thanks to [Rebecca Claire Murphy](https://gitlab.com/rcmurphy) (aka Myrhea) for creating this app.
+
+"EVE", "EVE Online", "CCP", and all related logos and images are trademarks or registered trademarks of CCP hf.
 

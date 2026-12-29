@@ -5,10 +5,11 @@ import tomllib
 
 import pytest
 
-from shipmill.doctor import CALLER
-from shipmill.errors import ReleaseError
-from shipmill.init import Detected, policy_text
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.release.caller import CALLER
 from shipmill.policy import Lane, Policy, Style, VersionFiles
+from shipmill.policy.callers import Detected
+from shipmill.policy.starting_config import policy_text
 
 from .conftest import POLICY, Repo
 from .test_doctor_stable import GRANTS, NO_GRANTS, permissions
@@ -35,20 +36,20 @@ def test_s068_1_close_milestone_true_on_a_milestone_lane_loads() -> None:
 
 @pytest.mark.parametrize("value", ['"yes"', "1", "[true]"])
 def test_s068_1_a_value_that_isnt_a_boolean_names_the_key_and_the_lane(value: str) -> None:
-    with pytest.raises(ReleaseError, match=r"\[lanes\] \[stable\]: close_milestone must be true or false"):
+    with pytest.raises(ShipmillError, match=r"\[lanes\] \[stable\]: close_milestone must be true or false"):
         parse(POLICY.replace(STABLE, MILESTONE + f"close_milestone = {value}\n"))
 
 
 @pytest.mark.parametrize("milestone", ["", "milestone = false\n"])
 def test_s068_1_true_on_a_lane_without_milestone_names_the_key_and_the_lane(milestone: str) -> None:
-    with pytest.raises(ReleaseError, match=r"\[lanes\] \[stable\]: close_milestone = true needs milestone = true"):
+    with pytest.raises(ShipmillError, match=r"\[lanes\] \[stable\]: close_milestone = true needs milestone = true"):
         parse(POLICY.replace(STABLE, STABLE + milestone + "close_milestone = true\n"))
     # false stays allowed anywhere a lane can set it
     assert not parse(POLICY.replace(STABLE, STABLE + "close_milestone = false\n")).rule(Lane.STABLE).close_milestone
 
 
 def test_s068_1_the_hotfix_lane_takes_no_close_milestone() -> None:
-    with pytest.raises(ReleaseError, match=r"\[lanes\] \[hotfix\]: unknown keys \['close_milestone'\]"):
+    with pytest.raises(ShipmillError, match=r"\[lanes\] \[hotfix\]: unknown keys \['close_milestone'\]"):
         parse(POLICY.replace("[lanes.hotfix]\n", "[lanes.hotfix]\nclose_milestone = false\n"))
 
 

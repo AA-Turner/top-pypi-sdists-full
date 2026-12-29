@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: orq-ai-sdk
-Version: 4.19.18
+Version: 4.19.20
 Summary: Python Client SDK for the Orq API.
 Author: Orq
 Project-URL: repository, https://github.com/orq-ai/orq-python.git
@@ -1380,7 +1380,7 @@ with Orq(
 * [`CreateClassifyRouterClassifyResponse500ResponseBody`](https://github.com/orq-ai/orq-python/blob/master/./src/orq_ai_sdk/models/createclassifyrouterclassifyresponse500responsebody.py): An internal model-resolution error occurred. Status code `500`. Applicable to 1 of 398 methods.*
 * [`CreateDecisionsRouterDecisionsResponse500ResponseBody`](https://github.com/orq-ai/orq-python/blob/master/./src/orq_ai_sdk/models/createdecisionsrouterdecisionsresponse500responsebody.py): An internal model-resolution error occurred. Status code `500`. Applicable to 1 of 398 methods.*
 * [`CompactResponseResponsesResponse502ResponseBody`](https://github.com/orq-ai/orq-python/blob/master/./src/orq_ai_sdk/models/compactresponseresponsesresponse502responsebody.py): Failed to compact conversation. Status code `502`. Applicable to 1 of 398 methods.*
-* [`CreateLiveSessionLiveResponse502ResponseBody`](https://github.com/orq-ai/orq-python/blob/master/./src/orq_ai_sdk/models/createlivesessionliveresponse502responsebody.py): OpenAI could not create the session or the gateway could not connect to its usage events. Status code `502`. Applicable to 1 of 398 methods.*
+* [`CreateLiveSessionLiveResponse502ResponseBody`](https://github.com/orq-ai/orq-python/blob/master/./src/orq_ai_sdk/models/createlivesessionliveresponse502responsebody.py): The upstream provider could not establish the session. Status code `502`. Applicable to 1 of 398 methods.*
 * [`SearchWebWebsearchResponse502ResponseBody`](https://github.com/orq-ai/orq-python/blob/master/./src/orq_ai_sdk/models/searchwebwebsearchresponse502responsebody.py): The search provider, PII detector, or guardrail service failed. Invalid upstream credentials can also produce this response. Status code `502`. Applicable to 1 of 398 methods.*
 * [`CreateClassifyRouterClassifyResponse502ResponseBody`](https://github.com/orq-ai/orq-python/blob/master/./src/orq_ai_sdk/models/createclassifyrouterclassifyresponse502responsebody.py): The upstream provider failed or returned an invalid classification response. Status code `502`. Applicable to 1 of 398 methods.*
 * [`CreateDecisionsRouterDecisionsResponse502ResponseBody`](https://github.com/orq-ai/orq-python/blob/master/./src/orq_ai_sdk/models/createdecisionsrouterdecisionsresponse502responsebody.py): The upstream provider failed or returned an invalid classification response. Status code `502`. Applicable to 1 of 398 methods.*

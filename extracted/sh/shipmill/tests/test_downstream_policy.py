@@ -1,18 +1,18 @@
 """Spec 032: the [downstream] section of .github/shipmill.toml"""
 
 import subprocess
-import sys
 import tomllib
 from pathlib import Path
 
 import pytest
 
-from shipmill import cli
-from shipmill.errors import ReleaseError
+from shipmill.commands import settle__minutes
+from shipmill.domain.errors import ShipmillError
 from shipmill.policy import Policy
 from shipmill.policy.downstream import Downstream, DownstreamConfig
 
 from .conftest import POLICY
+from .moved_commands import command
 
 APP = "\n[downstream]\napp_id = 123456\n"
 CONSUMER = '\n[downstream.consumer-app]\nrepo = "example-org/consumer-app"\nworkflow = "library-tests.yml"\n'
@@ -204,13 +204,13 @@ REFUSALS: dict[str, tuple[str, str]] = {
 @pytest.mark.parametrize("name", REFUSALS)
 def test_s032_2_a_bad_downstream_section_is_refused_naming_the_key(name: str) -> None:
     text, message = REFUSALS[name]
-    with pytest.raises(ReleaseError) as caught:
+    with pytest.raises(ShipmillError) as caught:
         downstream(text)
     assert str(caught.value) == message
 
 
 def test_s032_2_a_downstream_key_that_is_not_a_table_is_refused() -> None:
-    with pytest.raises(ReleaseError) as caught:
+    with pytest.raises(ShipmillError) as caught:
         Policy.parse(tomllib.loads("downstream = 1\n" + POLICY), "shipmill.toml")
     assert str(caught.value) == "shipmill.toml: downstream must be a table, got 1"
 
@@ -229,19 +229,8 @@ def test_s032_2_a_bad_downstream_section_exits_2(name: str, tmp_path: Path) -> N
     path = tmp_path / ".github" / "shipmill.toml"
     path.parent.mkdir()
     path.write_text(POLICY + text, encoding="utf-8")
-    words = ["--repo", str(tmp_path), "settle-minutes"]
-    if name != next(iter(REFUSALS)):
-        # #3136: the CLI's main in this process; run() turns its ReleaseError into this exit and
-        # line, which the first case reads through the process
-        with pytest.raises(ReleaseError) as caught:
-            cli.main(words)
-        assert str(caught.value) == message
-        return
-    done = subprocess.run(
-        [sys.executable, "-c", "from shipmill.cli import run; run()", *words],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert done.returncode == 2
-    assert done.stderr == f"shipmill: {message}\n"
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    done = command(settle__minutes, "--repo", str(tmp_path))
+    said, fix = done.err.splitlines()
+    assert (done.code, done.out, said) == (2, "", f"shipmill: .github/{message}")
+    assert fix.startswith("shipmill: fix: ")  # what mends the file, as every command's refusal of it says (S-175-27)

@@ -20,6 +20,7 @@ from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 from openpyxl.worksheet.worksheet import Worksheet
 
 from excel_mcp import (
+    builtin_formats,
     cell_budget,
     chart_roundtrip,
     drawing_budget,
@@ -70,6 +71,7 @@ class Workspace:
     """
 
     def __init__(self, paths: PathPolicy, limits: Limits, allow_macro_workbooks: bool) -> None:
+        builtin_formats.install()
         chart_roundtrip.install()
         drawing_budget.install()
         inline_text.install()
@@ -252,13 +254,17 @@ class Workspace:
                 # Imported here because the calculator imports this module.
                 from excel_mcp.operations.results import store_results
                 from excel_mcp.operations.spill import refresh_spills
+                from excel_mcp.operations.table_headers import rename_changed_columns
+                from excel_mcp.operations.this_row import store_this_row_references
 
+                store_this_row_references(workbook)
+                rename_changed_columns(workbook)
                 refresh_spills(workbook, self.limits)
                 if lazy is None:  # the rows of a large sheet that were not parsed are unknown
                     store_results(workbook)
                 _pin_hyperlinks(workbook)
                 _check_text_size(workbook, self.limits)
-                save_atomically(workbook, path, self.limits.max_file_bytes, lazy)
+                save_atomically(workbook, path, self.limits, lazy)
             finally:
                 _edit_budget.reset(token)
                 close_workbook(workbook)
@@ -278,7 +284,7 @@ class Workspace:
         with self._writing(path):
             try:
                 self._check_overwrite(path, overwrite)
-                save_atomically(workbook, path, self.limits.max_file_bytes)
+                save_atomically(workbook, path, self.limits)
             finally:
                 close_workbook(workbook)
         return path
@@ -338,9 +344,13 @@ class Workspace:
                 )
         except Exception as error:
             raise self._unreadable(path, error) from None
-        if not workbook.sheetnames:
-            raise WorkbookError(f"{self.display(path)} {NO_SHEETS}")
+        self._require_sheets(path, workbook)
         return workbook
+
+    def _require_sheets(self, path: Path, workbook: Workbook) -> None:
+        if not workbook.sheetnames:
+            close_workbook(workbook)
+            raise WorkbookError(f"{self.display(path)} {NO_SHEETS}")
 
     def _budget(self) -> CellBudget:
         """The budget of the edit that this call is part of, or else a new one."""
@@ -359,9 +369,11 @@ class Workspace:
                 return self._load(path, handle, budget, data_only=False), None
         try:
             with counting_drawings(budget):
-                return lazy_edit.load(path, budget)
+                workbook, lazy = lazy_edit.load(path, budget)
         except Exception as error:
             raise self._unreadable(path, error) from None
+        self._require_sheets(path, workbook)
+        return workbook, lazy
 
     def _check_zip(self, path: Path) -> None:
         if not zipfile.is_zipfile(path):
@@ -394,7 +406,7 @@ class Workspace:
 
 
 def save_atomically(
-    workbook: Workbook, path: Path, max_bytes: int, lazy: LazyEdit | None = None
+    workbook: Workbook, path: Path, limits: Limits, lazy: LazyEdit | None = None
 ) -> None:
     """Serialize the workbook in memory, then write it atomically.
 
@@ -412,11 +424,13 @@ def save_atomically(
     content = package.apply(workbook, buffer.getvalue())
     if lazy:
         content = lazy.merge(workbook, content)
-    if len(content) > max_bytes:
+    if len(content) > limits.max_file_bytes:
         raise LimitExceededError(
             f"The saved workbook would be {len(content):,} bytes; the limit is "
-            f"{max_bytes:,}. The file was not changed."
+            f"{limits.max_file_bytes:,}. The file was not changed."
         )
+    with zipfile.ZipFile(io.BytesIO(content)) as saved:
+        check_expansion(saved.infolist(), limits)
     write_atomically(path, content)
 
 

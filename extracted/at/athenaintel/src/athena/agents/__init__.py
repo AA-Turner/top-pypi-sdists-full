@@ -6,8 +6,13 @@ import typing
 from importlib import import_module
 
 if typing.TYPE_CHECKING:
+    from .types import ListAgentsRequestSortBy, ListAgentsRequestSortDirection
     from . import general
-_dynamic_imports: typing.Dict[str, str] = {"general": ".general"}
+_dynamic_imports: typing.Dict[str, str] = {
+    "ListAgentsRequestSortBy": ".types",
+    "ListAgentsRequestSortDirection": ".types",
+    "general": ".general",
+}
 
 
 def __getattr__(attr_name: str) -> typing.Any:
@@ -31,4 +36,4 @@ def __dir__():
     return sorted(lazy_attrs)
 
 
-__all__ = ["general"]
+__all__ = ["ListAgentsRequestSortBy", "ListAgentsRequestSortDirection", "general"]

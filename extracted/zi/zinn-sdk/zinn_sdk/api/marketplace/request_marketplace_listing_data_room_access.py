@@ -66,6 +66,11 @@ def _parse_response(
 
         return response_409
 
+    if response.status_code == 422:
+        response_422 = Error.from_dict(response.json())
+
+        return response_422
+
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
     else:
@@ -94,7 +99,9 @@ def sync_detailed(
      Requires `billing.payment.manage` in your organisation. Needs the NDA signed first (403
     `ndaRequired`). Asking again after a decline or a revocation puts the request back to the seller.
     Audited as `marketplace.data_room.access_requested`. Nothing is sent: the seller sees the request in
-    Marketplace → Sell.
+    Marketplace → Sell. New business here has moved to Zinn Hub®: `422` with detail code
+    `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`, with no address, for
+    a branded reseller's client).
 
     Args:
         listing_id (UUID):
@@ -131,7 +138,9 @@ def sync(
      Requires `billing.payment.manage` in your organisation. Needs the NDA signed first (403
     `ndaRequired`). Asking again after a decline or a revocation puts the request back to the seller.
     Audited as `marketplace.data_room.access_requested`. Nothing is sent: the seller sees the request in
-    Marketplace → Sell.
+    Marketplace → Sell. New business here has moved to Zinn Hub®: `422` with detail code
+    `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`, with no address, for
+    a branded reseller's client).
 
     Args:
         listing_id (UUID):
@@ -163,7 +172,9 @@ async def asyncio_detailed(
      Requires `billing.payment.manage` in your organisation. Needs the NDA signed first (403
     `ndaRequired`). Asking again after a decline or a revocation puts the request back to the seller.
     Audited as `marketplace.data_room.access_requested`. Nothing is sent: the seller sees the request in
-    Marketplace → Sell.
+    Marketplace → Sell. New business here has moved to Zinn Hub®: `422` with detail code
+    `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`, with no address, for
+    a branded reseller's client).
 
     Args:
         listing_id (UUID):
@@ -198,7 +209,9 @@ async def asyncio(
      Requires `billing.payment.manage` in your organisation. Needs the NDA signed first (403
     `ndaRequired`). Asking again after a decline or a revocation puts the request back to the seller.
     Audited as `marketplace.data_room.access_requested`. Nothing is sent: the seller sees the request in
-    Marketplace → Sell.
+    Marketplace → Sell. New business here has moved to Zinn Hub®: `422` with detail code
+    `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/zinns/ (or `CLOSED`, with no address, for
+    a branded reseller's client).
 
     Args:
         listing_id (UUID):

@@ -19,6 +19,14 @@ class ClientWalletTopUpCreate:
         amount_minor (int): Minor units. The ceiling is a fat-finger guard, not a business rule — your provider's own
             gateway applies the real limits.
         currency (str):
+        accept_refund_terms (bool | Unset): The customer's EXPRESS agreement that **refunds are issued as Zinn® credit**
+            on their account, not to the original payment method. Asked once per organisation and wording version, before a
+            payment outside the cart. `true`: the customer agreed; it is recorded. `false`: this client can ask; with no
+            agreement on file the request is refused `422 REFUND_TERMS_REQUIRED` before anything is charged, so ask the
+            customer and send the same request with `true`. Omitted: this client cannot ask; the payment goes on and the
+            question comes at a later payment. A bill the organisation already owes (a renewal, metered use) is never
+            refused for it, nor is adding credit or saving a card while one is open. ⛔ No schema `default` (a defaulted
+            property becomes REQUIRED in the generated TypeScript).
         idempotency_key (str | Unset): Your own replay key. Optional; when absent the server mints one, so a double-
             submit is at worst a second deliberate-looking top-up rather than a silent double charge.
         gateway (str | Unset): Which rail to take the money on — `stripe`, `paypal` or `nowpayments`. ⛔ Only meaningful
@@ -42,6 +50,7 @@ class ClientWalletTopUpCreate:
 
     amount_minor: int
     currency: str
+    accept_refund_terms: bool | Unset = UNSET
     idempotency_key: str | Unset = UNSET
     gateway: str | Unset = UNSET
     payment_method_id: None | Unset | UUID = UNSET
@@ -53,6 +62,8 @@ class ClientWalletTopUpCreate:
         amount_minor = self.amount_minor
 
         currency = self.currency
+
+        accept_refund_terms = self.accept_refund_terms
 
         idempotency_key = self.idempotency_key
 
@@ -78,6 +89,8 @@ class ClientWalletTopUpCreate:
                 "currency": currency,
             }
         )
+        if accept_refund_terms is not UNSET:
+            field_dict["accept_refund_terms"] = accept_refund_terms
         if idempotency_key is not UNSET:
             field_dict["idempotency_key"] = idempotency_key
         if gateway is not UNSET:
@@ -97,6 +110,8 @@ class ClientWalletTopUpCreate:
         amount_minor = d.pop("amount_minor")
 
         currency = d.pop("currency")
+
+        accept_refund_terms = d.pop("accept_refund_terms", UNSET)
 
         idempotency_key = d.pop("idempotency_key", UNSET)
 
@@ -126,6 +141,7 @@ class ClientWalletTopUpCreate:
         client_wallet_top_up_create = cls(
             amount_minor=amount_minor,
             currency=currency,
+            accept_refund_terms=accept_refund_terms,
             idempotency_key=idempotency_key,
             gateway=gateway,
             payment_method_id=payment_method_id,

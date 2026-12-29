@@ -5,7 +5,12 @@ import datetime as dt
 from dataclasses import dataclass, replace
 
 from excel_mcp.calc.costs import per_coupon
-from excel_mcp.calc.functions.datetime import add_months, days360, year_fraction
+from excel_mcp.calc.functions.datetime import (
+    add_months,
+    bond_days360,
+    days360,
+    year_fraction,
+)
 from excel_mcp.calc.functions.financial import newton
 from excel_mcp.calc.functions.math import naive_sum
 from excel_mcp.calc.registry import function
@@ -15,6 +20,7 @@ from excel_mcp.calc.values import (
     FormulaError,
     Scalar,
     UncalculableError,
+    date_to_serial,
     serial_to_date,
     to_int,
     to_number,
@@ -94,24 +100,6 @@ def _between(start: dt.date, end: dt.date, basis: int) -> float:
     return float((end - start).days)
 
 
-def _last_of_february(date: dt.date) -> bool:
-    return date.month == 2 and date.day == calendar.monthrange(date.year, 2)[1]
-
-
-def bond_days360(start: dt.date, end: dt.date) -> int:
-    """30/360 as the coupon functions count it: a month-end 31st is tested before February."""
-    first, last = start.day, end.day
-    if last == 31 and first >= 30:
-        last = 30
-    if first == 31:
-        first = 30
-    if _last_of_february(start):
-        first = 30
-        if _last_of_february(end):
-            last = 30
-    return (end.year - start.year) * 360 + (end.month - start.month) * 30 + last - first
-
-
 def end_of_month(date: dt.date) -> dt.date:
     return date.replace(day=calendar.monthrange(date.year, date.month)[1])
 
@@ -138,15 +126,13 @@ def coupons(settlement: Scalar, maturity: Scalar, frequency: Scalar, basis: Scal
 
 @function("COUPNCD", kind="scalar", cost=per_coupon((0, 1), 2, 1))
 def coupncd(settlement: Scalar, maturity: Scalar, frequency: Scalar, basis: Scalar = 0) -> float:
-    return float(
-        (coupons(settlement, maturity, frequency, basis).next - dt.date(1899, 12, 30)).days
-    )
+    return float(date_to_serial(coupons(settlement, maturity, frequency, basis).next))
 
 
 @function("COUPPCD", kind="scalar", cost=per_coupon((0, 1), 2, 1))
 def couppcd(settlement: Scalar, maturity: Scalar, frequency: Scalar, basis: Scalar = 0) -> float:
     schedule = coupons(settlement, maturity, frequency, basis)
-    return float((schedule.previous - dt.date(1899, 12, 30)).days)
+    return float(date_to_serial(schedule.previous))
 
 
 @function("COUPNUM", kind="scalar", cost=per_coupon((0, 1), 2, 1))
@@ -301,8 +287,6 @@ def mduration(
 def years_between(start: dt.date, end: dt.date, basis: int) -> float:
     """The fraction of a year from start to end, as the discount securities use."""
     require(start < end)
-    if basis == 0:
-        return bond_days360(start, end) / 360
     return year_fraction(start, end, basis)
 
 

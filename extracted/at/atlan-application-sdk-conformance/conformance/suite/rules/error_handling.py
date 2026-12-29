@@ -278,10 +278,14 @@ RULES: tuple[RuleDefinition, ...] = (
             "  ``record``, ``store``, ``persist``, ``save``) — directly or through a\n"
             '  local built from it (``record = {"message": str(e)}``), in a handler\n'
             "  of assignments, logs, assign-only ``for`` loops and ``if`` blocks whose\n"
-            "  every branch records (or follows a record) and returns any value,\n"
-            "  ending in a per-item ``return None`` or ``continue``, or in an empty\n"
-            "  literal (``return []``) when a WARNING/ERROR also logged the binding\n"
-            "  through a sanitizer;\n"
+            "  every branch records (or follows a record) and returns any value. A\n"
+            "  straight-line call that reads the binding or a tracked local may also\n"
+            "  occur in the handler, but is not itself evidence of a record, and may\n"
+            "  have changed a tracked local it touches: a later writer must then read\n"
+            "  the binding, or a local built from it after that call. Every path must\n"
+            "  still reach the durable writer before ending in a per-item\n"
+            "  ``return None`` or ``continue``, or in an empty literal (``return []``)\n"
+            "  when a WARNING/ERROR also logged the binding through a sanitizer;\n"
             "- a typed failure recorded as a preflight check row: after optional\n"
             "  constant assignments, the handler's only statement calls a nested\n"
             "  helper of the enclosing function, passing the binding wrapped in a\n"
@@ -1422,6 +1426,78 @@ RULES: tuple[RuleDefinition, ...] = (
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.PRESCRIPTION,
+            target="programs/areas/error-handling.prose.md",
+        ),
+    ),
+    RuleDefinition(
+        id="E024",
+        canonical_reference=(
+            "application_sdk/outputs/fetch_failures.py — the module docstring calls "
+            "`record_fetch_failure` with `scope=FetchFailureScope(prefix=…)` for the "
+            "part of the source that is missing, and Publish keeps the cached assets "
+            "under it."
+        ),
+        terminal_state=(
+            "Three end states are correct. The whole request failed: a typed error is "
+            "raised. Part of the source is missing: `record_fetch_failure` is called with "
+            "a `scope`, and the skip stays. No asset is lost, or an earlier step already "
+            "recorded the error: the site keeps its skip and carries "
+            "`# conformance: ignore[E024] <which of the two>`. Do not turn a per-row skip "
+            "into a raise by default: one bad row then fails the whole run."
+        ),
+        rule_interactions=(
+            "E020 covers a failed HTTP status that returns an empty value, and E007 and "
+            "E014 cover a caught exception. E024 is the same loss with neither: the "
+            "request succeeded and the error is in the body. A scoped record from this "
+            "fix protects assets only if the manifest hands it to Publish (P076)."
+        ),
+        scope=RuleScope.APP,
+        name="ResponseErrorIgnored",
+        tier=EnforcementTier.WARN,
+        category="silent-swallow",
+        autofixable=False,
+        orthogonal_gate="tests",
+        since="0.70.0",
+        rationale=(
+            "Some sources answer HTTP 200 and report the failure in the body: a GraphQL "
+            "errors list, or an error on one row. Code that only logs that error, or "
+            "skips the row, treats a partial answer as complete. Publish reads what is "
+            "absent as deleted. Customer impact: assets or lineage disappear from the "
+            "catalog after a source-side error, such as an expired warehouse login, "
+            "while the run stays green."
+        ),
+        short_description=(
+            "An error inside a successful response is only logged or skipped, so a "
+            "partial answer is published as complete"
+        ),
+        full_description=(
+            "Flags an ``if`` in a function that tests whether a response carries an\n"
+            "error field, and whose body only logs, counts, or skips with ``continue``.\n"
+            "An error field is a key that ends in ``error`` / ``errors``, or\n"
+            '``unreachable``, read as ``row.get("error")``, ``row["error"]``,\n'
+            '``"error" in row``, or through a name bound from one of those.\n'
+            "\n"
+            "Not flagged:\n"
+            "\n"
+            "* the function also acts on the error: raises, returns, stores or records\n"
+            "  it;\n"
+            "* the ``continue`` is a retry (a ``while`` loop, or ``for … in range(…)``);\n"
+            "* preflight code;\n"
+            "* a test that compares or classifies the error.\n"
+            "\n"
+            "A field the code never reads is not visible to this rule. Reviewer\n"
+            "principle FP01 asks about it.\n"
+            "\n"
+            "Fix, by what the error means:\n"
+            "\n"
+            "* the whole request failed: raise a typed ``AppError``;\n"
+            "* part of the source is missing: call ``record_fetch_failure`` with\n"
+            "  ``scope=FetchFailureScope(prefix=…)`` for that part;\n"
+            "* no asset is lost, or an earlier step already recorded the error: suppress\n"
+            "  the finding and state that reason.\n"
+        ),
+        remediation_reference=RemediationReference(
+            kind=RemediationKind.GUIDE,
             target="programs/areas/error-handling.prose.md",
         ),
     ),

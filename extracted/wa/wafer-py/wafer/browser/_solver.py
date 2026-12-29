@@ -2678,9 +2678,9 @@ _UTC_ZONES = frozenset(
 # tried from the same Canadian IP: America/Toronto, America/Vancouver,
 # Europe/London, even Asia/Tokyo. UTC is what servers, containers and
 # fingerprint-resisting browsers report, not what a person's browser does.
-# London keeps UTC's offset in winter. It is a guess for an egress IP
-# anywhere else, as UTC already was; timezone= or TZ choose the real one.
-_INHERITED_UTC_ZONE = "Europe/London"
+# But www.homedepot.com refuses one that does not fit the address
+# (docs/ref-akamai.md), so timezone= or TZ should name the egress region's.
+_INHERITED_UTC_ZONE = "America/Toronto"
 
 
 def _inherits_utc() -> bool:
@@ -7182,6 +7182,7 @@ class BrowserSolver:
                         context, page, url, replay, overall_deadline
                     )
                 nav_target = embedder or url
+                self._ensure_recordings()
                 navigation_response = None
                 if report is not None:
                     report["navigated"] = True
@@ -8190,6 +8191,9 @@ class BrowserSolver:
                         "Render navigation timeout/error (%s)",
                         type(exc).__name__,
                     )
+                from wafer.browser._akamai import note_check_page
+
+                note_check_page(page, handler_documents)
                 self._verify_headless_patches(page)
                 if size_guard["exceeded"]:
                     raise ResponseTooLarge(url, int(size_guard["size"]), max_size)
@@ -8787,7 +8791,9 @@ class BrowserSolver:
             )
             return False
         if getattr(page, "_wafer_restart", False) is True:
-            raise _RenderStartsOver
+            raise _RenderStartsOver(
+                webgl=getattr(page, "_wafer_restart_without_webgl", False) is not True
+            )
         if self._lost_browser():
             # The challenge read before is no answer of the site's to return.
             raise RuntimeError("Chrome went away")

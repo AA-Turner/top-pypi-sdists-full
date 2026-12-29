@@ -37,7 +37,7 @@ pub use catalog_cache::{
     ensure_fresh_with_catalog_providers, is_mars_offline, now_unix_secs, now_unix_secs_value,
     read_cache, refresh_diagnostic, run_background_refresh,
 };
-pub(crate) use dependencies::{declaration_ordered_dep_models, merged_model_aliases};
+pub(crate) use dependencies::{dependency_aliases, merged_model_aliases};
 pub(crate) use mars_schema::alias::builtin_floor;
 pub use mars_schema::alias::{
     ModelAlias, ModelSpec, alias_has_no_model, builtin_aliases, merged_runtime_aliases,
@@ -147,7 +147,8 @@ pub fn names_no_model(
 /// What to say of a name that is neither an alias nor a model the catalog lists.
 pub fn no_such_model(token: &str) -> String {
     format!(
-        "no alias or model named `{token}` exists. Define one with `mars models alias {token} <model-id>`"
+        "no alias or model named `{token}` exists. Define one with `{}`",
+        crate::types::managed_cmd(&format!("mars models alias {token} <model-id>"))
     )
 }
 
@@ -208,7 +209,7 @@ pub fn resolve_models_refresh_control(
     })
 }
 
-pub fn dependency_alias_snapshot(deps: &[ResolvedDepModels]) -> IndexMap<String, ModelAlias> {
+fn dependency_alias_snapshot(deps: &[ResolvedDepModels]) -> IndexMap<String, ModelAlias> {
     let mut merged = IndexMap::new();
     for dep in deps {
         for (name, alias) in &dep.models {

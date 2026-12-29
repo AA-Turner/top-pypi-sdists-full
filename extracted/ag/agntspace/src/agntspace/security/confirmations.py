@@ -77,6 +77,15 @@ _CONFIG_RELATIVE = "_meta/action-confirmation/config/confirmation.yaml"
 _AFFIRM_RELATIVE = "_meta/action-confirmation/config/affirmations.yaml"
 _REJECT_RELATIVE = "_meta/action-confirmation/config/rejections.yaml"
 
+#: Actions whose approval is bound to the exact card the user saw: it cannot
+#: be spent on a different target, and an outstanding card is never silently
+#: retargeted. ``delete_transaction`` names one transaction. ``call_mcp_tool``
+#: covers every tool on every MCP server (SEC-01, 2026-12-27), so an approval
+#: given for one call — a harmless read — must not let the agent run another
+#: — a send — in the same turn. The card for an MCP call carries the server,
+#: the tool and every argument, so binding to it binds to the literal call.
+TARGET_BOUND_ACTIONS = frozenset({"delete_transaction", "call_mcp_tool"})  # arch:deterministic — approval semantics of an action identifier, not tunable strategy
+
 # Fallbacks when the skill config is missing entirely (fresh checkout,
 # broken vault). Engine bounds, not strategy — the YAML wins when present.
 _DEFAULT_TTL_MINUTES = 15.0  # arch:deterministic — fallback bound when skill YAML absent
@@ -454,7 +463,7 @@ class ConfirmationGate:
         bucket = self._pending.setdefault(conversation_id, {})
         existing = bucket.get(contract_action)
         if existing is not None and not existing.consumed_turn:
-            if contract_action == "delete_transaction" and existing.summary != summary:
+            if contract_action in TARGET_BOUND_ACTIONS and existing.summary != summary:
                 # Do not silently retarget an outstanding card, armed or otherwise.
                 return existing
             # Re-request refreshes the ask (new TTL window, latest summary)
@@ -604,6 +613,9 @@ class ConfirmationGate:
         stays valid for further calls of the SAME action within the SAME
         turn (correlation id), so a confirmed multi-write operation doesn't
         re-prompt mid-flight; any later turn needs a fresh confirmation.
+        For a ``TARGET_BOUND_ACTIONS`` action the caller passes the card it
+        would show now (``archive_summary``), and only an identical card
+        consumes the approval.
         """
         if not conversation_id:
             return False
@@ -614,7 +626,7 @@ class ConfirmationGate:
         pending = bucket.get(contract_action)
         if pending is None or not pending.armed:
             return False
-        if contract_action == "delete_transaction" and (
+        if contract_action in TARGET_BOUND_ACTIONS and (
             not archive_summary or pending.summary != archive_summary
         ):
             return False

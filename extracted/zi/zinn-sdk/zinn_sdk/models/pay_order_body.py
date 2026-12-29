@@ -16,6 +16,14 @@ T = TypeVar("T", bound="PayOrderBody")
 class PayOrderBody:
     """
     Attributes:
+        accept_refund_terms (bool | Unset): The customer's EXPRESS agreement that **refunds are issued as Zinn® credit**
+            on their account, not to the original payment method. Asked once per organisation and wording version, before a
+            payment outside the cart. `true`: the customer agreed; it is recorded. `false`: this client can ask; with no
+            agreement on file the request is refused `422 REFUND_TERMS_REQUIRED` before anything is charged, so ask the
+            customer and send the same request with `true`. Omitted: this client cannot ask; the payment goes on and the
+            question comes at a later payment. A bill the organisation already owes (a renewal, metered use) is never
+            refused for it, nor is adding credit or saving a card while one is open. ⛔ No schema `default` (a defaulted
+            property becomes REQUIRED in the generated TypeScript).
         gateway (str | Unset): The rail to settle on (`stripe`, `paypal`, `nowpayments`). Omit to use the org's
             nominated payment method. `422` if it is not one of this order's `getOrderPaymentOptions`. Example: paypal.
         payment_method_id (UUID | Unset): Which of the organisation's own saved cards to charge (row 1108#28). After a
@@ -52,6 +60,7 @@ class PayOrderBody:
             off. Ignored on every other rail. Anything that is not a JSON boolean counts as omitted. Example: True.
     """
 
+    accept_refund_terms: bool | Unset = UNSET
     gateway: str | Unset = UNSET
     payment_method_id: UUID | Unset = UNSET
     credit_only: bool | Unset = UNSET
@@ -61,6 +70,8 @@ class PayOrderBody:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        accept_refund_terms = self.accept_refund_terms
+
         gateway = self.gateway
 
         payment_method_id: str | Unset = UNSET
@@ -78,6 +89,8 @@ class PayOrderBody:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
+        if accept_refund_terms is not UNSET:
+            field_dict["accept_refund_terms"] = accept_refund_terms
         if gateway is not UNSET:
             field_dict["gateway"] = gateway
         if payment_method_id is not UNSET:
@@ -96,6 +109,8 @@ class PayOrderBody:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
+        accept_refund_terms = d.pop("accept_refund_terms", UNSET)
+
         gateway = d.pop("gateway", UNSET)
 
         _payment_method_id = d.pop("payment_method_id", UNSET)
@@ -114,6 +129,7 @@ class PayOrderBody:
         renew_automatically = d.pop("renew_automatically", UNSET)
 
         pay_order_body = cls(
+            accept_refund_terms=accept_refund_terms,
             gateway=gateway,
             payment_method_id=payment_method_id,
             credit_only=credit_only,

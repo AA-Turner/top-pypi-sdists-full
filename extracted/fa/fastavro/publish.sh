@@ -20,8 +20,10 @@ win_arm64
 macosx_10_9_universal2
 manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64
 manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64
+manylinux_2_31_riscv64.manylinux_2_39_riscv64
 musllinux_1_2_x86_64
-musllinux_1_2_aarch64"
+musllinux_1_2_aarch64
+musllinux_1_2_riscv64"
 
 PyVers="311
 312
@@ -35,8 +37,7 @@ for os in $OSes; do
         if [[ ${os} == "macosx_10_9_universal2" && ${pyver} == "312" ]]; then
             wget -q --directory-prefix=dist/ https://github.com/fastavro/fastavro/releases/download/${ver}/fastavro-${ver}-cp${pyver}-cp${pyver}-macosx_10_13_universal2.whl
         elif [[ ${os} == "macosx_10_9_universal2" && ${pyver} == "313" ]]; then
-            :
-# wget -q --directory-prefix=dist/ https://github.com/fastavro/fastavro/releases/download/${ver}/fastavro-${ver}-cp${pyver}-cp${pyver}-macosx_10_13_universal2.whl
+            wget -q --directory-prefix=dist/ https://github.com/fastavro/fastavro/releases/download/${ver}/fastavro-${ver}-cp${pyver}-cp${pyver}-macosx_10_13_universal2.whl
         elif [[ ${os} == "macosx_10_9_universal2" && ${pyver} == "314" ]]; then
             wget -q --directory-prefix=dist/ https://github.com/fastavro/fastavro/releases/download/${ver}/fastavro-${ver}-cp${pyver}-cp${pyver}-macosx_10_15_universal2.whl
         elif [[ ${os} == "macosx_10_9_universal2" && ${pyver} == "315" ]]; then
@@ -53,8 +54,10 @@ win_arm64
 macosx_10_13_universal2
 manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64
 manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64
+manylinux_2_31_riscv64.manylinux_2_39_riscv64
 musllinux_1_2_x86_64
-musllinux_1_2_aarch64"
+musllinux_1_2_aarch64
+musllinux_1_2_riscv64"
 
 PyVers="314"
 

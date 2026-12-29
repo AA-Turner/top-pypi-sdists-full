@@ -15,6 +15,7 @@ class SiteCleanerJobMessageCode(StrEnum):
     NO_SPACE = "no_space"
     SITE_NO_ANSWER = "site_no_answer"
     STEP_FAILED = "step_failed"
+    UNDO_INCOMPLETE = "undo_incomplete"
     UNEXPECTED = "unexpected"
     UNREADABLE_ANSWER = "unreadable_answer"
 

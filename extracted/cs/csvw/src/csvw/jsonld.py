@@ -1,30 +1,30 @@
 """
 Functionality to transform CSVW row values to RDF.
 """
-import re
+import collections
+import dataclasses
+import datetime
+import decimal
 import json
 import math
-from typing import TYPE_CHECKING, Any, Union
-import decimal
 import pathlib
-import datetime
-import collections
+import re
 from collections.abc import Iterable
-import dataclasses
+from typing import TYPE_CHECKING, Any, Self
 
-from rdflib import Graph, URIRef, Literal
-from rfc3986 import URIReference
 from isodate.duration import Duration
+from rdflib import Graph, Literal, URIRef
+from rfc3986 import URIReference
 
 from .utils import is_url
 
 if TYPE_CHECKING:
-    from .metadata import Table, Column  # pragma: no cover
+    from .metadata import Column, Table  # pragma: no cover
 
-__all__ = ['group_triples', 'to_json', 'Triple', 'format_value']
+__all__ = ['Triple', 'format_value', 'group_triples', 'to_json']
 
 
-def format_value(value: Any, col: 'Column') -> str:  # pylint: disable=R0911
+def format_value(value: Any, col: 'Column') -> str:  # noqa: PLR0911,C901
     """
     Format values as JSON-LD literals.
     """
@@ -62,11 +62,11 @@ class Triple:
     """
     A table cell's data as RDF triple.
     """
-    about: str
+    about: str | None
     property: str
-    value: str
+    value: str | list
 
-    def as_rdflib_triple(self) -> tuple[URIRef, URIRef, Union[URIRef, Literal]]:
+    def as_rdflib_triple(self) -> tuple[URIRef, URIRef, URIRef | Literal]:
         """The triple suitable for inclusion in an rdflib.Graph."""
         return (
             URIRef(self.about),
@@ -74,7 +74,7 @@ class Triple:
             URIRef(self.value) if is_url(self.value) else Literal(self.value))
 
     @classmethod
-    def from_col(  # pylint: disable=R0913,R0917
+    def from_col(  # noqa: PLR0913,PLR0917
             cls,
             table: 'Table',
             col: 'Column',
@@ -82,24 +82,23 @@ class Triple:
             prop: str,
             val: Any,
             rownum: int,
-    ) -> 'Triple':
+    ) -> Self:
         """
         Instantiate a triple from the data (and metadata) of a column value.
         """
         _name = col.header if col else None
 
-        propertyUrl = col.propertyUrl if col \
-            else table.inherit('propertyUrl')  # pylint: disable=C0103
+        propertyUrl = col.propertyUrl if col else table.inherit('propertyUrl')  # noqa: N806
         if propertyUrl:
             prop = table.expand(propertyUrl, row, _row=rownum, _name=_name, qname=True)
 
         is_type = prop == 'rdf:type'
-        valueUrl = col.valueUrl if col else table.inherit('valueUrl')  # pylint: disable=C0103
+        valueUrl = col.valueUrl if col else table.inherit('valueUrl')  # noqa: N806
         if valueUrl:
             val = table.expand(valueUrl, row, _row=rownum, _name=_name, qname=is_type)
         val = format_value(val, col)
         s = None
-        aboutUrl = col.aboutUrl if col else None  # pylint: disable=invalid-name
+        aboutUrl = col.aboutUrl if col else None  # noqa: N806
         if aboutUrl:
             s = table.expand(aboutUrl, row, _row=rownum, _name=_name) or s
         return cls(about=s, property=prop, value=val)
@@ -149,7 +148,7 @@ def to_json(obj, flatten_list=False):
 
 
 def _merged_triples(triples: Iterable[Triple]) -> list[Triple]:
-    merged = []
+    merged, triple = [], None
     for triple in triples:
         if isinstance(triple.value, list):
             # We check, whether a list-valued triple for the same property is already present.

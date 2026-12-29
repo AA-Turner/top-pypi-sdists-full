@@ -86,7 +86,7 @@ class DIRECT(LocalSearch):
 
             # calculate the number of solutions after truncation and filter the best ones out
             n_truncated = int(self.archive_reduct * self.n_max_archive)
-            I = np.argsort(rank)[:n_truncated]  # noqa: E741
+            I = np.argsort(rank, kind="stable")[:n_truncated]  # noqa: E741
 
             # also update all the utility variables defined so far to match the truncation
             pop, F, nxl, nxu, length, val, obj = (
@@ -109,7 +109,7 @@ class DIRECT(LocalSearch):
         else:
             if len(candidates) > self.n_max_candidates:
                 candidates = RankAndCrowdingSurvival().do(
-                    self.problem, pop, n_survive=self.n_max_candidates, algorithm=self
+                    self.problem, pop, n_survive=self.n_max_candidates, algorithm=self, random_state=self.random_state
                 )
 
             return candidates
@@ -156,7 +156,5 @@ class DIRECT(LocalSearch):
         return infills
 
     def _advance(self, infills=None, **kwargs):
-        assert infills is not None, (
-            "This algorithms uses the AskAndTell interface thus infills must to be provided."
-        )
+        assert infills is not None, "This algorithms uses the AskAndTell interface thus infills must to be provided."
         self.pop = Population.merge(self.pop, infills)

@@ -1,18 +1,18 @@
 """
 CLI for the csvw package.
 """
-import sys
-import json
-import shutil
-import pathlib
 import argparse
+import json
+import pathlib
+import shutil
 import subprocess
+import sys
 
 from termcolor import colored
 
-from csvw import CSVW, TableGroup
-from csvw.db import Database
-from csvw.metadata_utils import metadata2markdown
+from .db import Database
+from .metadata import CSVW, TableGroup
+from .metadata_utils import metadata2markdown
 
 
 def parsed_args(desc, args, *argspecs):
@@ -47,7 +47,7 @@ def csvwdescribe(args=None, test=False):
     )
     fargs = ['describe', '--json']
     if args.delimiter:
-        fargs.extend(['--dialect', '{"delimiter": "%s"}' % args.delimiter])
+        fargs.extend(['--dialect', f'{{"delimiter": "{args.delimiter}"}}'])
     onefile = False
     if len(args.csv) == 1 and '*' not in args.csv[0]:
         onefile = True
@@ -57,7 +57,7 @@ def csvwdescribe(args=None, test=False):
     else:
         fargs.extend(['--type', 'package'])
 
-    dp = json.loads(subprocess.check_output([frictionless] + fargs + args.csv))
+    dp = json.loads(subprocess.check_output([frictionless, *fargs, *args.csv]))
     if onefile:
         dp = {'resources': [dp], 'profile': 'data-package'}
 
@@ -101,7 +101,7 @@ def csvw2datasette(args=None, test=False):
         csvw2datasette.__doc__,
         args,
         (['url'], {'help': 'URL or local path to CSV or JSON metadata file.'}),
-        (['-o', '--outdir'], {'type': pathlib.Path, 'default': pathlib.Path('.')}),
+        (['-o', '--outdir'], {'type': pathlib.Path, 'default': pathlib.Path()}),
     )
     dbname, mdname = 'datasette.db', 'datasette-metadata.json'
     csvw = CSVW(args.url)

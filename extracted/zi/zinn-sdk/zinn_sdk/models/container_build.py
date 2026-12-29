@@ -9,6 +9,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.container_build_failure_code import ContainerBuildFailureCode
+from ..models.container_build_queue_state import ContainerBuildQueueState
 from ..models.container_build_status import ContainerBuildStatus
 from ..types import UNSET, Unset
 
@@ -40,11 +41,26 @@ class ContainerBuild:
             names it, for example `libatomic.so.1`), `branch_not_found` (the branch, tag or commit is not in the repository;
             `failure_file` names it), `secrets_found` (the secret guard stopped the build before anything was built or
             deployed because keys were pasted into the code; `failure_file` lists them as `path:line rule` joined by `, `,
-            never the key itself; a `.zinn-secret-allow` file at the repository root lists paths to skip). Empty when the
-            cause is not one of these.
+            never the key itself; a `.zinn-secret-allow` file at the repository root lists paths to skip), `unknown_stack`
+            (no file at the repository's root names a language we can build), `repo_private` (we may not read the
+            repository, or it does not exist), `repo_empty` (it has no commit), `branch_needed` (it names no default
+            branch), `upload_unusable` (the uploaded folder expired or is no archive), `build_memory` (a step ran out of
+            memory), `lockfile` (the lock file does not match the package list), `package_conflict` (two packages want
+            versions that do not go together), `package_missing` (a package or version does not exist), `script_missing`
+            (the build calls a script the app does not have), `base_image` (the Dockerfile's FROM image does not exist or is
+            private), `module_missing` (the code imports something that is not there), `code_error` (the compiler refused
+            the code), `network` (a download did not answer: build again), `step_failed` (a step stopped with an error only
+            the log names), `timed_out`, `unpaid` (the app's plan is not paid up), `replaced` (a newer build finished
+            first), `our_side` (our builder or image store stopped it: build again). `failure_file` names the package,
+            script, image or import where the log does. Empty when the cause is not one of these.
         failure_file (str | Unset): The Dockerfile path, COPY/ADD source, missing library or missing branch the failure
             names, or empty.
         log_tail (str | Unset): The last lines of the build log; only on `getContainerBuild`.
+        queue_state (ContainerBuildQueueState | Unset): Why a `queued` build waits: `waiting` (its turn has not come),
+            `restarting` (a running app needed its room; it starts again by itself), `held` (that happened more than three
+            times; it tries again every 30 minutes). Empty when the build is not queued.
+        queue_position (int | None | Unset): Its place in line over all builds, 1 = next; null when not queued or held.
+        restarts (int | Unset): How often a running app needed this build's room and it was queued again.
     """
 
     id: UUID
@@ -63,6 +79,9 @@ class ContainerBuild:
     failure_code: ContainerBuildFailureCode | Unset = UNSET
     failure_file: str | Unset = UNSET
     log_tail: str | Unset = UNSET
+    queue_state: ContainerBuildQueueState | Unset = UNSET
+    queue_position: int | None | Unset = UNSET
+    restarts: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -109,6 +128,18 @@ class ContainerBuild:
 
         log_tail = self.log_tail
 
+        queue_state: str | Unset = UNSET
+        if not isinstance(self.queue_state, Unset):
+            queue_state = self.queue_state.value
+
+        queue_position: int | None | Unset
+        if isinstance(self.queue_position, Unset):
+            queue_position = UNSET
+        else:
+            queue_position = self.queue_position
+
+        restarts = self.restarts
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -134,6 +165,12 @@ class ContainerBuild:
             field_dict["failure_file"] = failure_file
         if log_tail is not UNSET:
             field_dict["log_tail"] = log_tail
+        if queue_state is not UNSET:
+            field_dict["queue_state"] = queue_state
+        if queue_position is not UNSET:
+            field_dict["queue_position"] = queue_position
+        if restarts is not UNSET:
+            field_dict["restarts"] = restarts
 
         return field_dict
 
@@ -208,6 +245,24 @@ class ContainerBuild:
 
         log_tail = d.pop("log_tail", UNSET)
 
+        _queue_state = d.pop("queue_state", UNSET)
+        queue_state: ContainerBuildQueueState | Unset
+        if isinstance(_queue_state, Unset):
+            queue_state = UNSET
+        else:
+            queue_state = ContainerBuildQueueState(_queue_state)
+
+        def _parse_queue_position(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        queue_position = _parse_queue_position(d.pop("queue_position", UNSET))
+
+        restarts = d.pop("restarts", UNSET)
+
         container_build = cls(
             id=id,
             number=number,
@@ -225,6 +280,9 @@ class ContainerBuild:
             failure_code=failure_code,
             failure_file=failure_file,
             log_tail=log_tail,
+            queue_state=queue_state,
+            queue_position=queue_position,
+            restarts=restarts,
         )
 
         container_build.additional_properties = d

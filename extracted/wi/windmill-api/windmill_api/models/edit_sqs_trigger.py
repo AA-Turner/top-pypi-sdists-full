@@ -30,6 +30,8 @@ class EditSqsTrigger:
         message_attributes (Union[Unset, None, List[str]]): Array of SQS message attribute names to include with each
             message
         mode (Union[Unset, EditSqsTriggerMode]): job trigger mode
+        apply_mode (Union[Unset, bool]): Also apply `mode`, which an update of this kind of trigger otherwise ignores. A
+            fork keeps its own mode either way
         error_handler_path (Union[Unset, str]): Path to a script to run when the triggered job fails. A bare path,
             without the script/ or flow/ prefix a schedule error handler takes; it cannot be a flow.
         error_handler_args (Union[Unset, EditSqsTriggerErrorHandlerArgs]): The arguments to pass to the script or flow
@@ -49,6 +51,7 @@ class EditSqsTrigger:
     is_flow: bool
     message_attributes: Union[Unset, None, List[str]] = UNSET
     mode: Union[Unset, EditSqsTriggerMode] = UNSET
+    apply_mode: Union[Unset, bool] = UNSET
     error_handler_path: Union[Unset, str] = UNSET
     error_handler_args: Union[Unset, "EditSqsTriggerErrorHandlerArgs"] = UNSET
     retry: Union[Unset, "EditSqsTriggerRetry"] = UNSET
@@ -76,6 +79,7 @@ class EditSqsTrigger:
         if not isinstance(self.mode, Unset):
             mode = self.mode.value
 
+        apply_mode = self.apply_mode
         error_handler_path = self.error_handler_path
         error_handler_args: Union[Unset, Dict[str, Any]] = UNSET
         if not isinstance(self.error_handler_args, Unset):
@@ -107,6 +111,8 @@ class EditSqsTrigger:
             field_dict["message_attributes"] = message_attributes
         if mode is not UNSET:
             field_dict["mode"] = mode
+        if apply_mode is not UNSET:
+            field_dict["apply_mode"] = apply_mode
         if error_handler_path is not UNSET:
             field_dict["error_handler_path"] = error_handler_path
         if error_handler_args is not UNSET:
@@ -149,6 +155,8 @@ class EditSqsTrigger:
         else:
             mode = EditSqsTriggerMode(_mode)
 
+        apply_mode = d.pop("apply_mode", UNSET)
+
         error_handler_path = d.pop("error_handler_path", UNSET)
 
         _error_handler_args = d.pop("error_handler_args", UNSET)
@@ -180,6 +188,7 @@ class EditSqsTrigger:
             is_flow=is_flow,
             message_attributes=message_attributes,
             mode=mode,
+            apply_mode=apply_mode,
             error_handler_path=error_handler_path,
             error_handler_args=error_handler_args,
             retry=retry,

@@ -10,24 +10,24 @@ from pathlib import Path
 
 import pytest
 
-from shipmill.cli import main
-from shipmill.config import CONFIG_PATH
-from shipmill.doctor import CALLER, Check
+from shipmill.commands._doctor.row import Row
+from shipmill.domain.errors import ShipmillError
 from shipmill.domain.release.branch_rules import Classic
-from shipmill.domain.release.caller import land_environment
-from shipmill.errors import ReleaseError
+from shipmill.domain.release.caller import CALLER, land_environment
+from shipmill.domain.release.plan import Decision
 from shipmill.forge.app_api import Answer
-from shipmill.planner import Decision
 from shipmill.policy import Policy
 from shipmill.policy.settings import judged, load
+from shipmill.policy.table import CONFIG_PATH
 
 from .conftest import POLICY, Repo
+from .connecting import main
 from .moved_commands import Ran, ran
-from .test_app import FakeSigner, key_file
+from .test_app import key_file
 from .test_app_token import MintApi
 from .test_doctor_landing import APP, OPTED_IN, FakeRules, rule, ruleset
 from .test_doctor_landing import landing as rows_of
-from .test_land_as_app import ENV, _origin, _prepared, _stable_unmoved
+from .test_land_as_app import _land_cli, _origin, _prepared, _stable_unmoved
 from .test_move_major_tag_app import KEY_STEP, PEM, _bash, _outputs
 from .test_protected_branch_docs import section
 from .test_ruleset import CALLER as RULESET_CALLER
@@ -60,12 +60,12 @@ def test_s172_1_the_checkouts_reader_reads_it_too(repo: Repo) -> None:
 
 @pytest.mark.parametrize("value", ["0", "-1", '"77"', "true", "77.0"])
 def test_s172_2_a_bad_app_id_exits_2_naming_it_though_the_agents_app_is_set(value: str) -> None:
-    with pytest.raises(ReleaseError, match=r"\[release\]: app_id must be"):
+    with pytest.raises(ShipmillError, match=r"\[release\]: app_id must be"):
         load(POLICY + AGENTS + f"\n[release]\napp_id = {value}\n")
 
 
 def test_s172_2_any_other_key_exits_2_naming_the_section_and_the_key() -> None:
-    with pytest.raises(ReleaseError, match=r"\[release\]: unknown keys \['app'\]"):
+    with pytest.raises(ShipmillError, match=r"\[release\]: unknown keys \['app'\]"):
         load(POLICY + AGENTS + "\n[release]\napp = 77\n")
 
 
@@ -115,8 +115,8 @@ def test_s172_3_s172_4_land_mints_one_token_as_the_landing_app(
 ) -> None:
     argv = _prepared(repo, _configured(repo, tables))
     api = MintApi()
-    key = str(key_file(tmp_path))
-    assert main([*argv, "--app-key", key], repo.github, api=api, signer=FakeSigner(), environ=ENV) == 0
+    done = _land_cli(repo, argv, key_file(tmp_path), api)
+    assert done.code == 0, done.err
     [(_, bearer, body)] = api.posts
     assert _issuer(bearer) == str(app)
     assert body == {"repositories": ["demo"], "permissions": {"contents": "write", "workflows": "write"}}
@@ -128,10 +128,10 @@ def test_s172_3_a_key_of_another_app_exits_2_with_nothing_pushed_and_no_other_ap
     argv = _prepared(repo, _configured(repo, AGENTS + RELEASE_TABLE))
     before = _origin(repo)
     api = RefusingApi()
-    with pytest.raises(ReleaseError) as caught:
-        main([*argv, "--app-key", str(key_file(tmp_path))], repo.github, api=api, signer=FakeSigner(), environ=ENV)
-    said = str(caught.value)
-    assert said.startswith(f"land can't push as the App {RELEASE}, so it pushed nothing: ")
+    done = _land_cli(repo, argv, key_file(tmp_path), api)
+    said = done.err
+    assert (done.code, done.out) == (2, "")
+    assert said.startswith(f"shipmill: land can't push as the App {RELEASE}, so it pushed nothing: ")
     assert f"use App {RELEASE}'s own private key" in said
     assert {_issuer(token or "") for _, token in api.calls} == {str(RELEASE)} and api.posts == []
     assert _origin(repo) == before
@@ -141,8 +141,8 @@ def test_s172_4_with_neither_key_land_exits_2_naming_both_and_pushes_nothing(tmp
     argv = _prepared(repo, _stable_unmoved(repo))
     before = _origin(repo)
     api = MintApi()
-    with pytest.raises(ReleaseError, match=BOTH_KEYS):
-        main([*argv, "--app-key", str(key_file(tmp_path))], repo.github, api=api, signer=FakeSigner(), environ=ENV)
+    done = _land_cli(repo, argv, key_file(tmp_path), api)
+    assert (done.code, done.out) == (2, "") and re.search(BOTH_KEYS, done.err)
     assert _origin(repo) == before and api.calls == []
 
 
@@ -215,7 +215,7 @@ def test_s172_7_the_release_app_alone_is_enough_to_opt_in(repo: Repo) -> None:
 
 
 def test_s172_7_with_neither_key_it_exits_2_naming_both_and_writes_nothing(repo: Repo) -> None:
-    with pytest.raises(ReleaseError, match=BOTH_KEYS + ".*Nothing was written"):
+    with pytest.raises(ShipmillError, match=BOTH_KEYS + ".*Nothing was written"):
         _init(repo, "")
     assert not (repo.root / CALLER).exists()
 
@@ -242,7 +242,7 @@ def test_s172_8_a_workflow_that_names_none_gets_the_default(repo: Repo) -> None:
 PROTECTED = {"main": [rule("pull_request", 7), rule("required_status_checks", 7)]}
 
 
-def _rows(repo: Repo, tables: str, *actors: tuple[int, str]) -> list[Check]:
+def _rows(repo: Repo, tables: str, *actors: tuple[int, str]) -> list[Row]:
     reader = FakeRules(rules=dict(PROTECTED), sets={7: ruleset("protect", *actors)})
     return [c for c in rows_of(repo, reader, OPTED_IN, POLICY + tables) if c.detail.startswith("main")]
 

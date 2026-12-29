@@ -2074,7 +2074,9 @@ class TiktokProfileVideosVideo(BaseModel):
     caption: str = Field(
         description="Populated whenever the provider has data for the entity."
     )
-    comments: int
+    comments: int = Field(
+        description="Number of comments. Some sources round large counts (48.5K instead of 48,536); name `comments` in requireFields to be served only by a source that returns the exact count."
+    )
     created_utc: float = Field(
         alias="createdUtc",
         description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Populated whenever the provider has data for the entity.",
@@ -2102,7 +2104,9 @@ class TiktokProfileVideosVideo(BaseModel):
         alias="isPinned",
         description="Whether the video is pinned to the top of the creator's profile grid.",
     )
-    likes: int
+    likes: int = Field(
+        description="Number of likes. Some sources round large counts (2.9M instead of 2,884,604); name `likes` in requireFields to be served only by a source that returns the exact count."
+    )
     location_address: str | None = Field(
         default=None,
         alias="locationAddress",
@@ -2133,7 +2137,10 @@ class TiktokProfileVideosVideo(BaseModel):
         description="Two-letter code of the region the video was posted from, such as US. Absent when the source sends none for the video. Null when the serving source does not report it.",
     )
     saves: int | None = None
-    shares: int | None = Field(default=None, description="Share count.")
+    shares: int | None = Field(
+        default=None,
+        description="Number of shares. Some sources round large counts (35.9K instead of 35,923); name `shares` in requireFields to be served only by a source that returns the exact count.",
+    )
     sound_author: str | None = Field(
         default=None,
         alias="soundAuthor",
@@ -2162,7 +2169,9 @@ class TiktokProfileVideosVideo(BaseModel):
         alias="videoUrl",
         description="Playable video URL. Signed and short-lived, so the query string is load-bearing and kept intact.",
     )
-    views: int
+    views: int = Field(
+        description="Number of plays. Some sources round large counts (32.7M instead of 32,736,400); name `views` in requireFields to be served only by a source that returns the exact count."
+    )
 
 
 class TiktokSearchHashtagData(BaseModel):

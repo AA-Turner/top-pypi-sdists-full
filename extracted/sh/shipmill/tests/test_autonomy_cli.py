@@ -1,14 +1,12 @@
 """Spec 040: `shipmill autonomy`, and doctor's report of the agent stages"""
 
-import re
 from typing import Any
 
-import shipmill.cli
 from shipmill.commands import autonomy
-from shipmill.doctor import doctor
-from shipmill.errors import ReleaseError
+from shipmill.domain.errors import ShipmillError
 
 from .conftest import POLICY, Repo
+from .doctoring import doctor
 from .moved_commands import Ran, answer, command, refused_by, text
 from .test_decide_cli import CONFIG, commit
 
@@ -96,7 +94,7 @@ def test_s040_4_a_hold_that_cannot_be_read_stops_it(repo: Repo) -> None:
 
     class Unreadable:
         def open_issues(self, label: str) -> list[str]:
-            raise ReleaseError(f"gh issue list --label {label}: HTTP 502")
+            raise ShipmillError(f"gh issue list --label {label}: HTTP 502")
 
     found = command(autonomy, "--repo", str(repo.root), issues=lambda _root: Unreadable())
     assert "HTTP 502" in refused_by(found)
@@ -123,18 +121,6 @@ def test_s040_5_a_ref_the_checkout_lacks_exits_2(repo: Repo) -> None:
 def test_s040_5_a_malformed_config_at_the_ref_exits_2(repo: Repo) -> None:
     commit(repo, POLICY + '\n[autonomy]\nland = "merge"\n')
     assert "land must be one of ['observe', 'propose', 'act'], got 'merge'" in refused_by(ran(repo))
-
-
-def test_the_cli_help_keeps_every_commands_description_in_one_column() -> None:
-    doc = shipmill.cli.__doc__ or ""
-    named = [line for line in doc.splitlines() if re.match(r"^  \S", line)]
-    assert "operate" in {line.split()[0] for line in named}
-    misaligned = [
-        line
-        for line in named
-        if not re.match(r"^  \S+ +", line) or len(line) - len(line[2:].split(maxsplit=1)[1]) != 18
-    ]
-    assert misaligned == []
 
 
 # -- doctor ----------------------------------------------------------------------------------

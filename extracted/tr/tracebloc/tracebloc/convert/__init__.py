@@ -31,6 +31,7 @@ from tracebloc.convert.gate import (
     Layer,
     convert,
 )
+from tracebloc.convert.weights import convert_weights
 
 __all__ = [
     "Acceptance",
@@ -52,5 +53,6 @@ __all__ = [
     "UseCaseTask",
     "ValueSource",
     "convert",
+    "convert_weights",
     "discover_families",
 ]

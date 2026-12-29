@@ -54,6 +54,9 @@ class CellRange:
             or other.max_col < self.min_col
         )
 
+    def contains(self, row: int, col: int) -> bool:
+        return self.min_row <= row <= self.max_row and self.min_col <= col <= self.max_col
+
     def minus(self, hole: "CellRange") -> list["CellRange"]:
         """The parts of this range outside ``hole``, as the bands above, below, left and right."""
         if not self.overlaps(hole):
@@ -139,11 +142,19 @@ def parse_clamped_range(ref: str, used: Callable[[], CellRange]) -> CellRange:
         return CellRange(area.min_row, first, area.max_row, last)
     row_span = _ROW_SPAN.fullmatch(text)
     if row_span:
-        first, last = sorted(int(number) for number in row_span.groups())
+        first, last = sorted(_row_number(number) for number in row_span.groups())
         _check_rows(first, last)
         area = used()
         return CellRange(first, area.min_col, last, area.max_col)
     return parse_range(ref)
+
+
+def _row_number(number: str) -> int:
+    """A row span endpoint, refusing digit counts int() itself would reject."""
+    digits = number.lstrip("0") or "0"
+    if len(digits) > len(str(MAX_ROW)):
+        raise InvalidArgumentError(f"A row past {MAX_ROW}, the last row, is not valid.")
+    return int(digits)
 
 
 def _check_rows(first: int, last: int) -> None:

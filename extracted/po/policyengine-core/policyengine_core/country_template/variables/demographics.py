@@ -14,12 +14,16 @@ import numpy as np
 # OpenFisca
 from numpy import where
 
+from policyengine_core.country_api import (
+    ETERNITY,
+    MONTH,
+    FormulaParameters,
+    Period,
+    Variable,
+)
+
 # Import the Entities specifically defined for this tax and benefit system
 from policyengine_core.country_template.entities import Person
-from policyengine_core.parameters import ParameterNode
-from policyengine_core.periods import ETERNITY, MONTH, Period
-from policyengine_core.tracers import TracingParameterNode
-from policyengine_core.variables import Variable
 
 
 # This variable is a pure input: it doesn't have a formula
@@ -51,9 +55,7 @@ class age(Variable):
     definition_period = MONTH
     label = "Person's age (in years)"
 
-    def formula(
-        person, period: Period, _parameters: ParameterNode | TracingParameterNode
-    ) -> np.ndarray:
+    def formula(person, period: Period, _parameters: FormulaParameters) -> np.ndarray:
         """Person's age (in years).
 
         A person's age is computed according to its birth date.

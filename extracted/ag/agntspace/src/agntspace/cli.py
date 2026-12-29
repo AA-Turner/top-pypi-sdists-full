@@ -20,6 +20,8 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from agntspace.backup_cli import app as backup_app
+
 if TYPE_CHECKING:
     from agntspace.infra.process_lock import VaultProcessLock
 
@@ -15500,6 +15502,7 @@ app.add_typer(computer_app, name="computer")
 
 node_app = typer.Typer(help="This machine as the node other devices connect to (remote-node program): a measured preflight, and the switch that makes the next start listen on the network.")
 app.add_typer(node_app, name="node")
+node_app.add_typer(backup_app, name="backup")
 
 
 @node_app.command("preflight")

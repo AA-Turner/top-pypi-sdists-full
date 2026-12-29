@@ -55,10 +55,10 @@ from .django.django_rq import DjangoRQConfig, RQQueueConfig
 from .django.storage import FileCleanupConfig, StorageConfig
 from .django.storage_backend import S3StorageConfig
 from .django.environment import EnvironmentConfig
-from .django.geo import GeoConfig
+from .django.geo import GeoConfig, GeoNames, Nominatim, OwnPlace, Photon, PublicNominatim
 from .django.indexnow import IndexNowConfig, IndexNowSite
 from .django.analytics import AnalyticsConfig
-from .django.chat import AttachmentsConfig, ChatConfig, ChatHandoffConfig, ChatProviderConfig, ChatSpendConfig, ChatSpendRate, ChatVisitorSpendConfig
+from .django.chat import AttachmentsConfig, ChatConfig, ChatDictationConfig, ChatHandoffConfig, ChatProviderConfig, ChatSpendConfig, ChatSpendRate, ChatVisitorSpendConfig
 from .django.knowledge import KnowledgeBindingConfig, KnowledgeConfig, KnowledgeEmbeddingConfig
 from .django.openapi import OpenAPIClientConfig
 from .django.simple_history import SimpleHistoryConfig
@@ -113,6 +113,11 @@ __all__ = [
     "DjangoRQConfig",
     "RQQueueConfig",
     "GeoConfig",
+    "GeoNames",
+    "Nominatim",
+    "OwnPlace",
+    "Photon",
+    "PublicNominatim",
     "IndexNowConfig", "IndexNowSite",
     "AnalyticsConfig",
     "AttachmentsConfig",

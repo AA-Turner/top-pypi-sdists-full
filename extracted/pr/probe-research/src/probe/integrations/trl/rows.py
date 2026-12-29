@@ -16,7 +16,14 @@ from typing import Any, NamedTuple
 from probe.generated.samples import SFT_EVAL_KEY_PREFIX, CaptureField, TurnsSource
 from probe.sdk.run.samples.rollout import REASONING_KEYS, to_tool_call
 
-from ..task_label import TASK_DESCRIPTION_FIELD, TASK_ID_FIELD, TASK_NAME_FIELD, get_task_label
+from ..task_label import (
+    DATASET_NAME_FIELD,
+    TASK_DESCRIPTION_FIELD,
+    TASK_ID_FIELD,
+    TASK_NAME_FIELD,
+    get_dataset_name,
+    get_task_label,
+)
 
 #: A dataset column naming the task; else the prompt's hash is the key (`prompt:<sha256[:16]>`). `task_name` /
 #: `task_description` columns label it (`task_label/task_label.py`).
@@ -130,12 +137,12 @@ class RowReader:
         """The dataset columns `read_task` reads; a scenario callable may read any, so then all of ``dataset``'s."""
         if callable(self._scenario):
             return [str(name) for name in getattr(dataset, "column_names", None) or ()]
-        return [TASK_COLUMN, TASK_NAME_FIELD, TASK_DESCRIPTION_FIELD, SCENARIO_COLUMN, *LABEL_COLUMNS, IMAGE_COLUMN,
-                IMAGES_COLUMN, *self._columns]
+        return [TASK_COLUMN, TASK_NAME_FIELD, TASK_DESCRIPTION_FIELD, DATASET_NAME_FIELD, SCENARIO_COLUMN,
+                *LABEL_COLUMNS, IMAGE_COLUMN, IMAGES_COLUMN, *self._columns]
 
     def read_task(self, row: Mapping[str, Any] | None, prompt: Any) -> dict:
-        """``{task_key, scenario[, label, name, description]}`` for one row; a missing row keys the task by its
-        prompt. The row's images join the scenario as file pointers (`image`, `image_1`, ...: `{"sha256"}`), so one
+        """``{task_key, scenario[, label, name, description, dataset_name]}`` for one row; a missing row keys the task
+        by its prompt. The row's images join the scenario as file pointers (`image`, `image_1`, ...: `{"sha256"}`), so one
         question asked of two images is two tasks, and one image is the same task in every run."""
         row = row if isinstance(row, Mapping) else {}
         named = row.get(TASK_COLUMN)
@@ -146,6 +153,9 @@ class RowReader:
         label = _get_label(row)
         if label is not None:
             task["label"] = label
+        dataset_name = get_dataset_name(row)
+        if dataset_name is not None:
+            task["dataset_name"] = dataset_name
         return task
 
     def _get_scenario(self, row: Mapping[str, Any], prompt: Any = None) -> dict:
@@ -172,6 +182,13 @@ class RowReader:
                       for part in (message.get("content") if isinstance(message.get("content"), list) else ())
                       if isinstance(part, Mapping) and part.get("type") == "image" and part.get("image") is not None]
         return [digest for digest in (get_image_digest(image) for image in images) if digest]
+
+
+def get_context_limit(args: Any) -> int | None:
+    """vLLM's context window, when the job sets one (`vllm_max_model_length`, `grpo_config.py:667`). TRL applies it only
+    to an engine it starts itself (`vllm_generation.py:373`); a vLLM server has its own."""
+    is_own_engine = getattr(args, "use_vllm", False) and getattr(args, "vllm_mode", None) == "colocate"
+    return getattr(args, "vllm_max_model_length", None) if is_own_engine else None
 
 
 def has_response_schema(tokenizer: Any) -> bool:

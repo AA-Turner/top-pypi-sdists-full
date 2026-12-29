@@ -103,7 +103,9 @@ def sync_detailed(
     the PayPal address, or `bank` through Stripe; never crypto). `accept_terms` must be true. The site
     is not reviewed until its ownership is proven (`.../check`). 409 `DUPLICATE` when the site is
     already on the org's list, `LIMIT` at 50 applications. Requires `org.update`; audit-logged
-    (`marketplace.publisher_application.created`, never the token).
+    (`marketplace.publisher_application.created`, never the token). New business here has moved to Zinn
+    Hub®: `422` with detail code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/sell/ (or
+    `CLOSED`, with no address, for a branded reseller's client).
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -143,7 +145,9 @@ def sync(
     the PayPal address, or `bank` through Stripe; never crypto). `accept_terms` must be true. The site
     is not reviewed until its ownership is proven (`.../check`). 409 `DUPLICATE` when the site is
     already on the org's list, `LIMIT` at 50 applications. Requires `org.update`; audit-logged
-    (`marketplace.publisher_application.created`, never the token).
+    (`marketplace.publisher_application.created`, never the token). New business here has moved to Zinn
+    Hub®: `422` with detail code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/sell/ (or
+    `CLOSED`, with no address, for a branded reseller's client).
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -178,7 +182,9 @@ async def asyncio_detailed(
     the PayPal address, or `bank` through Stripe; never crypto). `accept_terms` must be true. The site
     is not reviewed until its ownership is proven (`.../check`). 409 `DUPLICATE` when the site is
     already on the org's list, `LIMIT` at 50 applications. Requires `org.update`; audit-logged
-    (`marketplace.publisher_application.created`, never the token).
+    (`marketplace.publisher_application.created`, never the token). New business here has moved to Zinn
+    Hub®: `422` with detail code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/sell/ (or
+    `CLOSED`, with no address, for a branded reseller's client).
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -216,7 +222,9 @@ async def asyncio(
     the PayPal address, or `bank` through Stripe; never crypto). `accept_terms` must be true. The site
     is not reviewed until its ownership is proven (`.../check`). 409 `DUPLICATE` when the site is
     already on the org's list, `LIMIT` at 50 applications. Requires `org.update`; audit-logged
-    (`marketplace.publisher_application.created`, never the token).
+    (`marketplace.publisher_application.created`, never the token). New business here has moved to Zinn
+    Hub®: `422` with detail code `MOVED_TO_ZINNHUB`, whose `message` is https://zinnhub.com/sell/ (or
+    `CLOSED`, with no address, for a branded reseller's client).
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

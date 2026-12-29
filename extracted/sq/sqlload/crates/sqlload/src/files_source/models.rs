@@ -9,7 +9,12 @@ use serde::Deserialize;
 
 use crate::column_types::models::ColumnType;
 use crate::file_store::models::{OpenFolder, StoredFile};
-use crate::files_source::constants::DEFAULT_CSV_ENCODING;
+use crate::files_source::_helpers::plan::folder::{
+    differs_in_case, kept_note, numbered_source, replaced_note,
+};
+use crate::files_source::_helpers::plan::missing::missing_partitions;
+use crate::files_source::constants::{DEFAULT_CSV_ENCODING, MISSING_SHOWN};
+use crate::project::models::OnChangedFiles;
 use crate::row_batches::models::Flatten;
 use crate::schema_plan::models::DesiredColumn;
 
@@ -115,12 +120,16 @@ pub struct FileColumn {
     pub column_type: Result<ColumnType, String>,
     /// How the column is held when a direct `COPY` does not load it exactly, among the files this was read from.
     pub direct_refusal: Option<String>,
+    /// The same for Snowflake's own read, which loads some of those exactly (a column of only NULLs, some lists).
+    pub snowflake_refusal: Option<String>,
     /// How a stage read returns the column's values, where that takes more than a cast.
     pub stored_read: StoredRead,
     /// Whether the sampled values were lists, for `unnest = "all"`; `None` while every one was NULL or empty.
     pub lists: Option<bool>,
     /// The header this column repeats, when a file's header has it more than once; its `name` is then numbered (`Qty_1`).
     pub repeat_of: Option<String>,
+    /// Whether every sampled value was NULL, so no file gave the column a type and it is `text` unless pinned.
+    pub only_nulls: bool,
 }
 
 /// How a stage read returns a Parquet column's values (with `USE_LOGICAL_TYPE`), where loading them exactly takes more than a cast.
@@ -149,8 +158,67 @@ pub struct FilesTable {
     pub unmatched: usize,
     /// The loader's own columns found in the files (as they spell them), dropped for this load's.
     pub dropped: Vec<String>,
+    /// The files' own columns whose names differ only in case from one the path or load fills (`ORDER_DATE` beside a partition `order_date`), in first-seen order: that one replaces them, unless earlier loads named both.
+    pub replaced: Vec<FileColumn>,
     /// The objects `flatten` flattened into `<object>__<key>` columns in the sampled JSON records, by those names, sorted (a key holding `__` inside an object is not one).
     pub objects: Vec<String>,
+}
+
+impl FilesTable {
+    /// The table with each of its `replaced` columns that `numbered`, the names earlier loads' numbering gave, holds as a source column back among its columns, to load beside the one of `added` (the columns the path or load fills) it differs from only in case; and the columns so kept, with a note for each such column, replaced or kept.
+    pub fn case_columns(
+        mut self,
+        (added, numbered): (&[&str], &[crate::load_naming::models::NumberedName]),
+    ) -> (Self, CaseColumns) {
+        let (kept, replaced): (Vec<FileColumn>, Vec<FileColumn>) =
+            std::mem::take(&mut self.replaced)
+                .into_iter()
+                .partition(|column| numbered_source(numbered, &column.name));
+        self.columns.extend(kept);
+        self.replaced = replaced;
+        let kept: Vec<String> = self
+            .columns
+            .iter()
+            .filter(|column| differs_in_case(added, &column.name))
+            .map(|column| column.name.clone())
+            .collect();
+        let notes: Vec<String> = self
+            .replaced
+            .iter()
+            .map(|column| replaced_note(added, &column.name))
+            .chain(kept.iter().map(|name| kept_note(added, name)))
+            .collect();
+        (self, CaseColumns { kept, notes })
+    }
+
+    /// The warning for the table's columns that load as `text` only because every sampled value was NULL and no `pinned` type gives them one: one line naming them all; `None` when there is none.
+    pub fn null_warning(&self, pinned: &BTreeMap<String, ColumnType>) -> Option<String> {
+        let names: Vec<&str> = self
+            .columns
+            .iter()
+            .filter(|column| column.only_nulls && !pinned.contains_key(&column.name))
+            .map(|column| column.name.as_str())
+            .collect();
+        let verb = match names.len() {
+            1 => "it loads",
+            _ => "they load",
+        };
+        (!names.is_empty()).then(|| {
+            format!(
+                "{} held only NULLs in the sampled files, so {verb} as text; pin a type in columns to load another",
+                names.join(", ")
+            )
+        })
+    }
+}
+
+/// How a files table's own columns that differ only in case from one the path or load fills load.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CaseColumns {
+    /// Those kept beside it, as earlier loads named both.
+    pub kept: Vec<String>,
+    /// What `plan` notes of each: replaced, or kept and why.
+    pub notes: Vec<String>,
 }
 
 /// Which files to read and the columns to produce, in table order.
@@ -165,15 +233,19 @@ pub struct FilesRead {
     /// Time and timestamp columns read at nanoseconds, as the files hold them, where the destination keeps them.
     pub nanos: Vec<String>,
     pub batch_rows: usize,
-    /// The warning for new files below a `delete_insert`'s range that the load leaves out, as a day that arrived late would be; `None` when there are none.
-    pub late_warning: Option<String>,
+    /// What `plan` warns of: new files below a `delete_insert`'s range that the load leaves out, as a day that arrived late would be, and columns that load as `text` only because every sampled value was NULL.
+    pub warnings: Vec<String>,
+    /// The loaded files listed again at another version that this read loads again (`on_changed_files = "append"` or `"replace"`); empty otherwise.
+    pub changed: Vec<ChangedFile>,
+    /// The partitions of a `delete_insert`'s range that the table holds rows of and the folder holds no files of (`on_missing_partitions`), in value order; empty otherwise.
+    pub missing: Vec<MissingPartition>,
 }
 
 /// One batch's Parquet footers by store key (`StoredFile::store_key`), read once; a file missing here has its footer read when it is.
 #[derive(Debug, Clone, Default)]
 pub struct BatchFooters {
     pub parquet: std::collections::BTreeMap<String, ArrowReaderMetadata>,
-    /// CSV files' column names by store key, read once where the destination reads the files itself (by position).
+    /// CSV files' column names by store key, read once where the destination reads the files itself (by position); and Parquet files' when each row loads whole (`shape = "record"`), which the destination builds from them.
     pub headers: std::collections::BTreeMap<String, Vec<String>>,
 }
 
@@ -188,6 +260,10 @@ pub struct TextChecks {
     pub allow: Vec<String>,
     /// Columns whose types were inferred from sampled values: every value must follow the same rules (pinned columns convert leniently instead).
     pub inferred: Vec<String>,
+    /// Columns whose values come from the path or the load: a key or header of the same name, ignoring case, is the files' own column they replace, dropped.
+    pub replaced: Vec<String>,
+    /// Columns of the files that differ only in case from a `replaced` one but load beside it, as earlier loads named both: never dropped.
+    pub kept: Vec<String>,
 }
 
 /// A source file already in the destination.
@@ -196,6 +272,63 @@ pub struct LoadedFile {
     pub name: String,
     /// The version it was loaded at; empty for rows loaded before versions were recorded.
     pub version: String,
+}
+
+/// A loaded file listed again under its name at another version, which `on_changed_files = "append"` or `"replace"` loads again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedFile {
+    /// Its name as `_sqlload_source_file` records it.
+    pub name: String,
+    /// Its key below the source's folder.
+    pub key: String,
+    /// The versions its rows in the table were loaded at.
+    pub was: Vec<String>,
+    /// The version listed now.
+    pub version: String,
+}
+
+/// A partition of a `delete_insert`'s range that the table holds rows of and its folder holds no files of.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MissingPartition {
+    /// The partition cursor's value, as the folder names it.
+    pub value: String,
+    /// The table's rows of it.
+    pub rows: u64,
+}
+
+impl MissingPartition {
+    /// The partition as `column=value (N rows)`.
+    pub fn label(&self, column: &str) -> String {
+        let noun = match self.rows {
+            1 => "row",
+            _ => "rows",
+        };
+        format!("{column}={} ({} {noun})", self.value, self.rows)
+    }
+
+    /// `missing` (partitions of `column`) as a plan names them: one by its value and rows, more by their count, first and last value, and the first few with their rows; `plan --json` lists every one.
+    pub(crate) fn shown(column: &str, missing: &[MissingPartition]) -> String {
+        let shown: Vec<String> = (missing.iter().take(MISSING_SHOWN))
+            .map(|partition| partition.label(column))
+            .collect();
+        match missing {
+            [_] => shown.join(""),
+            [first, .., last] => {
+                let more = match missing.len() > MISSING_SHOWN {
+                    true => format!(", and {} more", missing.len() - MISSING_SHOWN),
+                    false => String::new(),
+                };
+                format!(
+                    "{} partitions ({column} {} to {}: {}{more})",
+                    missing.len(),
+                    first.value,
+                    last.value,
+                    shown.join(", ")
+                )
+            }
+            [] => "no partitions".to_owned(),
+        }
+    }
 }
 
 /// What decides which files a load reads.
@@ -208,6 +341,8 @@ pub struct FileSelection<'a> {
     pub loaded: &'a [LoadedFile],
     /// Whether loaded files leave the folder once they load (`after_load`), so a loaded name at another version is a new file, not one rewritten in place.
     pub removed: bool,
+    /// What a loaded file listed at another version does: fails the load, or loads again (`on_changed_files`); a new file under `removed` loads, unless it replaces.
+    pub on_changed: OnChangedFiles,
     /// Source files a `delete_insert` on a partition cursor holds, with their versions: a listed one at another version whose cursor value lies below `from` fails, rather than being skipped and keeping its old rows. Empty otherwise.
     pub held: &'a [LoadedFile],
     /// The partition column the cursor is on, and its type.
@@ -218,6 +353,16 @@ pub struct FileSelection<'a> {
     pub to: Option<&'a str>,
     /// `cursor_start` as cursor text: a new file before it is left out on purpose, never refused.
     pub cursor_start: Option<&'a str>,
+}
+
+impl FileSelection<'_> {
+    /// The partitions of the range that the table holds rows of, by the names of the files it loaded them from and their row counts (`held`), and that no listed file holds, in value order; none without a partition cursor.
+    pub fn missing_partitions(
+        &self,
+        held: &[(String, u64)],
+    ) -> Result<Vec<MissingPartition>, String> {
+        missing_partitions(self, held)
+    }
 }
 
 /// One Parquet file's footer: its Arrow schema and its metadata (row groups and statistics).

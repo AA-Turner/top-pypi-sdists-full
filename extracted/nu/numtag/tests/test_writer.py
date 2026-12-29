@@ -203,6 +203,11 @@ def _lv_prefix(lang: str, text: str) -> bool:
     return lang == "lv" and text in ("vien", "div", "četr", "piec", "seš", "septiņ", "astoņ", "deviņ")
 
 
+def _mk_six_hundredth(lang: str, text: str) -> bool:
+    """The Macedonian neuter "шестото" is the 600th, and also "the sixth" («шесто» with the article). The reader takes the 6th."""
+    return lang == "mk" and text.endswith("шестото")
+
+
 # The known reader defects that each test skips, one language per line. Each predicate also checks its language.
 CARDINAL_SKIPS = {
     "ko": (_issue_982,),
@@ -235,6 +240,7 @@ ORDINAL_SKIPS = {
     "fr": (_issue_325,),
     "gl": (_issue_331,),
     "it": (_issue_318, _issue_323),
+    "mk": (_mk_six_hundredth,),
     "nl": (_issue_339,),
     "pt": (_issue_305,),
     "ro": (_issue_329,),
@@ -272,6 +278,8 @@ class Variants:
         test.addCleanup(writer_module._writer.cache_clear)
         writer_module._case_names.cache_clear()
         test.addCleanup(writer_module._case_names.cache_clear)
+        writer_module._capabilities.cache_clear()
+        test.addCleanup(writer_module._capabilities.cache_clear)
         test.addCleanup(load.cache_clear)
 
     def write(self, name: str, data: dict) -> None:
@@ -280,6 +288,7 @@ class Variants:
         target.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         tagger_module.LEXICONS = tuple(sorted({*tagger_module.LEXICONS, name}))
         tagger_module.lexicon_name.cache_clear()
+        writer_module._capabilities.cache_clear()
         load.cache_clear()
 
 
@@ -651,7 +660,7 @@ class TestGolden(unittest.TestCase):
         self.assertTrue({"id", "ms", "pt-PT", "es", "nb"} <= langs)
         self.assertEqual(langs, {row["lang"] for row in golden_writers.stored()} & set(WRITERS))
         # a row script that did not run leaves its writer with no row
-        self.assertEqual(set(WRITERS) - langs, set("acw aeb afb apc arq ars ary arz bn ca-ES-valencia de-CH de-LI en-US hi ja mwr ne "
+        self.assertEqual(set(WRITERS) - langs, set("acw aeb afb apc arq ars ary arz bn bs ca-ES-valencia de-CH de-LI en-US hi ja mwr ne "
                                                    "sr-Latn vi zh".split()))
         found = golden_writers.mismatches(rows, golden_writers.allowed())
         self.assertEqual([(row, got) for row, got in found[:5]], [])
@@ -869,12 +878,7 @@ class TestRoundTrip(unittest.TestCase):
             for number in self.numbers(lang, "ordinal"):
                 if number == 0:
                     continue
-                try:
-                    words = spell(str(number), lang, form=SpokenForm.ORDINAL)[0].text
-                except writer_module.UnsupportedFormError:
-                    if (lang, number) != ("he", 2):
-                        raise
-                    continue  # he: the masculine ordinal 2 reads as a cardinal (#782)
+                words = spell(str(number), lang, form=SpokenForm.ORDINAL)[0].text
                 found = [(m.text, m.value, m.kind) for m in tag_numbers(words, lang)]
                 # Wright §330: Arabic ordinal tens are "identical in form with the cardinals", so a bare ten reads cardinal,
                 # and so does a round hundred or thousand (Makkah Academy fatwa 2091: "ألفاظ العقود وما فوقها ... تبقى على هيئتها")
@@ -5876,7 +5880,7 @@ class TestHebrew(unittest.TestCase):
         return [(m.text, m.value) for m in tag_numbers(text, "he")]
 
     def test_the_masculine_ordinal_second_after_its_noun(self):
-        # CLDR RBNF he: «2: שני;». Alone, «שני» is also the count of «שני ספרים»
+        # CLDR RBNF he: «2: שני;». Before a noun, «שני» is the count: «שני ספרים»
         self.assertEqual([(m.text, m.value, m.kind) for m in tag_numbers("היום השני", "he")], [("השני", "2", Kind.ORDINAL)])
 
     def test_the_plural_of_a_ninth_reads_back(self):
@@ -5899,9 +5903,12 @@ class TestHebrew(unittest.TestCase):
         # CLDR RBNF he: «x.x: << נקודה >>;»
         self.assertEqual(self.read("שלוש נקודה חמש מאות שישים ושמונה"), [("שלוש נקודה חמש מאות שישים ושמונה", "3.568")])
 
-    def test_the_masculine_ordinal_second_is_refused(self):
-        with self.assertRaises(writer_module.UnsupportedFormError):
-            spell("2", "he", form=SpokenForm.ORDINAL)
+    def test_the_masculine_ordinal_second_reads_back(self):
+        # CLDR RBNF he, spellout-ordinal-masculine: «2: שני;»; Hebrew Wikipedia: «פרק ראשון, פרק שני»
+        self.assertEqual(self.ordinal(2), ["שני"])
+        self.assertEqual(self.ordinal(2, gender="masculine"), ["שני"])
+        self.assertEqual(self.ordinal(2, gender="feminine"), ["שנייה", "שניה"])
+        self.assertEqual([(m.text, m.value, m.kind) for m in tag_numbers("שני", "he")], [("שני", "2", Kind.ORDINAL)])
 
     def test_an_ordinal_above_ten_is_the_cardinal_with_the_article(self):
         # Hebrew Wikipedia: «מ־11 ומעלה, חוזרים להשתמש במספר היסודי ביידוע», «שם המספר בזכר ומיודע = החמישה עשר»,

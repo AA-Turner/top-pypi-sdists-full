@@ -160,6 +160,15 @@
  * the verify counts create() gives them, for the code, carrier and timing
  * locks, at the 415.1-B-1 floor and on six generic designs.
  *
+ * `--refine` prints only `# refine` (pi_refine_rows()): whether the refine
+ * leaves the Doppler rate out of its estimate, at the shipped design on both
+ * carriers, three designs above the floor and two controls, by the budget the
+ * carrier loop's start has, and, over `--draws` draws, the starts lost and the
+ * hand-over's error (doppler#4130). `--check` reads the budget at the seven
+ * without a draw.
+ * `--refine-scan` prints the budget over designs and rates, `# refine_scan`,
+ * with no draw.
+ *
  * `--windows W` prints, a draw, the symbol errors in each of the first
  * PI_WINDOWS_N windows of W symbols from the hand-over (`# windows`): the
  * first symbol of the tracking generation the draw ends on, read at the
@@ -182,7 +191,7 @@
  *                           refused with --check, whose draws are pinned
  *                           at 11, as validate_async_dsss_receiver_ber's)
  *             [--bn-carrier BN|rule]
- *             [--design] [--windows W]
+ *             [--design] [--refine | --refine-scan] [--windows W]
  *             [--fc GHZ] [--esn0 DB] [--rate HZ_S]   (a slice of the grid)
  *             [--no-emitter | --expect-broken [--carrier-null]]
  *                                                  (the C12 controls)
@@ -366,6 +375,7 @@ typedef struct
      declared lock they are counted over (the mean time between crossings
      is post_s / slips_post). NaN / 0 without a declared lock. */
   size_t slips_pre, slips_post;
+  long   net_pre; /* slips_pre with their signs: the lock points moved */
   long   net_rev_post;
   double post_s;
   double cross_win_frac;  /* of the settled blocks on the emitter, the share
@@ -522,6 +532,40 @@ static int pi_fine_k1 = 0;
 static size_t pi_code_nl = 0;
 /* --bn-carrier rule: the bandwidth comes from pi_bn_rule() per carrier. */
 static int pi_bn_rule_on = 0;
+
+/* The refine cells (pi_refine_rows()): the C/N0, dB-Hz, and the Doppler rate,
+   Hz/s, the draws' receiver is designed for. NAN: the point's own. */
+static double pi_design_cn0  = NAN;
+static double pi_design_rate = NAN;
+
+/* The receiver a draw runs, NULL if it is refused: the point's, or where the
+   two above are set, the point's table with those two numbers in place of its
+   own. */
+static dp_async_dsss_receiver_state_t *
+pi_rx (const uint8_t *code, double fc)
+{
+  if (isnan (pi_design_cn0))
+    return dp_s415_rx_at (code, fc, true, pi_fs);
+  dp_ccsds_415_rx_t a;
+  if (dp_ccsds_415_rx (&a, SF, fc, 0.0, true, pi_fs, true, NULL) != DP_OK)
+    return NULL;
+  dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
+      code, SF, a.chip_rate, a.symbol_rate, a.sample_rate, a.m, pi_design_cn0,
+      a.pfa, a.pd, a.doppler_uncertainty, a.segments, a.sps, a.differential,
+      a.refine_max_error_db, a.refine_samples_per_symbol,
+      a.refine_design_margin_db, a.refine_n_fft, a.refine_zero_pad,
+      a.refine_sequential, a.refine_max_n_blocks, a.carrier_freq_hz,
+      a.fade_hold_s, a.reacquire, a.code_only_s, pi_design_rate, a.refine);
+  if (rx
+      && dp_async_dsss_receiver_configure_reference (
+             rx, DP_CCSDS_415_CODE_ONLY_SYM)
+             != DP_OK)
+    {
+      dp_async_dsss_receiver_destroy (rx);
+      return NULL;
+    }
+  return rx;
+}
 
 /* The owner's loop rule, docs/design/async-dsss-receiver.md §1.3, at the
    floor for carrier fc: the receiver's own derivation,
@@ -936,7 +980,7 @@ pi_d10_split (const float *e_car, const float *e_cod, size_t n_blk,
 {
   size_t n_post = 0;
   d->slips_pre = d->slips_post = 0;
-  d->net_rev_post              = 0;
+  d->net_rev_post = d->net_pre = 0;
   for (size_t b = 1; b < n_blk; b++)
     {
       const double t = (double)b * blk_s;
@@ -946,6 +990,8 @@ pi_d10_split (const float *e_car, const float *e_cod, size_t n_blk,
       if (t < t_lock_s)
         {
           d->slips_pre += (size_t)c;
+          if (c)
+            d->net_pre += e_car[b] < e_car[b - 1] ? 1 : -1;
           continue;
         }
       n_post++;
@@ -1045,6 +1091,11 @@ run_draw (const uint8_t *code, double fc, double esn0, double rate_mag,
   if (pi_pass_r_env > 0.0 && rate_mag != 0.0
       && fabs (d->f0) > DP_CCSDS_415_SPAN_HZ - rate_mag * secs)
     d->rate = (d->f0 > 0.0 ? -1.0 : 1.0) * rate_mag;
+  /* A refine cell's carrier starts in the half of the span its ramp crosses
+     toward the other side: at 1,700 Hz/s it is inside the search for 0.9 to
+     1.8 s, so a start is the hand-over's to lose and not the search's. */
+  if (!isnan (pi_design_cn0) && d->rate * d->f0 > 0.0)
+    d->f0 = -d->f0;
   d->frame_off = dp_s415_start_sym (100u + seed);
 
   /* The payload: one bit a data symbol, more than the run can send. */
@@ -1063,7 +1114,7 @@ run_draw (const uint8_t *code, double fc, double esn0, double rate_mag,
   dp_air_t air;
   DP_REQUIRE (dp_air_init (&air, &e, 1, pi_fs, cn0, 8807u + seed, PI_PUSH));
 
-  dp_async_dsss_receiver_state_t *rx = dp_s415_rx_at (code, fc, true, pi_fs);
+  dp_async_dsss_receiver_state_t *rx = pi_rx (code, fc);
   DP_REQUIRE (rx != NULL);
   /* --fine-k1: the fine hand-over's control. Its sums are whole code
      periods (K = 1), whose unambiguous range is 1/(4T): a seed error past
@@ -1754,7 +1805,7 @@ run_draw (const uint8_t *code, double fc, double esn0, double rate_mag,
   /* The slip split (draw_t): the same crossings (cross[]) and the same
      on-code filter as car_slips, cut at the declared lock. */
   d->slips_pre = d->slips_post = 0;
-  d->net_rev_post              = 0;
+  d->net_rev_post = d->net_pre = 0;
   d->post_s                    = NAN;
   if (d->lock20 && !isnan (d->t_track_s))
     {
@@ -1775,8 +1826,8 @@ run_draw (const uint8_t *code, double fc, double esn0, double rate_mag,
       d->edge_hz = hb_edge_hz (fc, esn0, d->bn_car);
       if (fabs (d->ho_err_hz) <= d->edge_hz && rx->rx)
         {
-          d->budget_s = (double)dp_ber_settle_syms (rx->rx->l.timing.bn,
-                                                    rx->rx->l.bn_carrier)
+          d->budget_s = (double)dp_ber_settle_syms (
+                            rx->rx->l.timing.bn, adsss_carrier_bn_symbol (rx))
                         / DP_CCSDS_415_SYM;
           if (d->lock20)
             d->early_lock = d->t_lock_s < d->t_track_s + d->budget_s;
@@ -2700,7 +2751,7 @@ pi_design (const double fcs[2], const double esn0s[4])
       const double g   = rx->car.den_gamma;
       const double var = dp_async_dsss_receiver_carrier_phase_var (
           dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB),
-          dp_ccsds_415_chip_rate (fcs[f]), SF, seg);
+          dp_ccsds_415_chip_rate (fcs[f]), SF, seg, rx->car_order);
       DP_CHECK_MSG (n == pinned[f], "the carrier lock's count at the floor "
                                     "is 34 at 2.2 GHz and 43 at 2.8 GHz");
       /* The count, then one fewer, each read off the receiver's loop. The
@@ -2816,11 +2867,12 @@ pi_design (const double fcs[2], const double esn0s[4])
             (double)DP_CCSDS_415_CODE_ONLY_SYM / DP_CCSDS_415_SYM,
             dp_s415_r_env (), true);
         const uint32_t n = dp_async_dsss_receiver_carrier_lock_n_noncoh (
-            cn0, chip, SF, seg);
-        printf ("%.1f,%zu,%d,%.4f,%.6f,%u\n", fcs[f] / 1e9, seg, rx != NULL,
-                DP_ASYNC_DSSS_RX_CAR_LOOP_DELAY (seg),
-                dp_async_dsss_receiver_carrier_phase_var (cn0, chip, SF, seg),
-                n);
+            cn0, chip, SF, seg, 3);
+        printf (
+            "%.1f,%zu,%d,%.4f,%.6f,%u\n", fcs[f] / 1e9, seg, rx != NULL,
+            DP_ASYNC_DSSS_RX_CAR_LOOP_DELAY (seg),
+            dp_async_dsss_receiver_carrier_phase_var (cn0, chip, SF, seg, 3),
+            n);
         if (rx)
           DP_CHECK_MSG (dp_async_dsss_receiver_get_carrier_lock_n_noncoh (rx)
                             == n,
@@ -2890,9 +2942,179 @@ pi_lock_counts (void)
     }
 }
 
+/* ── The refine's choice of a rate search (doppler#4130) ────────────────────
+ * The refine may leave the Doppler rate out of its estimate. The carrier loop
+ * then starts with two errors at once: the whole rate, and the frequency the
+ * carrier moved from the middle of the dwell to its end. They share one budget
+ * (docs/design/async-dsss-receiver.md, "The carrier loop's order"), the
+ * design's `start_share`, and past 1 the refine searches the rate, whatever
+ * the dwells say.
+ *
+ * Two cells, one a carrier, at the rates of the link without pre-compensation,
+ * are where the dwells alone would leave it out, at sums of 1.39 and 1.61: a
+ * second-order receiver that did so lost 7 and 46 of 240 starts, a slip
+ * before the lock counted with them (doppler#4130). Beside each
+ * is the design a quarter of a decibel weaker, which searches by its dwell
+ * too; and before them, three cells where leaving the search out is right:
+ * the pre-compensated link at its floor, a carrier each, and a stronger
+ * design on a steeper ramp. */
+typedef struct
+{
+  double fc, up_db, rate; /* carrier, design over the floor, Hz/s           */
+  int    searches;        /* the refine searches the rate                   */
+} pi_refine_t;
+static const pi_refine_t pi_refine[] = {
+  { DP_CCSDS_415_FC_LO, 0.0, DP_CCSDS_415_R_ENV_HZ_S, 0 },
+  { DP_CCSDS_415_FC_HI, 0.0, DP_CCSDS_415_R_ENV_HZ_S, 0 },
+  { DP_CCSDS_415_FC_HI, 4.0, 400.0, 0 },
+  { DP_CCSDS_415_FC_LO, 5.5, 1335.0, 1 },
+  { DP_CCSDS_415_FC_LO, 5.25, 1335.0, 1 },
+  { DP_CCSDS_415_FC_HI, 5.75, 1700.0, 1 },
+  { DP_CCSDS_415_FC_HI, 5.5, 1700.0, 1 },
+};
+#define PI_REFINE_S 3.0 /* a draw: the lock is declared within 1 s or so */
+
+/* --refine-scan: the budget over designs and rates, a line each, for the
+   shipped code at both carriers. Designs from the floor to 10 dB over it, a
+   quarter of a decibel apart; rates from the use case's residual on the
+   pre-compensated link (DP_CCSDS_415_R_ENV_HZ_S) to the most without
+   pre-compensation, 1,700 Hz/s. A design the receiver refuses is a line that
+   says so: rates 0 and no sum. `over` is 1 where the refine left the rate out
+   past its budget, which no line may. */
+static int
+pi_refine_scan (const uint8_t *code)
+{
+  static const double fcs[2]  = { DP_CCSDS_415_FC_LO, DP_CCSDS_415_FC_HI };
+  static const double rates[] = { DP_CCSDS_415_R_ENV_HZ_S,
+                                  50.0,
+                                  100.0,
+                                  200.0,
+                                  300.0,
+                                  400.0,
+                                  600.0,
+                                  800.0,
+                                  1000.0,
+                                  1335.0,
+                                  1700.0 };
+  printf ("# refine_scan\nfc_ghz,design_up_db,rate_hz_s,rates,dwell_blocks,"
+          "sd_hz,bn,edge_hz,sum,over\n");
+  for (size_t f = 0; f < 2; f++)
+    for (int i = 0; i <= 40; i++)
+      for (size_t k = 0; k < sizeof rates / sizeof *rates; k++)
+        {
+          const double up                    = 0.25 * i;
+          const double esn0                  = DP_CCSDS_415_FLOOR_ESN0_DB + up;
+          pi_design_cn0                      = dp_ccsds_415_cn0 (esn0);
+          pi_design_rate                     = rates[k];
+          dp_async_dsss_receiver_state_t *rx = pi_rx (code, fcs[f]);
+          if (!rx || !rx->fine_on)
+            printf ("%.1f,%.2f,%.4g,0,0,nan,nan,nan,nan,0\n", fcs[f] / 1e9, up,
+                    rates[k]);
+          else
+            {
+              const double sum = rx->fine.start_share;
+              printf ("%.1f,%.2f,%.4g,%zu,%zu,%.3f,%.5f,%.2f,%.3f,%d\n",
+                      fcs[f] / 1e9, up, rates[k], rx->fine.n_rate,
+                      rx->fine.blocks, rx->fine.sd_hz, rx->bn_carrier,
+                      hb_edge_hz (fcs[f], esn0, rx->bn_carrier), sum,
+                      sum > 1.0);
+              DP_CHECK_MSG (sum <= 1.0, "no rate is left out past its budget");
+            }
+          dp_async_dsss_receiver_destroy (rx);
+        }
+  pi_design_cn0 = pi_design_rate = NAN;
+  return 0;
+}
+
+/* Every cell: the budget on the receiver built there, and, over draws, the
+   starts lost, a hand-over whose five flags never sustained in the draw, and
+   the starts that slipped before the lock was declared: by one lock point,
+   which is a start near the fold settling on the neighbor (carrier_edge.h),
+   and by two or more. The budget promises that a start pulls in, not that it
+   does so without a slip, and no lock had been declared. Once the five are up
+   a slip of any size is a failure, checked. The ramp is up on odd seeds and
+   down on even ones. draws 0: the budget alone. */
+static int
+pi_refine_rows (const uint8_t *code, unsigned draws, unsigned shard,
+                unsigned shards, unsigned spc, int emit)
+{
+  if (emit)
+    printf (
+        "# refine\nfc_ghz,design_up_db,rate_hz_s,rates,dwell_blocks,"
+        "sd_hz,bn,order,edge_hz,sum,draws,handed,fine,lost,lost_lo,lost_hi,"
+        "one_point,slipped,slipped_locked,ho_rms_hz,ho_max_hz\n");
+  for (size_t c = 0; c < sizeof pi_refine / sizeof *pi_refine; c++)
+    {
+      const pi_refine_t *p    = &pi_refine[c];
+      const double       esn0 = DP_CCSDS_415_FLOOR_ESN0_DB + p->up_db;
+      pi_design_cn0           = dp_ccsds_415_cn0 (esn0);
+      pi_design_rate          = p->rate;
+      dp_async_dsss_receiver_state_t *rx = pi_rx (code, p->fc);
+      DP_REQUIRE_MSG (rx != NULL && rx->fine_on, "the refine cell is built");
+      const double sum  = rx->fine.start_share;
+      const double bn   = rx->bn_carrier;
+      const double edge = hb_edge_hz (p->fc, esn0, bn);
+      dp_say ("  refine: %.1f GHz, designed %.2f dB over the floor, %.0f "
+              "Hz/s: %zu rate(s), dwell %zu blocks, bn %.4f, edge %.1f Hz, "
+              "budget %.2f of 1\n",
+              p->fc / 1e9, p->up_db, p->rate, rx->fine.n_rate, rx->fine.blocks,
+              bn, edge, sum);
+      DP_CHECK_MSG ((rx->fine.n_rate > 1) == p->searches,
+                    "the refine searches the rate where this table says");
+      DP_CHECK_MSG (sum <= 1.0, "a rate left out is inside its budget");
+      size_t n = 0, handed = 0, fine = 0, lost = 0, one = 0, slipped = 0,
+             after = 0;
+      double sq = 0.0, mx = 0.0;
+      for (uint32_t s = 1; s <= draws; s++)
+        {
+          if ((s - 1) % shards != shard)
+            continue;
+          draw_t d;
+          DP_REQUIRE (run_draw (code, p->fc, esn0, p->rate, s, PI_REFINE_S,
+                                spc, NULL, NULL, &d)
+                      == 0);
+          n++;
+          if (isnan (d.ho_err_hz))
+            continue;
+          handed++;
+          fine += (size_t)(d.ho_src == DP_ASYNC_DSSS_RX_HO_FINE);
+          lost += (size_t)!d.lock20;
+          one += (size_t)(d.lock20 && labs (d.net_pre) == 1);
+          slipped += (size_t)(d.lock20 && labs (d.net_pre) >= 2);
+          after += (size_t)(d.lock20 && d.net_rev_post != 0);
+          sq += d.ho_err_hz * d.ho_err_hz;
+          mx = fmax (mx, fabs (d.ho_err_hz));
+        }
+      double lo = NAN, hi = NAN;
+      if (handed)
+        dp_wilson ((double)lost, (double)handed, &lo, &hi);
+      const double rms = handed ? sqrt (sq / (double)handed) : NAN;
+      if (n)
+        dp_say ("    %zu draws of %.0f s, %zu handed over (%zu the fine "
+                "estimate's), %.1f Hz off rms, %.1f at most; starts lost "
+                "%zu, %.1f %% [%.1f, %.1f]; slipped before the lock "
+                "%zu by one point, %zu by more; after it %zu\n",
+                n, PI_REFINE_S, handed, fine, rms, mx, lost,
+                handed ? 100.0 * (double)lost / (double)handed : NAN,
+                100.0 * lo, 100.0 * hi, one, slipped, after);
+      DP_CHECK_MSG (after == 0, "no start slips once its lock is declared");
+      if (emit)
+        printf (
+            "%.1f,%.2f,%.0f,%zu,%zu,%.3f,%.5f,%d,%.2f,%.3f,%zu,%zu,%zu,%zu,"
+            "%.4f,%.4f,%zu,%zu,%zu,%.2f,%.2f\n",
+            p->fc / 1e9, p->up_db, p->rate, rx->fine.n_rate, rx->fine.blocks,
+            rx->fine.sd_hz, bn, rx->car_order, edge, sum, n, handed, fine,
+            lost, lo, hi, one, slipped, after, rms, mx);
+      dp_async_dsss_receiver_destroy (rx);
+    }
+  pi_design_cn0 = pi_design_rate = NAN;
+  return 0;
+}
+
 int
 main (int argc, char **argv)
 {
+  int         refine = 0, refine_scan = 0;
   int         check = 0, emit = 0, design = 0, other_fs = 0;
   int         lock_counts = 0;
   unsigned    draws = PI_DRAWS, shard = 0, shards = 1, spc = 0;
@@ -2964,6 +3186,10 @@ main (int argc, char **argv)
         design = 1;
       else if (strcmp (argv[i], "--lock-counts") == 0)
         lock_counts = 1;
+      else if (strcmp (argv[i], "--refine") == 0)
+        refine = 1;
+      else if (strcmp (argv[i], "--refine-scan") == 0)
+        refine_scan = 1;
       else if (strcmp (argv[i], "--shard") == 0 && i + 1 < argc)
         DP_REQUIRE (sscanf (argv[++i], "%u/%u", &shard, &shards) == 2
                     && shards > 0 && shard < shards);
@@ -2976,7 +3202,7 @@ main (int argc, char **argv)
       draws = 1;
       secs  = PI_CHECK_S;
     }
-  DP_REQUIRE (draws >= 1 && draws <= PI_DRAWS * 4);
+  DP_REQUIRE ((draws >= 1 || refine) && draws <= PI_DRAWS * 4);
   DP_REQUIRE (!other_fs || !check);
   uint8_t code[SF];
   dp_dsss_gold_1023 (code);
@@ -3075,6 +3301,19 @@ main (int argc, char **argv)
     {
       pi_lock_counts ();
       DP_TEST_END ("validate_async_dsss_receiver_pullin --lock-counts");
+    }
+  if (refine_scan)
+    {
+      DP_REQUIRE (pi_refine_scan (code) == 0);
+      DP_TEST_EMIT_END ("validate_async_dsss_receiver_pullin --refine-scan");
+      DP_TEST_END ("validate_async_dsss_receiver_pullin --refine-scan");
+    }
+  if (refine)
+    {
+      DP_REQUIRE (pi_refine_rows (code, draws, shard, shards, spc, emit) == 0);
+      if (emit)
+        DP_TEST_EMIT_END ("validate_async_dsss_receiver_pullin --refine");
+      DP_TEST_END ("validate_async_dsss_receiver_pullin --refine");
     }
   if (design)
     {
@@ -3241,6 +3480,8 @@ main (int argc, char **argv)
         dp_async_dsss_receiver_destroy (fl);
         dp_async_dsss_receiver_destroy (cell);
       }
+      /* The refine's rule on the receivers built at its cells; no draws. */
+      DP_REQUIRE (pi_refine_rows (code, 0, 0, 1, spc, 0) == 0);
     }
   if (emit)
     pi_design (fcs, esn0s);

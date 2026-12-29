@@ -50,6 +50,8 @@ def policy() -> ChatPolicy:
         visitor_status=visitor_status if cfg.audience == "public" else None,
         max_text_chars=cfg.max_text_chars,
         title_models=tuple(cfg.title_models) or None,
+        fallback_prices=cfg.fallback_prices or None,
+        default_price=cfg.default_price,
         provider=cfg.provider,
         spend=spend,
         visitor_spend=visitor_spend,
@@ -125,8 +127,13 @@ def visitor_status(actor, now) -> str | None:
     return None
 
 
+def site_of_threads(actor: Any) -> dict:
+    """With `ChatConfig(scope_threads_by_site=True)`: the threads of the request's site, and those from before, which name none."""
+    return {"site": (getattr(actor, "site", "") or "", "")} if chat_config().scope_threads_by_site else {}
+
+
 @lru_cache(maxsize=1)
 def get_service() -> ChatService:
     from django_cfg.apps.tools.chat.models import Thread
 
-    return ChatService(Thread, policy, on_answer=on_answer)
+    return ChatService(Thread, policy, on_answer=on_answer, thread_scope=site_of_threads)

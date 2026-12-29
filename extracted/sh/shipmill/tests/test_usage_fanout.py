@@ -11,13 +11,13 @@ from pathlib import Path
 
 import pytest
 
-from shipmill.agents import AgentsConfig, gh_identity_of
 from shipmill.commands import MOVED
 from shipmill.commands import usage as usage_command
-from shipmill.config import Table
+from shipmill.domain.errors import ShipmillError
 from shipmill.domain.gate.usage_windows import Fanout, usage_room, usage_windows
 from shipmill.domain.gate.usage_windows import UsageWindow as Window
-from shipmill.errors import ReleaseError
+from shipmill.policy.agents import AgentsConfig
+from shipmill.policy.table import Table
 
 from .conftest import POLICY, at_origin_head, inited_checkout
 from .moved_commands import Ran, answer, command, refused_by, text
@@ -162,16 +162,14 @@ def test_s157_10_fanout_usage_has_no_default_and_reads_a_whole_percent() -> None
     ],
 )
 def test_s157_10_a_value_not_a_whole_number_from_1_to_100_is_refused_naming_the_key(line: str, message: str) -> None:
-    with pytest.raises(ReleaseError) as refused:
+    with pytest.raises(ShipmillError) as refused:
         agents(line + "\n")
     assert str(refused.value) == f"shipmill.toml [agents]: {message}"
 
 
-def test_s157_10_shipmill_gh_and_usage_read_the_key_and_a_bad_one_stops_usage(
+def test_s157_10_a_bad_key_stops_usage(
     tmp_path: Path,
 ) -> None:
-    assert gh_identity_of(checkout(tmp_path / "set", "fanout_usage = 80\n")).fanout_usage == 80
-    assert gh_identity_of(checkout(tmp_path / "unset", "")).fanout_usage is None
     claude = Claude(USAGE)
     said = refused_by(usage(tmp_path / "bad", "fanout_usage = 0\n", claude, "--json"))
     assert "[agents]: fanout_usage must be in 1..100, got 0" in said

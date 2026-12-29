@@ -2,7 +2,7 @@
 
 import builtins
 import bz2
-from contextlib import nullcontext
+import contextlib
 import functools
 import gzip
 import io
@@ -11,6 +11,7 @@ import lzma
 import operator
 import pathlib
 import platform
+import sys
 import warnings
 
 from . import (DIALECT, ENCODING,
@@ -23,36 +24,7 @@ SUFFIX_OPEN_MODULE = {'.bz2': bz2,
                       '.gz': gzip,
                       '.xz': lzma}
 
-
-def iterslices(iterable, size):
-    iterable = iter(iterable)
-    next_slice = functools.partial(itertools.islice, iterable, size)
-    return iter(lambda: list(next_slice()), [])
-
-
-def iterrows(f, dialect=DIALECT):
-    with f as _f:
-        reader = csv23_reader(_f, dialect=dialect, encoding=False)
-        for row in reader:
-            yield row
-
-
-# workaround https://foss.heptapod.net/pypy/pypy/issues/3217
-_get_update_bytes = (operator.methodcaller('getvalue')
-                     if platform.python_implementation() == 'PyPy' else
-                     operator.methodcaller('getbuffer'))
-
-
-def _get_open_module(filepath, autocompress=False):
-    suffix = ''.join(filepath.rpartition('.')[1:]).lower()
-    if autocompress:
-        result = SUFFIX_OPEN_MODULE.get(suffix, builtins)
-    else:
-        result = builtins
-        if suffix in SUFFIX_OPEN_MODULE:
-            msg = 'fille %r has suffix %r but autocompress=False' % (filepath, suffix)
-            warnings.warn(msg)
-    return result
+HASH_UPDATE_BATCH_SIZE = 1_000
 
 
 def read_csv(file, dialect=DIALECT, encoding=ENCODING, as_list=False,
@@ -97,18 +69,34 @@ def read_csv(file, dialect=DIALECT, encoding=ENCODING, as_list=False,
             if encoding is None:
                 raise TypeError('need encoding for wrapping byte-stream')
             f = io.TextIOWrapper(file, **open_kwargs)
-        f = nullcontext(f)
+        f = contextlib.nullcontext(f)
     else:
         if encoding is None:
             raise TypeError('need encoding for opening file by path')
         filepath = str(file)
         open_module = _get_open_module(filepath, autocompress=autocompress)
-        f = open_module.open(filepath, 'rt', **open_kwargs)
+        f = open_module.open(filepath, mode='rt', **open_kwargs)
 
-    rows = iterrows(f, dialect=dialect)
-    if as_list:
-        rows = list(rows)
-    return rows
+    rows = _iterrows(f, dialect=dialect)
+    return list(rows) if as_list else rows
+
+
+def _get_open_module(filepath, /, *, autocompress: bool):
+    suffix = ''.join(filepath.rpartition('.')[1:]).lower()
+    if autocompress:
+        result = SUFFIX_OPEN_MODULE.get(suffix, builtins)
+    else:
+        result = builtins
+        if suffix in SUFFIX_OPEN_MODULE:
+            warnings.warn(f'{filepath=} has {suffix=} but autocompress=False')
+    return result
+
+
+def _iterrows(f, /, *, dialect):
+    with f as _f:
+        reader = csv23_reader(_f, dialect=dialect, encoding=False)
+        for row in reader:
+            yield row
 
 
 def write_csv(file, rows, header=None, dialect=DIALECT, encoding=ENCODING,
@@ -148,22 +136,17 @@ def write_csv(file, rows, header=None, dialect=DIALECT, encoding=ENCODING,
         - if ``file`` is a text stream, ``encoding`` needs to be ``None``.
     """
     open_kwargs = {'encoding': encoding, 'newline': ''}
-    textio_kwargs = dict(write_through=True, **open_kwargs)
+    textio_kwargs = open_kwargs | {'write_through': True}
 
     hashsum = None
 
     if file is None:
-        if encoding is None:
-            f = io.StringIO()
-        else:
-            f = io.TextIOWrapper(io.BytesIO(), **textio_kwargs)
+        f = (io.TextIOWrapper(io.BytesIO(), **textio_kwargs)
+             if encoding is not None else io.StringIO())
     elif hasattr(file, 'write'):
         result = file
-        if encoding is None:
-            f = file
-        else:
-            f = io.TextIOWrapper(file, **textio_kwargs)
-        f = nullcontext(f)
+        f = contextlib.nullcontext(io.TextIOWrapper(file, **textio_kwargs)
+                                   if encoding is not None else file)
     elif hasattr(file, 'hexdigest'):
         result = hashsum = file
         if encoding is None:
@@ -175,22 +158,28 @@ def write_csv(file, rows, header=None, dialect=DIALECT, encoding=ENCODING,
             raise TypeError('need encoding for opening file by path')
         filepath = str(file)
         open_module = _get_open_module(filepath, autocompress=autocompress)
-        f = open_module.open(filepath, 'wt', **open_kwargs)
+        f = open_module.open(filepath, mode='wt', **open_kwargs)
 
     with f as f:
         writer = csv23_writer(f, dialect=dialect, encoding=False)
 
         if header is not None:
-            writer.writerows([header])
+            writer.writerow(header)
 
         if hashsum is not None:
             buf = f.buffer
-            for rows in iterslices(rows, 1000):
-                writer.writerows(rows)
+
+            def update_hashsum():
                 hashsum.update(_get_update_bytes(buf))
-                # NOTE: f.truncate(0) would prepend zero-bytes
-                f.seek(0)
+                # NOTE: f.truncate(0) would prepend null bytes (\x00)
+                buf.seek(0)  # f.seek(0) would reset encoder possibly adding BOM
                 f.truncate()
+
+            if header is not None:
+                update_hashsum()
+            for rows in itertools_batched(rows, n=HASH_UPDATE_BATCH_SIZE):
+                writer.writerows(rows)
+                update_hashsum()
         else:
             writer.writerows(rows)
 
@@ -203,3 +192,18 @@ def write_csv(file, rows, header=None, dialect=DIALECT, encoding=ENCODING,
         f.detach()
 
     return result
+
+
+if sys.version_info < (3, 12):
+    def itertools_batched(iterable, /, *, n):
+        iterable = iter(iterable)
+        next_slice = functools.partial(itertools.islice, iterable, n)
+        return iter(lambda: list(next_slice()), [])
+else:
+    itertools_batched = itertools.batched
+
+
+# work around https://github.com/pypy/pypy/issues/3217
+_get_update_bytes = (operator.methodcaller('getvalue')
+                     if platform.python_implementation() == 'PyPy' else
+                     operator.methodcaller('getbuffer'))

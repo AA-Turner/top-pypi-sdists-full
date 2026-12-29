@@ -6,13 +6,13 @@ import sys
 
 import pytest
 
-from shipmill.cli import main
-from shipmill.config import CONFIG_PATH
-from shipmill.doctor import DOWNSTREAM_CALLER
-from shipmill.errors import ReleaseError
-from shipmill.init import downstream_caller_text, init_downstream
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.release.caller import DOWNSTREAM_CALLER
+from shipmill.policy.callers import downstream_caller_text
+from shipmill.policy.table import CONFIG_PATH
 
 from .conftest import POLICY, Repo
+from .connecting import init_downstream, main
 
 SECTION = (
     "\n[downstream]\napp_id = 123456\n\n[downstream.consumer-app]\n"
@@ -87,7 +87,7 @@ def test_s032_21_actionlint_accepts_the_written_caller(repo: Repo) -> None:
 def test_s032_3_init_downstream_refuses_an_existing_caller_without_force(repo: Repo) -> None:
     _with_downstream(repo)
     repo.write(str(DOWNSTREAM_CALLER), "name: mine\n")
-    with pytest.raises(ReleaseError, match="downstream.yml exists; pass --force to overwrite"):
+    with pytest.raises(ShipmillError, match="downstream.yml exists; pass --force to overwrite"):
         init_downstream(repo.root, force=False)
     assert repo.read(str(DOWNSTREAM_CALLER)) == "name: mine\n"
     init_downstream(repo.root, force=True)
@@ -98,13 +98,13 @@ def test_s032_3_init_downstream_exits_2_when_the_policy_has_no_downstream(repo: 
     argv = [sys.executable, "-m", "shipmill", "--repo", str(repo.root), "init", "--downstream"]
     out = subprocess.run(argv, capture_output=True, text=True, check=False)
     assert out.returncode == 2
-    assert "has no [downstream] section" in out.stderr
+    assert "has no [downstream] section" in out.stdout
     assert _changed(repo) == []
 
 
 @pytest.mark.parametrize("flags", [["--caller"], ["--operate"], ["--no-fragments"], ["--runs-on", "self-hosted"]])
 def test_s032_3_init_downstream_refuses_the_flags_of_other_files(repo: Repo, flags: list[str]) -> None:
     _with_downstream(repo)
-    with pytest.raises(ReleaseError, match=f"--downstream writes only .*; drop {flags[0]}"):
+    with pytest.raises(ShipmillError, match=f"--downstream writes only .*; drop {flags[0]}"):
         main(["--repo", str(repo.root), "init", "--downstream", *flags])
     assert _changed(repo) == []

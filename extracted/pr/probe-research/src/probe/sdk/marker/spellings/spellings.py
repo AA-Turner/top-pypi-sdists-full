@@ -104,6 +104,7 @@ _SPELLINGS = {
     'run token': {'word': '--run', 'fewest': 1, 'most': 1, 'flags': ['--json', '--revoke-all', '--show']},
     'run upstream': {'word': '--run', 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'samples capture': {'word': '--run', 'fewest': 1, 'most': 1, 'flags': ['--json']},
+    'samples dataset-scores': {'word': '--run', 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'samples export': {'word': '--run', 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'samples failures': {'word': '--run', 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'samples list': {'word': '--run', 'options': {'--query': '--grep'}, 'fewest': 1, 'most': 1, 'flags': ['--json']},

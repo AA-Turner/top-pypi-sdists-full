@@ -43,6 +43,9 @@ class SpacingIndicator(Indicator):
         # Get F dimensions
         n_points, n_obj = F.shape
 
+        if n_points < 2:
+            return 0.0
+
         # knn
         D = squareform(pdist(F, metric="cityblock"))
         d = np.partition(D, 1, axis=1)[:, 1]

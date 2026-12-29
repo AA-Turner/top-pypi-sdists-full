@@ -7,12 +7,14 @@ import datetime as dt
 
 import pytest
 
-from shipmill.cli import main
-from shipmill.errors import ReleaseError
-from shipmill.github import DeploymentState
-from shipmill.operate import PUSH_RELEASE, STATUS_PREFIX, approve, summary
+from shipmill.commands import operate as operate_command
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.release.deployment import STATUS_PREFIX, DeploymentState
+from shipmill.ops.operate_approve import PUSH_RELEASE, approve
+from shipmill.reconcile.operate_pass import summary
 
 from .conftest import POLICY, T0, Repo
+from .moved_commands import command
 from .test_operate import FakeHttp, minutes, run, tag
 
 S = DeploymentState
@@ -83,15 +85,16 @@ def test_s125_10_nothing_is_promoted_to_a_push_environment_or_caught_up(pushed: 
     found = run(repo, http, minutes(120))["production"]
     assert PUSH_RELEASE in found.action
     assert repo.github.dispatched == [] and repo.github.issues == {}
-    with pytest.raises(ReleaseError, match=f"production {PUSH_RELEASE}"):
+    with pytest.raises(ShipmillError, match=f"production {PUSH_RELEASE}"):
         approve(repo.policy, repo.github, "production", dry_run=False)
 
 
 def test_s125_10_cli_approve_on_a_push_environment_exits_2(pushed: tuple[Repo, FakeHttp]) -> None:
     repo, http = pushed
-    # a ReleaseError out of main is cli.run's exit 2, its message on stderr
-    with pytest.raises(ReleaseError, match=f"production {PUSH_RELEASE}"):
-        main(["--repo", str(repo.root), "operate", "--approve", "production"], repo.github, http)
+    argv = ["--repo", str(repo.root), "--approve", "production"]
+    done = command(operate_command, *argv, environ={}, hub=repo.github, http=http)
+    assert (done.code, done.out) == (2, "")
+    assert done.err.startswith(f"shipmill: production {PUSH_RELEASE}")
     assert repo.github.dispatched == [] and repo.github.issues == {}
 
 

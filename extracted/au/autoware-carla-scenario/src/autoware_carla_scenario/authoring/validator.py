@@ -60,6 +60,7 @@ from ..route.model import (
     parse_route_search,
     same_name,
 )
+from ..trajectory.vertex_text import route_tokens
 from ..trajectory.authoring import (
     parse_relative_vertices,
     parse_route_vertices,
@@ -75,6 +76,7 @@ from .field_bounds import bounds_text, within_bounds
 from .field_bounds import traffic_mean_bounds as _traffic_mean_bounds
 from .hydra_config import MAP_EXCLUSION_REF, swept_slot, unused_map_paths
 from .package_names import framework_name_problem, scenario_id_problem
+from .road_user_bounds import BOUND_PARAMETERS
 from .route_progress_checks import route_bound, route_progress_warning
 from ._builders_generated import (
     FAILURE_ONLY_CONDITIONS,
@@ -94,6 +96,7 @@ from .parameters import (
     expression_texts,
     has_expression,
     kind_choice_indices,
+    mask_placeholders,
     parameter_values,
     parse_expression,
     resolve_document,
@@ -3407,6 +3410,7 @@ def _check_document_sweep(
         parse_relation,
         parse_term,
     )
+    from ..route.model import KERB_OFFSET_KEY  # noqa: PLC0415
 
     sweep = document.sweep
     defaults = parameter_values(document)
@@ -3492,6 +3496,15 @@ def _check_document_sweep(
         sweep_reads |= set(term.keys)
         if undeclared(path, term.keys, f"Derived {name}"):
             ok = False
+    # The values a route match gives each of its cases, which a relation or
+    # a tag may read beside the parameters: measured on the map, so the
+    # points below, laid out without one, leave the relations that read
+    # them unjudged (the expansion judges them on each match's cases).
+    matched = (
+        {KERB_OFFSET_KEY}
+        if document.route is not None and document.route.kerb_offset
+        else set()
+    )
     relations: list[Relation] = []
     for index, text in enumerate(sweep.relations):
         path = f"sweep.relations[{index}]"
@@ -3501,9 +3514,10 @@ def _check_document_sweep(
             out.error(path, str(exc))
             ok = False
             continue
-        relations.append(relation)
-        sweep_reads |= set(relation.keys) - swept
-        if undeclared(path, relation.keys, "The relation"):
+        if not set(relation.keys) & matched:
+            relations.append(relation)
+        sweep_reads |= set(relation.keys) - swept - matched
+        if undeclared(path, set(relation.keys) - matched, "The relation"):
             ok = False
     for tag, text in sweep.tags.items():
         path = f"sweep.tags.{tag}"
@@ -3513,8 +3527,8 @@ def _check_document_sweep(
             out.error(path, str(exc))
             ok = False
             continue
-        sweep_reads |= set(relation.keys) - swept
-        if undeclared(path, relation.keys, f"Tag {tag!r}"):
+        sweep_reads |= set(relation.keys) - swept - matched
+        if undeclared(path, set(relation.keys) - matched, f"Tag {tag!r}"):
             ok = False
     if not ok:
         return [], sweep_reads
@@ -3648,6 +3662,8 @@ def _check_expressions(
             sound.append((path, value))
         else:
             bad.add(path)
+    # The driver reads its road users' bounds by name (:mod:`.road_user_bounds`).
+    used |= BOUND_PARAMETERS
     for index, parameter in enumerate(document.parameters):
         if parameter.name not in used:
             out.warn(
@@ -3924,19 +3940,87 @@ def _enabled_text(value: "bool | str") -> str:
     return value
 
 
+#: What a ``${...}`` in a route vertex's text is read as by
+#: :func:`_route_vertex_refs`: no blank or comma in it, so the expression
+#: splits no pair, and no entity id, so a ``ref`` that held one is known.
+_MASKED_EXPRESSION = "${}"
+
+
+def _text_row_pairs(number: int, line: str) -> Optional[dict[str, str]]:
+    """A route vertex's ``kind key=value ...`` text *line* as its pairs, each
+    ``${...}`` in it masked (:data:`_MASKED_EXPRESSION`); ``None`` for a line
+    that is no such pairs (reported against its field)."""
+    try:
+        _, pairs = route_tokens(number, mask_placeholders(line, _MASKED_EXPRESSION))
+    except ValueError:
+        return None
+    return dict(pairs)
+
+
+def _route_vertex_refs(value: Any) -> list[str]:
+    """The entities route vertices *value* name by ``ref=``, in order, each
+    once.
+
+    The document is checked as written, before its expressions are resolved
+    (#4411), so only each row's ``ref`` is read, never its numbers: an
+    expression in any other cell (``gap=${g}``, ``ds=${x * 2}``, which a
+    logical scenario sweeps) neither hides the row's ref nor those of the
+    other rows.  A row is text (``kind key=value ...``, one per line of a
+    text value, or an item of a list) or a mapping.  A ``ref`` that is
+    itself an expression names no one entity and is skipped, as are a row
+    or a value that is no route vertex (reported against its field)."""
+    rows: list[Any] = []
+    if isinstance(value, str):
+        for number, line in enumerate(value.splitlines(), start=1):
+            line = line.strip()
+            if line and not line.startswith("#"):
+                rows.append(_text_row_pairs(number, line))
+    elif isinstance(value, (list, tuple)):
+        for number, item in enumerate(value, start=1):
+            if isinstance(item, str):
+                rows.append(_text_row_pairs(number, item.strip()))
+            else:
+                rows.append(item)
+    found: list[str] = []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        ref = row.get("ref")
+        if ref is None or isinstance(ref, (bool, Mapping, list, tuple)):
+            continue
+        text = str(ref).strip()
+        if (
+            text.lower() in ("", "none", "null")
+            or _MASKED_EXPRESSION in text
+            or has_expression(text)
+        ):
+            continue
+        if text not in found:
+            found.append(text)
+    return found
+
+
 def _reference_sites(
     document: ScenarioDocument,
 ) -> "list[tuple[str, Optional[ActionNode], str, str]]":
     """Every place that names an action or an entity, as ``(path, owner,
     kind, id)``: *kind* ``"action"`` or ``"entity"``, *owner* the action
     whose trigger, waypoint condition or parameter it is (``None`` in an
-    assertion).  A condition is reported at its own node's path."""
+    assertion).  A condition is reported at its own node's path.  A route
+    vertex's ``ref=`` (the entity a ``gap`` is measured from, #4411) names an
+    entity too, in a card's ``route_trajectory`` field or a condition's."""
     found: list[tuple[str, Optional[ActionNode], str, str]] = []
 
     def walk(path: str, owner: Optional[ActionNode], node: ConditionNode) -> None:
         for kind in ("action", "entity"):
             for ref in condition_refs(node, kind):
                 found.append((path, owner, kind, ref))
+        condition_spec = get_condition_spec(node.type)
+        if condition_spec is not None:
+            for field_spec, holder in field_holders(condition_spec.fields, node.params):
+                if field_spec.kind == "route_trajectory":
+                    for ref in _route_vertex_refs(holder.get(field_spec.name)):
+                        found.append((path, owner, "entity", ref))
         for index, child in enumerate(node.children):
             walk(f"{path}.children[{index}]", owner, child)
 
@@ -3955,6 +4039,11 @@ def _reference_sites(
                             str(value),
                         )
                     )
+                elif field_spec.kind == "route_trajectory":
+                    for ref in _route_vertex_refs(value):
+                        found.append(
+                            (f"{path}.{field_spec.name}", action, "entity", ref)
+                        )
         if action.trigger is not None:
             walk(f"{path}.trigger", action, action.trigger)
         for gate_index, gate in enumerate(action.advance_conditions):
@@ -3966,7 +4055,16 @@ def _reference_sites(
     for verdict, nodes in document.assertions.by_verdict():
         for index, node in enumerate(nodes):
             walk(f"assertions.{verdict}[{index}]", None, node)
-    return found
+    # A condition naming an entity in a field and in its place's ref= is one
+    # site, warned of once.
+    seen: set[tuple[str, str, str]] = set()
+    unique: list[tuple[str, Optional[ActionNode], str, str]] = []
+    for site in found:
+        key = (site[0], site[2], site[3])
+        if key not in seen:
+            seen.add(key)
+            unique.append(site)
+    return unique
 
 
 def _switches(

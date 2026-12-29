@@ -67,7 +67,7 @@ AsyncDsssReceiverObj_init (AsyncDsssReceiverObject *self, PyObject *args,
                                              "refine_sequential",
                                              "refine_max_n_blocks",
                                              "carrier_freq_hz",
-                                             "lost_confirm_s",
+                                             "fade_hold_s",
                                              "reacquire",
                                              "code_only_s",
                                              "doppler_rate",
@@ -99,7 +99,7 @@ AsyncDsssReceiverObj_init (AsyncDsssReceiverObject *self, PyObject *args,
   PyObject          *refine_max_n_blocks_obj       = NULL;
   unsigned long long refine_max_n_blocks_raw       = 100000;
   double             carrier_freq_hz               = 0.0;
-  double             lost_confirm_s                = 0.0;
+  double             fade_hold_s                   = 0.0;
   int                reacquire_raw                 = false;
   double             code_only_s                   = 0.0;
   double             doppler_rate                  = 0.0;
@@ -112,7 +112,7 @@ AsyncDsssReceiverObj_init (AsyncDsssReceiverObject *self, PyObject *args,
           &refine_max_error_db, &refine_samples_per_symbol_obj,
           &refine_design_margin_db, &refine_n_fft_obj, &refine_zero_pad_obj,
           &refine_sequential_raw, &refine_max_n_blocks_obj, &carrier_freq_hz,
-          &lost_confirm_s, &reacquire_raw, &code_only_s, &doppler_rate,
+          &fade_hold_s, &reacquire_raw, &code_only_s, &doppler_rate,
           &refine_raw))
     return -1;
   if (segments_obj != NULL)
@@ -244,6 +244,7 @@ AsyncDsssReceiverObj_init (AsyncDsssReceiverObject *self, PyObject *args,
   size_t         refine_max_n_blocks = (size_t)refine_max_n_blocks_raw;
   bool           reacquire           = (int)reacquire_raw;
   bool           refine              = (int)refine_raw;
+  const char    *_why                = NULL;
   PyArrayObject *code_arr
       = jm_array_arg (code_obj, NPY_UINT8, NPY_ARRAY_C_CONTIGUOUS, "code");
   if (!code_arr)
@@ -251,42 +252,48 @@ AsyncDsssReceiverObj_init (AsyncDsssReceiverObject *self, PyObject *args,
       return -1;
     }
   size_t code_len = (size_t)PyArray_SIZE (code_arr);
-  self->handle    = dp_async_dsss_receiver_create (
+  self->handle    = dp_async_dsss_receiver_create_why (
       (const uint8_t *)PyArray_DATA (code_arr), code_len, chip_rate,
       symbol_rate, sample_rate, m, cn0_dbhz, pfa, pd, doppler_uncertainty,
       segments, sps, differential, refine_max_error_db,
       refine_samples_per_symbol, refine_design_margin_db, refine_n_fft,
       refine_zero_pad, refine_sequential, refine_max_n_blocks, carrier_freq_hz,
-      lost_confirm_s, reacquire, code_only_s, doppler_rate, refine);
+      fade_hold_s, reacquire, code_only_s, doppler_rate, refine, &_why);
   Py_DECREF (code_arr);
   if (!self->handle)
     {
-      PyErr_SetString (PyExc_ValueError,
-                       "AsyncDsssReceiver: refused: either the carrier lock "
-                       "cannot be sized at this cn0_dbhz (the design's "
-                       "update SNR, C/N0 x T, is too low for any count up to "
-                       "10^7 updates to reach Pd 0.99 against Pfa 1e-3): "
-                       "raise cn0_dbhz; or a parameter is invalid (need a "
-                       "code of at least 2 chips, a finite chip_rate > 0, a "
-                       "finite symbol_rate > 0 and <= chip_rate, sample_rate "
-                       ">= chip_rate, m in {2,4,8}, segments >= 1, sps >= 2, "
-                       "carrier_freq_hz 0 or finite and above sample_rate / "
-                       "2, lost_confirm_s >= 0 (and at least one input "
-                       "sample with reacquire), refine_samples_per_symbol >= "
-                       "1, refine_n_fft >= 1, refine_zero_pad >= 1, a symbol "
-                       "of at most 2^20 Dll partials, segments * chip_rate / "
-                       "(code_len * symbol_rate) <= 1048576; and for the "
-                       "searcher a finite cn0_dbhz whose update SNR over a "
-                       "code period is finite and positive with a carrier "
-                       "bandwidth the loop filter accepts, 0 < pfa < 1, 0 < "
-                       "pd < 1, a finite doppler_uncertainty >= 0; refine "
-                       "false needs a search at least 1 / bn code periods "
-                       "deep, bn the carrier loop's (about 101 / 135 at the "
-                       "415.1-B-1 floor); a symbol of at least a code "
-                       "period; with refine, a fine hand-over whose estimate "
-                       "is within DP_ASYNC_DSSS_RX_FINE_MAX_POINTS: another "
-                       "sample_rate or a larger refine_max_error_db gives it "
-                       "fewer sums a code period)");
+      if (_why)
+        PyErr_SetString (PyExc_ValueError, _why);
+      else
+        PyErr_SetString (PyExc_ValueError,
+                         "AsyncDsssReceiver: refused: either the carrier "
+                         "lock cannot be sized at this cn0_dbhz (the "
+                         "design's update SNR, C/N0 x T, is too low for "
+                         "any count up to 10^7 updates to reach Pd 0.99 "
+                         "against Pfa 1e-3): raise cn0_dbhz; or a "
+                         "parameter is invalid (need a code of at least 2 "
+                         "chips, a finite chip_rate > 0, a finite "
+                         "symbol_rate > 0 and <= chip_rate, sample_rate >= "
+                         "chip_rate, m = 2 (BPSK), segments >= 1, sps >= "
+                         "2, carrier_freq_hz 0 or finite and above "
+                         "sample_rate / 2, fade_hold_s >= 0 (and at least "
+                         "one input sample with reacquire), "
+                         "refine_samples_per_symbol >= 1, refine_n_fft >= "
+                         "1, refine_zero_pad >= 1, a symbol of at most "
+                         "2^20 Dll partials, segments * chip_rate / "
+                         "(code_len * symbol_rate) <= 1048576; and for the "
+                         "searcher a finite cn0_dbhz whose update SNR over "
+                         "a code period is finite and positive with a "
+                         "carrier bandwidth the loop filter accepts, 0 < "
+                         "pfa < 1, 0 < pd < 1, a finite "
+                         "doppler_uncertainty >= 0; refine false needs a "
+                         "search at least 1 / bn code periods deep, bn the "
+                         "carrier loop's (about 101 / 135 at the 415.1-B-1 "
+                         "floor); a symbol of at least a code period; with "
+                         "refine, a fine hand-over whose estimate is "
+                         "within DP_ASYNC_DSSS_RX_FINE_MAX_POINTS: another "
+                         "sample_rate or a larger refine_max_error_db "
+                         "gives it fewer sums a code period)");
       return -1;
     }
   return 0;
@@ -551,11 +558,10 @@ AsyncDsssReceiverObj_seed (AsyncDsssReceiverObject *self, PyObject *args,
 
 static PyStructSequence_Field AsyncDsssReceiverObj_status_fields[] = {
   { "state", "DP_ASYNC_DSSS_RX_SEARCHING .. _LOST -- where it is." },
-  { "doppler_hz", "Where the emitter is NOW: the whole carrier estimate, Hz "
-                  "-- loop 1's plus what loop 2 has taken up beyond it (the "
-                  "seed while refining, 0 while searching, frozen where it "
-                  "was when lost). Only as good as `locked`: with the carrier "
-                  "unlocked, loop 1 free-runs and this wanders." },
+  { "doppler_hz", "Where the emitter is NOW: the carrier loop's estimate, Hz "
+                  "(the seed while refining, 0 while searching, frozen where "
+                  "it was when lost). Only as good as `locked`: with the "
+                  "carrier unlocked, the loop free-runs and this wanders." },
   { "chip_phase",
     "Code phase, chips, at the sample after the last one fed: the live Dll's, "
     "carried over the partial period the chain holds; while refining, the "
@@ -576,11 +582,12 @@ static PyStructSequence_Field AsyncDsssReceiverObj_status_fields[] = {
   { "symbol_locked", "The symbol detector alone, on `lock_metric`: what the "
                      "release and the coast act on, with `code_locked`." },
   { "carrier_locked",
-    "The pre-despread carrier loop's lock detector (loop 1, the NDA tracker), "
+    "The pre-despread carrier loop's lock detector (the NDA tracker), "
     "dp_carrier_nda_get_locked(). 0 in a coast, where it gets no new look." },
   { "demod_carrier_locked",
-    "The demodulator's (loop 2's) carrier lock detector, "
-    "dp_mpsk_receiver_get_locked(); 0 with no demodulator built." },
+    "The demodulator's carrier lock detector: the symbol lock by another "
+    "name, its own carrier loop being off, dp_mpsk_receiver_get_locked(); 0 "
+    "with no demodulator built." },
   { "sync_locked",
     "The demodulator's timing (sync) lock detector, "
     "dp_mpsk_receiver_get_sync_locked(), once the loop's rate has settled too "
@@ -615,14 +622,18 @@ static PyStructSequence_Field AsyncDsssReceiverObj_status_fields[] = {
   { "carrier_lock_n_noncoh",
     "The carrier lock's non-coherent count, the updates one decision sums "
     "(dp_async_dsss_receiver_get_carrier_lock_n_noncoh()): fixed at create." },
+  { "polarity_known", "The symbols' sign is known, so they are not inverted: "
+                      "dp_async_dsss_receiver_get_polarity_known(). `locked` "
+                      "does not wait for it. Always 0 with the reference off "
+                      "(dp_async_dsss_receiver_configure_reference())." },
   { NULL, NULL },
 };
 static PyStructSequence_Desc AsyncDsssReceiverObj_status_desc
     = { "doppler.dsss.ReceiverStatus",
         "AsyncDsssReceiver's status record: state (0 searching, 1 refining, 2 "
-        "tracking, 4 lost), the live estimates, the five lock flags, and the "
-        "two clocks in input samples.",
-        AsyncDsssReceiverObj_status_fields, 19 };
+        "tracking, 4 lost), the live estimates, the five lock flags, the two "
+        "clocks in input samples, and whether the symbols' sign is known.",
+        AsyncDsssReceiverObj_status_fields, 20 };
 static PyTypeObject *AsyncDsssReceiverObj_status_type = NULL;
 
 static PyObject *
@@ -680,6 +691,8 @@ AsyncDsssReceiverObj_status (AsyncDsssReceiverObject *self,
       _o, 18,
       PyLong_FromUnsignedLongLong (
           (unsigned long long)_r.carrier_lock_n_noncoh));
+  PyStructSequence_SET_ITEM (_o, 19,
+                             PyLong_FromLong ((long)_r.polarity_known));
   return _o;
 }
 
@@ -1575,30 +1588,6 @@ AsyncDsssReceiver_getprop_lock (AsyncDsssReceiverObject *self,
   return PyFloat_FromDouble (dp_async_dsss_receiver_get_lock (self->handle));
 }
 static PyObject *
-AsyncDsssReceiver_getprop_norm_freq (AsyncDsssReceiverObject *self,
-                                     void *Py_UNUSED (closure))
-{
-  if (!self->handle)
-    {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
-      return NULL;
-    }
-  return PyFloat_FromDouble (
-      dp_async_dsss_receiver_get_norm_freq (self->handle));
-}
-static PyObject *
-AsyncDsssReceiver_getprop_nco_freq (AsyncDsssReceiverObject *self,
-                                    void *Py_UNUSED (closure))
-{
-  if (!self->handle)
-    {
-      PyErr_SetString (PyExc_RuntimeError, "destroyed");
-      return NULL;
-    }
-  return PyFloat_FromDouble (
-      dp_async_dsss_receiver_get_nco_freq (self->handle));
-}
-static PyObject *
 AsyncDsssReceiver_getprop_locked (AsyncDsssReceiverObject *self,
                                   void                    *Py_UNUSED (closure))
 {
@@ -1730,8 +1719,8 @@ static PyGetSetDef AsyncDsssReceiver_getset[] = {
     "dp_async_dsss_receiver_configure_reference() took, 0 when off.\n",
     NULL },
   { "polarity_known", (getter)AsyncDsssReceiver_getprop_polarity_known, NULL,
-    "Whether the code-only reference has found its window, so the outputs are "
-    "polarity-corrected.\n",
+    "Whether the sign of the outputs is known: a code-only window has been "
+    "read since the symbol lock came up.\n",
     NULL },
   { "polarity", (getter)AsyncDsssReceiver_getprop_polarity, NULL,
     "The polarity the outputs are flipped by: +1, or -1 when the window "
@@ -1769,11 +1758,11 @@ static PyGetSetDef AsyncDsssReceiver_getset[] = {
     NULL },
   { "lost", (getter)AsyncDsssReceiver_getprop_lost, NULL,
     "1 once the release rule has fired: both lock flags were down, "
-    "continuously, for longer than `lost_confirm_s` while tracking -- an "
-    "emitter that left, or a seed that never locked. The loops have stopped "
-    "and samples are consumed and discarded; the holder releases the "
-    "assignment and calls reset(). 0 in every other state, and always 0 with "
-    "`lost_confirm_s = 0`.\n",
+    "continuously, for longer than `fade_hold_s` while tracking -- an emitter "
+    "that left, or a seed that never locked. The loops have stopped and "
+    "samples are consumed and discarded; the holder releases the assignment "
+    "and calls reset(). 0 in every other state, and always 0 with "
+    "`fade_hold_s = 0`.\n",
     NULL },
   { "doppler_hz", (getter)AsyncDsssReceiver_getprop_doppler_hz, NULL,
     "The HAND-OVER's Doppler, Hz: what the live chain was built from, frozen "
@@ -1811,17 +1800,6 @@ static PyGetSetDef AsyncDsssReceiver_getset[] = {
     "with: the EMA of its M-th-power lock signal, near 1 when locked and near "
     "0 on noise.\n",
     NULL },
-  { "norm_freq", (getter)AsyncDsssReceiver_getprop_norm_freq, NULL,
-    "The post-despread carrier the MpskReceiver tracks: its centre plus its "
-    "loop's integrator, cycles/sample at its input rate (`sps * "
-    "symbol_rate`). Lags a Doppler ramp by the Type-II ramp error.\n",
-    NULL },
-  { "nco_freq", (getter)AsyncDsssReceiver_getprop_nco_freq, NULL,
-    "The MpskReceiver's carrier NCO command, its loop filter's whole output, "
-    "cycles/sample at its input rate (`sps * symbol_rate`). Its mean tracks a "
-    "Doppler ramp with no lag (unlike get_norm_freq()); its variance is the "
-    "carrier loop's stress.\n",
-    NULL },
   { "locked", (getter)AsyncDsssReceiver_getprop_locked, NULL,
     "A guide to the reliability of the delivered symbols: tracking, with all "
     "five lock flags up (code, carrier, demodulator carrier, symbol, and "
@@ -1846,18 +1824,19 @@ static PyGetSetDef AsyncDsssReceiver_getset[] = {
     NULL },
   { "car_last_error", (getter)AsyncDsssReceiver_getprop_car_last_error, NULL,
     "The pre-despread carrier loop's last phase error (rad): the residual "
-    "carrier phase LOOP 1 (which de-rotates before the Dll) is not nulling, "
+    "carrier phase the loop (which de-rotates before the Dll) is not nulling, "
     "as its loop filter takes it -- carrier_nda's discriminator divided by "
     "its slope (dp_carrier_nda_loop_error()), so radians near lock. The "
     "\".car.e\" probe is the raw discriminator, twice this.\n",
     NULL },
   { "car_nco_freq", (getter)AsyncDsssReceiver_getprop_car_nco_freq, NULL,
-    "LOOP 1 (the pre-despread carrier loop) output = NCO frequency command, "
+    "The pre-despread carrier loop's output = NCO frequency command, "
     "cycles/sample of the front-end (chip_rate*spc) rate.\n",
     NULL },
   { "mpsk_last_error", (getter)AsyncDsssReceiver_getprop_mpsk_last_error, NULL,
-    "MpskReceiver carrier phase discriminator (rad): the residual carrier "
-    "phase LOOP 2 (post-despread) is not nulling.\n",
+    "The demodulator's carrier phase discriminator (rad): the phase left on "
+    "the last symbol, which the pre-despread loop did not remove. No loop "
+    "acts on it.\n",
     NULL },
   { "code_locked", (getter)AsyncDsssReceiver_getprop_code_locked, NULL,
     "Binary code-lock flag from the live tracking Dll's own verify-counted "
@@ -1865,7 +1844,7 @@ static PyGetSetDef AsyncDsssReceiver_getset[] = {
     "lock, de-chattered by up/down hysteresis.\n",
     NULL },
   { "settle_time", (getter)AsyncDsssReceiver_getprop_settle_time, NULL,
-    "Symbols a track emits before its demodulator has settled: where a "
+    "Symbols a track emits before its loops have settled: where a "
     "steady-state measurement of a track's symbols may start.\n",
     NULL },
   { NULL, NULL, NULL, NULL, NULL }
@@ -1954,16 +1933,17 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     "frames of any length with no seam. Lost (after the release rule fires)\n"
     "consumes the samples and emit nothing, so the feeding loop is the same\n"
     "in every state; while tracking, the release clock runs on the two lock\n"
-    "flags after every call, or on the symbol lock flag alone with\n"
-    "`reacquire` (see `lost_confirm_s`). Tracking emits symbols whether or\n"
-    "not they are data: a noise false alarm can reach tracking and emit\n"
-    "until the release rule lets it go -- or, at the default lost_confirm_s\n"
-    "of 0, until reset() -- and symbol lock (`symbol_locked`) is what says\n"
-    "the symbols are a signal's, so read it rather than the count (#2439).\n"
-    "Under the specification's coupled offset + 500 Hz/s Doppler ramp the\n"
-    "pre-despread carrier loop removes the full carrier dynamics before the\n"
-    "code loop, so the recovered constellation lands cleanly on the BPSK\n"
-    "real axis.\n"
+    "flags after every code period, or on the symbol lock flag alone with\n"
+    "`reacquire` (see `fade_hold_s`). A release inside a call hands the rest\n"
+    "of the call to the search, so nothing depends on how the input is cut\n"
+    "into calls. Tracking emits symbols whether or not they are data: a\n"
+    "noise false alarm can reach tracking and emit until the release rule\n"
+    "lets it go -- or, at the default fade_hold_s of 0, until reset() -- and\n"
+    "symbol lock (`symbol_locked`) is what says the symbols are a signal's,\n"
+    "so read it rather than the count (#2439). Under the specification's\n"
+    "coupled offset + 500 Hz/s Doppler ramp the pre-despread carrier loop\n"
+    "removes the full carrier dynamics before the code loop, so the\n"
+    "recovered constellation lands cleanly on the BPSK real axis.\n"
     "\n"
     "Parameters\n"
     "----------\n"
@@ -2045,18 +2025,22 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     "  input;\n"
     "- a hand-over restarts the Dll and the RateConverter with fresh phases,\n"
     "  one more close and one more output: `ceil(segments x ratio) + 1`. A\n"
-    "  call holds at most one: the release clock runs once a call, at its\n"
-    "  end, and the call returns after it, so no call can release, search,\n"
-    "  refine and hand over again.\n"
+    "  call holds at most `N` of them: one, and with `reacquire` one more\n"
+    "  for every `fade_hold_s` the call is long, since a signal handed over\n"
+    "  inside the call is let go only past that.\n"
     "\n"
     "So `P(x_len) = ceil(ratio x dp_dll_steps_max_out(dll, x_len + H)) + 1 +\n"
-    "ceil(segments x ratio) + 1`. It is 0 in a state that cannot reach the\n"
-    "chain within a call: a search-only receiver\n"
+    "N x (ceil(segments x ratio) + 1)`. It is 0 in a state that cannot reach\n"
+    "the chain within a call: a search-only receiver\n"
     "(dp_async_dsss_receiver_set_search_only()) reports its hits and never\n"
     "seeds, a pooled receiver waits idle for a seed given between calls, and\n"
     "lost leaves only through reset(); so such a receiver consumes into any\n"
     "out, 0 included. A Debug build holds the bound to the chain: a call\n"
     "that produces more than it aborts (#2469).\n"
+    "\n"
+    "So it grows with the call: with its samples, and with `reacquire` by\n"
+    "one hand-over's few symbols for each `fade_hold_s`. Ask again before a\n"
+    "longer call; the answer for one length holds for every shorter one.\n"
     "\n"
     "Parameters\n"
     "----------\n"
@@ -2160,7 +2144,7 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     "code_rate, cn0_dbhz_est, code_locked, locked, symbol_locked, "
     "carrier_locked, demod_carrier_locked, sync_locked, lock_metric, "
     "lock_threshold, car_last_error, mpsk_last_error, state_samples, "
-    "both_down_samples, refused_hits, carrier_lock_n_noncoh)\n"
+    "both_down_samples, refused_hits, carrier_lock_n_noncoh, polarity_known)\n"
     "\n"
     "Read the status record, by value: the state; where the emitter is\n"
     "now (the live carrier), its chip phase, code rate and C/N0; the five\n"
@@ -2324,9 +2308,10 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     "the summed real parts over that same span, and the receiver's outputs\n"
     "from there on are multiplied by it. The window is data bit 0, which the\n"
     "library's 1 - 2b map reads +1, so a window that sums negative is an\n"
-    "inverted lock. It is recomputed at every detection and held in between,\n"
-    "so `polarity_known` is false, and outputs unflipped, until the first\n"
-    "window is found.\n"
+    "inverted lock. It is recomputed at every detection and held in between.\n"
+    "Until the first one the outputs are unflipped. Losing the symbol lock\n"
+    "starts the search for a window over\n"
+    "(dp_async_dsss_receiver_get_polarity_known()).\n"
     "\n"
     "A decision is one output of the receiver, which emits one output per\n"
     "symbol.\n"
@@ -2447,9 +2432,8 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     "other. While searching/refining it re-pins the grid used to build the\n"
     "next tracking chain; once tracking it rebuilds `dll`/`rc`/`rx` in\n"
     "place, allocating every replacement before adopting it, and re-seeds\n"
-    "the rebuilt chain from the whole carrier -- loop 1 plus loop 2's\n"
-    "integrator, the sum status() reports -- so a retune keeps the signal it\n"
-    "was tracking.\n"
+    "the rebuilt chain from the carrier status() reports, so a retune keeps\n"
+    "the signal it was tracking.\n"
     "\n"
     "The new grid is checked as create() checked the first, before anything\n"
     "is rebuilt, and refused with the receiver left on its prior grid: the\n"
@@ -2518,13 +2502,22 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     "Attach (or detach) a telemetry context across the receiver's loops,\n"
     "and register the receiver's own lifecycle and symbol-lock decision.\n"
     "\n"
-    "The receiver reports under the prefix, once per steps() call that\n"
-    "carries samples, after the call, so on the time axis at the stamp the\n"
-    "caller set for that block (dp_tlm_set_now()):\n"
+    "A record's sample is the input sample on which what it reports\n"
+    "happened, whatever blocks the input came in; dp_tlm_set_now() gives a\n"
+    "block's first sample its number. What is reported once a call is only\n"
+    "the AGC of the demodulator, \".demod.agc.*\", on the call's first "
+    "sample.\n"
     "\n"
-    "- \"<prefix>.state\" -- where the call left the receiver, the\n"
-    "  DP_ASYNC_DSSS_RX_* value: 0 searching, 1 refining, 2 tracking, 3 idle\n"
-    "  (a pooled receiver holding nothing), 4 lost (status().state);\n"
+    "The receiver's status, under the prefix, once a code period of its\n"
+    "nominal length, counted from its first sample, and again at each change\n"
+    "of state, on the last sample before it. While it searches, a period is\n"
+    "reported once no hit can reach back to it, so up to a push or two after\n"
+    "its samples went in, and with its own sample all the same:\n"
+    "\n"
+    "- \"<prefix>.state\" -- the state on that sample, the "
+    "DP_ASYNC_DSSS_RX_*\n"
+    "  value: 0 searching, 1 refining, 2 tracking, 3 idle (a pooled receiver\n"
+    "  holding nothing), 4 lost (status().state);\n"
     "- \"<prefix>.handover_hz\" -- the Doppler the chain was built from, Hz\n"
     "  (dp_async_dsss_receiver_get_doppler_hz()): 0 before a seed, the\n"
     "  seed's while refining, the refined value from the hand-over on, and 0\n"
@@ -2550,64 +2543,64 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     "in,\n"
     "  0 to 1, while searching: it falls back when a dwell is decided, which\n"
     "  is when the \".acq\" records come;\n"
-    "- \"<prefix>.cn0\" -- the seed's C/N0 estimate, dB-Hz\n"
-    "  (status().cn0_dbhz_est): constant over a tenure, since the receiver\n"
-    "  keeps no running estimate while tracking;\n"
-    "- \"<prefix>.phase.car\" -- the pre-despread carrier NCO's phase at the\n"
-    "  call's FIRST sample, cycles in [0, 1)\n"
-    "  (dp_carrier_nda_get_nco_phase_ahead() past the samples the chain\n"
-    "  still carries), exact: the loop steers only at a period's end. The\n"
-    "  phase of the tracking chain; while searching or refining it is the\n"
-    "  placeholder chain's, and \".state\" says which;\n"
-    "- \"<prefix>.phase.code\" -- the code NCO's prompt phase at the call's\n"
-    "  first sample, chips (dp_dll_get_code_phase_ahead()), exact to within\n"
-    "  a code-loop update inside the carried samples. It is the code NCO's\n"
-    "  word, the START of a sample's dwell; the Dll takes its prompt at the\n"
-    "  dwell's CENTRE, half an increment later (dp_dll_tap_base(),\n"
-    "  dp_nco_dwell_center(): the zero-order-hold rule). So a prompt on the\n"
-    "  continuous code phase reads here half a sample BEFORE it (0.5\n"
-    "  chip_rate / fs chips), with no correlation lost -- measured in the\n"
-    "  pull-in captures, -0.186 chip at 2.69 samples a chip (0.500 sample)\n"
-    "  and -0.148 at 3.42 (0.505).\n"
+    "- \"<prefix>.cn0\" -- the C/N0 while tracking, dB-Hz, once per decision\n"
+    "  of the code lock, on the sample that closed the code period it was\n"
+    "  made in. It is \"<prefix>.code.lock\" in dB-Hz and not a second\n"
+    "  reading: the two rise and fall together. dp_dll_get_sample_snr() is\n"
+    "  the ratio, with its spread, and dp_det_snr_to_cn0() puts it over the\n"
+    "  sample rate. It is the signal as despread, so it goes down with a\n"
+    "  fade and through a coast; an estimate of 1 Hz or less, which noise\n"
+    "  alone gives about half the time, reads 0. The seed's own estimate is\n"
+    "  in status().cn0_dbhz_est;\n"
+    "- \"<prefix>.phase.car\" -- the pre-despread carrier NCO's phase on the\n"
+    "  record's sample, cycles in [0, 1), exact: the loop steers only at a\n"
+    "  period's end. Only while tracking;\n"
+    "- \"<prefix>.phase.code\" -- the code NCO's prompt phase on the "
+    "record's\n"
+    "  sample, chips, exact to within a code-loop update inside the period.\n"
+    "  Only while tracking. It is the code NCO's word, the START of a\n"
+    "  sample's dwell; the Dll takes its prompt at the dwell's CENTRE, half\n"
+    "  an increment later (dp_dll_tap_base(), dp_nco_dwell_center(): the\n"
+    "  zero-order-hold rule). So a prompt on the continuous code phase reads\n"
+    "  here half a sample BEFORE it (0.5 chip_rate / fs chips), with no\n"
+    "  correlation lost -- measured in the pull-in captures, -0.186 chip at\n"
+    "  2.69 samples a chip (0.500 sample) and -0.148 at 3.42 (0.505).\n"
     "\n"
-    "The two phases are stamped at the call's first sample, which is the\n"
-    "stamp the caller set (dp_tlm_set_now()) for this block, so a caller who\n"
-    "knows the transmitted carrier and code phase at that sample subtracts\n"
-    "them for the loops' true errors -- the stress the discriminator outputs\n"
-    "\".car.e\" and \".code.e\" only estimate.\n"
-    "\n"
-    "Feed blocks of about a code period, as the examples do, and these read\n"
-    "as a time series of the lifecycle: when the search hit, how long the\n"
-    "refine took, what it handed over, when the release came.\n"
+    "A caller who knows the transmitted carrier and code phase on that\n"
+    "sample subtracts the two phases for the loops' true errors -- the\n"
+    "stress the discriminator outputs \".car.e\" and \".code.e\" only "
+    "estimate.\n"
     "\n"
     "The axis every stage shares is the code epoch:\n"
     "\n"
-    "- \"<prefix>.epoch.n\" and \"<prefix>.epoch.t\" -- one pair for each "
-    "code\n"
-    "period, from the first sample after the attach: its number, and where\n"
-    "it closed. The time is on the input clock as \".sym.t\"'s is, the\n"
-    "record's stamp plus the value, in samples. While the receiver searches\n"
-    "the count runs on the nominal period; while it refines or tracks each\n"
-    "close is where the running despreader's code NCO wrapped, so the number\n"
-    "follows the emitter's code, Doppler and all. A number is the distance\n"
-    "from the last placed close in nominal periods, not one more than the\n"
-    "last: where a despreader starts, at a seed and at a hand-over, it can\n"
-    "skip one, and at a hand-over repeat one. A close that cannot be placed\n"
-    "(the hand-over moved the code across its wrap) takes the next number\n"
-    "and reads NaN in \".epoch.t\". The count starts over at an attach, a\n"
-    "reset() and a set_state(), and is not in the blob. A record is a float,\n"
-    "so the number is exact to 2^24, over an hour at 4,000 epochs a second.\n"
+    "- \"<prefix>.epoch.n\" -- the number of each code period, from the "
+    "first\n"
+    "sample after the attach, on the sample that closed it. While the\n"
+    "receiver searches the count runs on the nominal period; while it\n"
+    "refines or tracks each close is where the running despreader's code NCO\n"
+    "wrapped, so the number follows the emitter's code, Doppler and all. A\n"
+    "number is the distance from the last placed close in nominal periods,\n"
+    "not one more than the last: where a despreader starts, at a seed and at\n"
+    "a hand-over, it can skip one, and at a hand-over repeat one. A close\n"
+    "that cannot be placed (the hand-over moved the code across its wrap)\n"
+    "takes the next number. The count starts over at an attach, a reset()\n"
+    "and a set_state(), and is not in the blob. A record is a float, so the\n"
+    "number is exact to 2^24, over an hour at 4,000 epochs a second.\n"
     "\n"
-    "**Which epoch a record belongs to.** With decim 1 the epoch's pair\n"
-    "comes last in its group: every record of the code loop, the carrier\n"
-    "loop, the refine's sums and the loop control since the last pair\n"
-    "belongs to this one. A period that closes two epochs, as the code clock\n"
-    "slides past the receiver's own period, reports both pairs at its end:\n"
-    "the j-th record of \".code.*\" belongs to the j-th of them, and what is\n"
-    "reported once a period, the carrier's update, to the later. Two kinds\n"
-    "of record are placed by time and not by their group: the demodulator's\n"
-    "symbols, by \".sym.t\", and everything reported once a call or once a\n"
-    "dwell, by its stamp.\n"
+    "Every other record is the same with and without a set_state() in\n"
+    "between, when the telemetry is attached before it, but for one: a\n"
+    "reset(), a pool's included, or a seed() of the caller's own is not told\n"
+    "when the state was taken before the next sample. The next code period's\n"
+    "status has the new state, and \".polarity_known\" goes without its 0. A\n"
+    "seed a pool gave is told, but not the reset() it may have given the\n"
+    "same receiver just before.\n"
+    "\n"
+    "A record belongs to the first epoch that closes on its sample or later.\n"
+    "The code loop's are on the sample that closes one; a symbol,\n"
+    "asynchronous to the code, is on the sample of the partial sum it came\n"
+    "out with. That is when the receiver finished it, on the grid of its\n"
+    "partials, each a code period / `segments` long, and not the sample it\n"
+    "was sent on: it was sent earlier, by the filters' delay.\n"
     "\n"
     "While the receiver refines, once a sum and in order:\n"
     "\n"
@@ -2635,22 +2628,23 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     "  nothing is measured, and only \".freq\" and \".locked\" are reported,\n"
     "  once a code period, each the value held;\n"
     "- \"<prefix>.code\" -- the code loop (dp_dll_set_telemetry(): \".e\",\n"
-    "  \".rate\", \".lock\", \".locked\", \".nco\", and the lock statistic's "
-    "two\n"
-    "  terms \".prompt_amp\" and \".offset_pwr\"), once per code period "
-    "(with\n"
-    "  the symbol aid on, the last steer held);\n"
+    "  \".rate\", \".lock\", \".locked\", \".nco\", the lock statistic's two "
+    "terms\n"
+    "  \".prompt_amp\" and \".offset_pwr\", and the correlation beside the\n"
+    "  prompt, \".early\" and \".late\"), once per code period (with the "
+    "symbol\n"
+    "  aid on, the last steer held);\n"
     "- \"<prefix>.code.steer\" -- the code loop's filter at each steer of "
     "the\n"
     "  symbol aid (dp_dll_set_steer_telemetry(): \".e\", \".prop\", "
     "\".integ\",\n"
     "  \".ctrl\", \".aid\"), the loop's own cadence;\n"
     "- \"<prefix>.demod\" -- the symbol-domain demodulator\n"
-    "  (dp_mpsk_receiver_set_telemetry(): its lock, its carrier and timing\n"
-    "  loops, the symbols, its AGC), once per recovered symbol (the AGC's\n"
-    "  pair once per gain update), and the timing loop's two filter terms\n"
-    "  beside them, \".demod.sync.prop\" and \".demod.sync.integ\"\n"
-    "  (dp_ratesync_loop_set_filter_telemetry());\n"
+    "  (dp_mpsk_receiver_set_telemetry(): its lock, the symbols' phase error\n"
+    "  \".demod.car.e\" and its flag \".demod.car.locked\", its timing loop, "
+    "the\n"
+    "  symbols, its AGC), once per recovered symbol (the AGC's pair once per\n"
+    "  gain update);\n"
     "- \"<prefix>.acq\" -- the acquisition engine\n"
     "  (dp_correlator_set_telemetry()), once per decided dwell;\n"
     "- \"<prefix>.rc\" -- the rate converter between the code loop and the\n"
@@ -2665,23 +2659,16 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     "  \"<prefix>.sym.den\", the two sums of the block now filling (0 at a\n"
     "  block's end, when their ratio becomes \".sym.lock\"), on the same\n"
     "  symbols;\n"
-    "- \"<prefix>.sym.t\" -- where each emitted symbol's strobe sits on the\n"
-    "  INPUT clock, once per emitted symbol beside \".sym.lock\": the "
-    "record's\n"
-    "  stamp is the call's first sample (as every once-a-call probe here),\n"
-    "  and the value the samples past it, so the time is `n + value` and\n"
-    "  reads negative by the chain's delay. It names the symbol's CONTENT --\n"
-    "  an I&D symbol's centre -- through the demodulator's strobe, the rate\n"
-    "  converter's group delay and the code loop's partials placed between\n"
-    "  its NCO's wraps, so it follows everything the code and timing loops\n"
-    "  steer. On a noiseless scene it is on the sent symbols to under 0.002\n"
-    "  symbol rms and its mean to one input sample\n"
-    "  (test_async_dsss_receiver_core.c, `_test_sym_t_on_the_truth`).\n"
-    "  Read-only: the symbols and every other record are the same attached\n"
-    "  or not. Not in the blob: after dp_async_dsss_receiver_set_state() it\n"
-    "  reads NaN until the next seed restarts the chain, as does a symbol\n"
-    "  from the first code period after a start, before the code NCO has\n"
-    "  wrapped twice to place its partials between;\n"
+    "- \"<prefix>.despread.i\" and \".despread.q\" -- the despread signal "
+    "while\n"
+    "  tracking, after the carrier is taken off and before the demodulator,\n"
+    "  in units of the code loop's running output level: the sums a code\n"
+    "  period that \".ref_fine.i\" and \".q\" are while refining, each the "
+    "mean\n"
+    "  of an equal share of the loop's segments and on the sample that\n"
+    "  closed it; a segment each where the refine makes no such sums. A\n"
+    "  phase jump turns them, a residual carrier spins them, and data flips\n"
+    "  their sign. They go on through a coast;\n"
     "- \"<prefix>.ref\" -- CarrierAcquisition's\n"
     "  (dp_carrier_acq_set_telemetry(): \".stat\", \".thr\", \".hz\", "
     "\".n\",\n"
@@ -2689,13 +2676,12 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     "a\n"
     "  receiver whose refine runs it, the fine estimate off.\n"
     "- \"<prefix>.state\", \"<prefix>.handover_hz\", \"<prefix>.refused\",\n"
-    "  \"<prefix>.ho_src\", \"<prefix>.cn0\", \"<prefix>.phase.car\" and\n"
-    "  \"<prefix>.phase.code\" -- the lifecycle (a "
-    "dp_async_dsss_rx_state_t),\n"
-    "  the Doppler the chain was built from (Hz), the refused hits, the\n"
-    "  hand-over's source (DP_ASYNC_DSSS_RX_HO_*), the seed's C/N0 (dB-Hz)\n"
-    "  and the loops' NCO phases (cycles, chips) at the call's first sample,\n"
-    "  once per steps() call;\n"
+    "  \"<prefix>.ho_src\", \"<prefix>.phase.car\" and "
+    "\"<prefix>.phase.code\" --\n"
+    "  the lifecycle (a dp_async_dsss_rx_state_t), the Doppler the chain was\n"
+    "  built from (Hz), the refused hits, the hand-over's source\n"
+    "  (DP_ASYNC_DSSS_RX_HO_*) and, while tracking, the loops' NCO phases\n"
+    "  (cycles, chips), with the status;\n"
     "- \"<prefix>.had_lock\", \"<prefix>.coast\" and \"<prefix>.hold\" -- the "
     "loop\n"
     "  control the receiver decides once a code period from the code and\n"
@@ -2707,21 +2693,23 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     "  period re-marked the code loop's hold point (both up; always 0 with\n"
     "  carrier_freq_hz set, where the seed's stays; the carrier's moves\n"
     "  whenever both are up); once per code period while tracking;\n"
+    "- \"<prefix>.polarity_known\" -- whether the sign of the symbols is\n"
+    "  known, 0 or 1 (dp_async_dsss_receiver_get_polarity_known()), as each\n"
+    "  period begins; always 0 with the reference off; once per code period\n"
+    "  while tracking, and with the change of state after a reset();\n"
     "- \"<prefix>.release\" -- the release clock: how long both flags have\n"
     "  been down (the symbol flag alone with reacquire), as a fraction of\n"
-    "  the confirm interval, so the receiver is released once it passes 1; 0\n"
-    "  while a flag is up and when there is no release rule. Once per\n"
-    "  steps() call.\n"
+    "  the hold time, so the receiver is released once it passes 1; 0 while\n"
+    "  a flag is up and when there is no release rule. With the status, and\n"
+    "  on the last sample of the code period that released it.\n"
     "\n"
     "The carrier and code loops report their filters two ways: \".car.freq\"\n"
-    "and \".code.rate\" (and the demodulator's \".demod.car.freq\") are the\n"
-    "integrators, each loop's frequency memory, which a coast holds;\n"
-    "\".car.nco\", \".code.nco\" and \".demod.car.nco\" are the complete "
-    "commands\n"
-    "the NCOs run at, the proportional term (and the code loop's carrier\n"
-    "aid) included. \".demod.sync.rate\" is the timing loop's output, and "
-    "\".e\"\n"
-    "is each discriminator's input to its filter.\n"
+    "and \".code.rate\" are the integrators, each loop's frequency memory,\n"
+    "which a coast holds; \".car.nco\" and \".code.nco\" are the complete\n"
+    "commands the NCOs run at, the proportional term (and the code loop's\n"
+    "carrier aid) included. \".demod.sync.rate\" is the timing loop's "
+    "output,\n"
+    "and \".e\" is each discriminator's input to its filter.\n"
     "\n"
     "The attachment is a REQUEST kept on the receiver: a seed restarts the\n"
     "loops it holds, attached as they are, and a new grid's loops\n"
@@ -2767,8 +2755,9 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     ">>> rx.set_telemetry(tlm, \"rx\")\n"
     ">>> sorted(p for p in tlm.probe_names if p.startswith((\"rx.car\",\n"
     "...                                                    \"rx.code\")))\n"
-    "['rx.car.e', 'rx.car.freq', 'rx.car.lock', 'rx.car.locked', "
-    "'rx.car.nco', 'rx.code.e', 'rx.code.lock', 'rx.code.locked', "
+    "['rx.car.e', 'rx.car.freq', 'rx.car.freq_rate', 'rx.car.freq_rate_held', "
+    "'rx.car.lock', 'rx.car.locked', 'rx.car.nco', 'rx.code.e', "
+    "'rx.code.early', 'rx.code.late', 'rx.code.lock', 'rx.code.locked', "
     "'rx.code.nco', 'rx.code.offset_pwr', 'rx.code.prompt_amp', "
     "'rx.code.rate', 'rx.code.steer.aid', 'rx.code.steer.ctrl', "
     "'rx.code.steer.e', 'rx.code.steer.integ', 'rx.code.steer.prop']\n"
@@ -2776,17 +2765,16 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     "\"rx.h\",\n"
     "...                                                    \"rx.refu\")))\n"
     "['rx.had_lock', 'rx.handover_hz', 'rx.ho_src', 'rx.hold', 'rx.refused', "
-    "'rx.state', 'rx.sym.den', 'rx.sym.lock', 'rx.sym.locked', 'rx.sym.num', "
-    "'rx.sym.t']\n"
-    ">>> sorted(p for p in tlm.probe_names if p.startswith((\"rx.ph\", "
+    "'rx.state', 'rx.sym.den', 'rx.sym.lock', 'rx.sym.locked', 'rx.sym.num']\n"
+    ">>> sorted(p for p in tlm.probe_names if p.startswith((\"rx.p\", "
     "\"rx.cn\")))\n"
-    "['rx.cn0', 'rx.phase.car', 'rx.phase.code']\n"
+    "['rx.cn0', 'rx.phase.car', 'rx.phase.code', 'rx.polarity_known']\n"
     ">>> sorted(p for p in tlm.probe_names if p.startswith(\"rx.ref\"))\n"
     "['rx.ref_fine.fill', 'rx.ref_fine.hz', 'rx.ref_fine.i', 'rx.ref_fine.n', "
     "'rx.ref_fine.q', 'rx.ref_fine.snr_db', 'rx.ref_fine.thr_db', "
     "'rx.refused']\n"
     ">>> sorted(p for p in tlm.probe_names if p.startswith(\"rx.ep\"))\n"
-    "['rx.epoch.n', 'rx.epoch.t']\n"
+    "['rx.epoch.n']\n"
     ">>> rx.set_telemetry(None, \"rx\")      # detach\n" },
   { "set_threads", (PyCFunction)(void *)AsyncDsssReceiverObj_set_threads,
     METH_VARARGS | METH_KEYWORDS,
@@ -2794,15 +2782,19 @@ static PyMethodDef AsyncDsssReceiverObj_methods[] = {
     "\n"
     "Set the workers the searcher fans its Doppler tiles across.\n"
     "\n"
-    "Forwards to dp_correlator_set_threads() on the receiver's searcher. The\n"
-    "search is bit-identical at every count, so this changes the cost of a\n"
+    "Forwards to dp_correlator_set_threads() on the receiver's searcher, and\n"
+    "at the hand-over to dp_ppe_set_threads() on the fine estimate. Where\n"
+    "that searches chirp rates, create() has already started it at the\n"
+    "default count; another count's threads start at the next hand-over.\n"
+    "Both are bit-identical at every count, so this changes the cost of a\n"
     "steps() call and nothing about its output.\n"
     "\n"
     "A new receiver asks for four threads (DP_ASYNC_DSSS_RX_SEARCH_THREADS),\n"
     "or the online cores when there are fewer, so a searching receiver may\n"
-    "keep up to four cores awake. Its workers start at its first steps()\n"
-    "call, so one set to 1 before that never starts any. 0 asks for every\n"
-    "online core.\n"
+    "keep up to four cores awake. The searcher's workers start at the first\n"
+    "steps() call, so set to 1 before that it never starts any. The fine\n"
+    "estimate's, where create() started them, stay idle until the next\n"
+    "hand-over takes the new count. 0 asks for every online core.\n"
     "\n"
     "A pool that steps its receivers in parallel sets each one to 1. A\n"
     "mutator's value, so it travels in the state blob (#2022), in one place:\n"
@@ -3070,9 +3062,10 @@ static PyTypeObject AsyncDsssReceiverObjType = {
     "39 without at 2.2 GHz, 56 and 45 at 2.8 GHz, on one x86-64 machine (the\n"
     "benchmark's `create[...]` rows). To start over, reset() a receiver "
     "rather\n"
-    "than create another. No thread is started, and nothing a caller can read "
-    "is\n"
-    "changed by it.\n"
+    "than create another. Where the fine estimate searches chirp rates, its "
+    "run\n"
+    "starts its threads (set_threads()); the search's starts none. Nothing a\n"
+    "caller can read is changed by either.\n"
     "\n"
     "Parameters\n"
     "----------\n"
@@ -3096,12 +3089,10 @@ static PyTypeObject AsyncDsssReceiverObjType = {
     "period\n"
     "    is resampled, for the search alone, to a power of two.\n"
     "m : int, default 2\n"
-    "    PSK order, 2 (BPSK, the default) or 4 (QPSK). 8 is refused (returns\n"
-    "    NULL): the demodulator's timing loop is decision-directed (DTTL), "
-    "which\n"
-    "    decides each rail by its sign, the nearest decision for BPSK and "
-    "QPSK\n"
-    "    but not for 8PSK.\n"
+    "    PSK order: 2 (BPSK). Any other is refused, and why names it: QPSK "
+    "and\n"
+    "    8PSK are not supported yet (doppler#4159). For those, despread the\n"
+    "    signal and give the result to MpskReceiver, which decodes both.\n"
     "cn0_dbhz : float, default 55.0\n"
     "    Design C/N0, dB-Hz; default 55.0 -- feeds BOTH the embedded "
     "search's\n"
@@ -3175,7 +3166,7 @@ static PyTypeObject AsyncDsssReceiverObjType = {
     "    downlink RF frequency for a physically-coupled Doppler capture.\n"
     "    Coupled, it is above half the sample rate\n"
     "    (dp_correlator_carrier_freq_ok()).\n"
-    "lost_confirm_s : float, default 0.0\n"
+    "fade_hold_s : float, default 0.0\n"
     "    Release rule: both lock flags down, continuously, for longer than "
     "this\n"
     "    many seconds puts the receiver in the lost state (see get_lost()). "
@@ -3196,21 +3187,22 @@ static PyTypeObject AsyncDsssReceiverObjType = {
     "set,\n"
     "    the release clock counts samples of tracking with the SYMBOL lock "
     "flag\n"
-    "    down (code lock is not consulted), and when it passes "
-    "lost_confirm_s\n"
-    "    the receiver resets itself to searching instead of entering lost: "
-    "it\n"
-    "    never waits for reset(). A pool of receivers that are always online\n"
-    "    uses it. The clock runs from the first tracking sample, as above, so "
-    "a\n"
-    "    track that never locks (a noise false alarm) is released too; size\n"
-    "    lost_confirm_s past the loops' pull-in, or a slow lock is released\n"
-    "    before it comes. Requires a lost_confirm_s of at least one input\n"
-    "    sample, since a release that never fires would never search again; "
-    "a\n"
-    "    blob in the lost state is refused by set_state(). Default false: "
+    "    down (code lock is not consulted), and when it passes fade_hold_s "
     "the\n"
-    "    release rule above.\n"
+    "    receiver resets itself to searching instead of entering lost: it "
+    "never\n"
+    "    waits for reset(). A pool of receivers that are always online uses "
+    "it.\n"
+    "    The clock runs from the first tracking sample, as above, so a track\n"
+    "    that never locks (a noise false alarm) is released too; size\n"
+    "    fade_hold_s past the loops' pull-in, or a slow lock is released "
+    "before\n"
+    "    it comes. Requires a fade_hold_s of at least one input sample, since "
+    "a\n"
+    "    release that never fires would never search again; a blob in the "
+    "lost\n"
+    "    state is refused by set_state(). Default false: the release rule "
+    "above.\n"
     "code_only_s : float, default 0.0\n"
     "    Seconds of code-only signal the waveform holds at any chip phase (a\n"
     "    symbol-free window; design async-dsss-receiver.md §2.3), >= 0 and\n"
@@ -3225,7 +3217,15 @@ static PyTypeObject AsyncDsssReceiverObjType = {
     "    bounded against: at most `f_epoch / sqrt(2 * doppler_rate)` epochs\n"
     "    (dp_correlator_create_continuous()). Default 0: the window is the "
     "only\n"
-    "    bound.\n"
+    "    bound. Above 0, with refine, it also makes the carrier loop third\n"
+    "    order, which follows a steady rate with no lag, and the refine "
+    "searches\n"
+    "    the rate wherever the loop could not start without it. A faster "
+    "carrier\n"
+    "    than this is outside what the receiver is built for. With no refine "
+    "to\n"
+    "    start it, the loop is second order, and a rate steeper than\n"
+    "    dp_async_dsss_receiver_max_doppler_rate() is refused.\n"
     "refine : bool, default True\n"
     "    Whether a seed refines its Doppler before tracking. True (the "
     "default):\n"
@@ -3269,37 +3269,38 @@ static PyTypeObject AsyncDsssReceiverObjType = {
     "Raises\n"
     "------\n"
     "ValueError\n"
-    "    If construction fails. The exception message is "
-    "``AsyncDsssReceiver:\n"
-    "    refused: either the carrier lock cannot be sized at this cn0_dbhz "
-    "(the\n"
-    "    design's update SNR, C/N0 x T, is too low for any count up to 10^7\n"
-    "    updates to reach Pd 0.99 against Pfa 1e-3): raise cn0_dbhz; or a\n"
-    "    parameter is invalid (need a code of at least 2 chips, a finite\n"
-    "    chip_rate > 0, a finite symbol_rate > 0 and <= chip_rate, "
-    "sample_rate\n"
-    "    >= chip_rate, m in {2,4,8}, segments >= 1, sps >= 2, carrier_freq_hz "
-    "0\n"
-    "    or finite and above sample_rate / 2, lost_confirm_s >= 0 (and at "
-    "least\n"
-    "    one input sample with reacquire), refine_samples_per_symbol >= 1,\n"
-    "    refine_n_fft >= 1, refine_zero_pad >= 1, a symbol of at most 2^20 "
-    "Dll\n"
-    "    partials, segments * chip_rate / (code_len * symbol_rate) <= "
-    "1048576;\n"
-    "    and for the searcher a finite cn0_dbhz whose update SNR over a code\n"
-    "    period is finite and positive with a carrier bandwidth the loop "
-    "filter\n"
-    "    accepts, 0 < pfa < 1, 0 < pd < 1, a finite doppler_uncertainty >= "
-    "0;\n"
-    "    refine false needs a search at least 1 / bn code periods deep, bn "
-    "the\n"
-    "    carrier loop's (about 101 / 135 at the 415.1-B-1 floor); a symbol of "
+    "    If construction fails. The exception message is the reason the\n"
+    "    constructor gives, or ``AsyncDsssReceiver: refused: either the "
+    "carrier\n"
+    "    lock cannot be sized at this cn0_dbhz (the design's update SNR, C/N0 "
+    "x\n"
+    "    T, is too low for any count up to 10^7 updates to reach Pd 0.99 "
+    "against\n"
+    "    Pfa 1e-3): raise cn0_dbhz; or a parameter is invalid (need a code of "
     "at\n"
-    "    least a code period; with refine, a fine hand-over whose estimate "
-    "is\n"
-    "    within DP_ASYNC_DSSS_RX_FINE_MAX_POINTS: another sample_rate or a\n"
-    "    larger refine_max_error_db gives it fewer sums a code period)``.\n"
+    "    least 2 chips, a finite chip_rate > 0, a finite symbol_rate > 0 and "
+    "<=\n"
+    "    chip_rate, sample_rate >= chip_rate, m = 2 (BPSK), segments >= 1, "
+    "sps\n"
+    "    >= 2, carrier_freq_hz 0 or finite and above sample_rate / 2,\n"
+    "    fade_hold_s >= 0 (and at least one input sample with reacquire),\n"
+    "    refine_samples_per_symbol >= 1, refine_n_fft >= 1, refine_zero_pad "
+    ">=\n"
+    "    1, a symbol of at most 2^20 Dll partials, segments * chip_rate /\n"
+    "    (code_len * symbol_rate) <= 1048576; and for the searcher a finite\n"
+    "    cn0_dbhz whose update SNR over a code period is finite and positive\n"
+    "    with a carrier bandwidth the loop filter accepts, 0 < pfa < 1, 0 < "
+    "pd <\n"
+    "    1, a finite doppler_uncertainty >= 0; refine false needs a search "
+    "at\n"
+    "    least 1 / bn code periods deep, bn the carrier loop's (about 101 / "
+    "135\n"
+    "    at the 415.1-B-1 floor); a symbol of at least a code period; with\n"
+    "    refine, a fine hand-over whose estimate is within\n"
+    "    DP_ASYNC_DSSS_RX_FINE_MAX_POINTS: another sample_rate or a larger\n"
+    "    refine_max_error_db gives it fewer sums a code period)`` when it "
+    "gives\n"
+    "    none.\n"
     "\n"
     "Examples\n"
     "--------\n"

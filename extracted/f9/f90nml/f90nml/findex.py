@@ -8,9 +8,10 @@
 class FIndex(object):
     """Column-major multidimensional index iterator."""
 
-    def __init__(self, bounds, first=None):
+    def __init__(self, bounds, first=None, default_start_index=1):
         """Initialise the index iterator."""
-        self.start = [1 if b[0] is None else b[0] for b in bounds]
+        self.start = [default_start_index if b[0] is None else b[0]
+                      for b in bounds]
         self.end = [b[1] for b in bounds]
         self.step = [1 if b[2] is None else b[2] for b in bounds]
 
@@ -21,6 +22,16 @@ class FIndex(object):
             self.first = [min(first, s) for s in self.start]
         else:
             self.first = [b[0] for b in bounds]
+
+    def __str__(self):
+        return "{0}(start={1}, end={2}, step={3}, current={4}, first={5})".format(
+            type(self).__name__,
+            self.start,
+            self.end,
+            self.step,
+            self.current,
+            self.first,
+        )
 
     def __iter__(self):
         """Declare object as iterator."""

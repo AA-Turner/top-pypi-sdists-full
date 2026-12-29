@@ -139,10 +139,11 @@ class RawRouteRedirectsClient:
         object_type: str,
         language: typing.Optional[str] = OMIT,
         object_id: typing.Optional[str] = OMIT,
+        to_url: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[CreateRouteRedirectResponseBody]:
         """
-        Creates a path redirect within a knowledge base, mapping a source path to an article or collection.
+        Creates a path redirect within a knowledge base, mapping a source path to an article, collection, homepage, or external URL.
 
         **Rate limit:** 45 requests per minute
 
@@ -155,13 +156,16 @@ class RawRouteRedirectsClient:
             The path to redirect from.
 
         object_type : str
-            The type of the object to redirect to: "article", "collection", or "knowledgebase" for the knowledge base homepage.
+            The type of the object to redirect to: "article", "collection", "knowledgebase" for the knowledge base homepage, or "external_url" for an external URL.
 
         language : typing.Optional[str]
-            Language of the object to redirect to. If not specified, the default language of the knowledge base will be used.
+            Language of the object to redirect to. If not specified, the default language of the knowledge base will be used. Not supported when object_type is "external_url".
 
         object_id : typing.Optional[str]
-            The ID of the article or collection to redirect to. Omit when object_type is "knowledgebase".
+            The ID of the article or collection to redirect to. Omit when object_type is "knowledgebase" or "external_url".
+
+        to_url : typing.Optional[str]
+            The external http:// or https:// URL to redirect to. Required when object_type is "external_url"; omit otherwise.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -182,6 +186,7 @@ class RawRouteRedirectsClient:
                 "language": language,
                 "object_id": object_id,
                 "object_type": object_type,
+                "to_url": to_url,
             },
             headers={
                 "content-type": "application/json",
@@ -501,10 +506,11 @@ class AsyncRawRouteRedirectsClient:
         object_type: str,
         language: typing.Optional[str] = OMIT,
         object_id: typing.Optional[str] = OMIT,
+        to_url: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[CreateRouteRedirectResponseBody]:
         """
-        Creates a path redirect within a knowledge base, mapping a source path to an article or collection.
+        Creates a path redirect within a knowledge base, mapping a source path to an article, collection, homepage, or external URL.
 
         **Rate limit:** 45 requests per minute
 
@@ -517,13 +523,16 @@ class AsyncRawRouteRedirectsClient:
             The path to redirect from.
 
         object_type : str
-            The type of the object to redirect to: "article", "collection", or "knowledgebase" for the knowledge base homepage.
+            The type of the object to redirect to: "article", "collection", "knowledgebase" for the knowledge base homepage, or "external_url" for an external URL.
 
         language : typing.Optional[str]
-            Language of the object to redirect to. If not specified, the default language of the knowledge base will be used.
+            Language of the object to redirect to. If not specified, the default language of the knowledge base will be used. Not supported when object_type is "external_url".
 
         object_id : typing.Optional[str]
-            The ID of the article or collection to redirect to. Omit when object_type is "knowledgebase".
+            The ID of the article or collection to redirect to. Omit when object_type is "knowledgebase" or "external_url".
+
+        to_url : typing.Optional[str]
+            The external http:// or https:// URL to redirect to. Required when object_type is "external_url"; omit otherwise.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -544,6 +553,7 @@ class AsyncRawRouteRedirectsClient:
                 "language": language,
                 "object_id": object_id,
                 "object_type": object_type,
+                "to_url": to_url,
             },
             headers={
                 "content-type": "application/json",

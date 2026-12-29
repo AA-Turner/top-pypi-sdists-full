@@ -10,10 +10,10 @@ HEAVY = (
     "shipmill.reconcile.walk",
     "shipmill.ops.claim",
     "shipmill.forge.app_api",
-    "shipmill.github",
-    "shipmill.status",
+    "shipmill.forge.issue_gh",
+    "shipmill.commands.status",
 )
-LIGHT = ("shipmill.commands.items_show", "shipmill.domain.gate.start", "shipmill.agents")
+LIGHT = ("shipmill.commands.items_show", "shipmill.domain.gate.start", "shipmill.policy.agents")
 
 # Run in a fresh interpreter, since another test may have imported the heavy modules already
 CLOSURE = f"""
@@ -28,11 +28,3 @@ def test_items_show_imports_no_gate_walk_claims_app_or_github() -> None:
     found = subprocess.run([sys.executable, "-c", CLOSURE], capture_output=True, text=True, check=False)
     assert found.returncode == 0, found.stderr
     assert found.stdout.split() == []
-
-
-def test_the_moved_names_keep_their_old_homes() -> None:
-    """The status report's readers keep their names, the same objects"""
-    from shipmill import status
-    from shipmill.domain.gate import triage_line  # spec 169 slice 20: the triage line's one home
-
-    assert status.Issue is triage_line.TriageIssue

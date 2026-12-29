@@ -578,8 +578,8 @@ fn a_key_that_is_not_a_bare_name_is_quoted_in_the_location() {
     assert_eq!(at(vec![key("user-id"), key("é")]), "user-id.é");
 }
 
-/// A key past the summary's bound is written as its head, quoted, and `...` where
-/// the quote would close; one at the bound is written whole, bare or quoted.
+/// A key past the summary's bound is written as its head and `...`, a text's
+/// quoted and an integer's bare; one at the bound is written whole.
 #[test]
 fn a_key_past_the_summary_bound_is_cut_in_the_location() {
     use crate::SUMMARY_CHARS;
@@ -607,6 +607,15 @@ fn a_key_past_the_summary_bound_is_cut_in_the_location() {
     let wide = "é".repeat(SUMMARY_CHARS);
     assert_eq!(at(vec![key(&wide)]), wide);
     assert_eq!(at(vec![key(&format!("{wide}é"))]), format!("['{wide}...]"));
+    // An integer's digits are cut as a text is, its sign among them.
+    let digits = "7".repeat(SUMMARY_CHARS);
+    let big = |digits: &str| at(vec![PathSegment::BigIntKey(digits.into())]);
+    assert_eq!(big(&digits), format!("[{digits}]"));
+    assert_eq!(big(&format!("{digits}7")), format!("[{digits}...]"));
+    assert_eq!(
+        big(&format!("-{digits}")),
+        format!("[-{}...]", &digits[1..])
+    );
     // The quote is chosen over the head, and the head is escaped.
     let ks = "k".repeat(SUMMARY_CHARS);
     assert_eq!(
@@ -855,6 +864,22 @@ fn the_functor_keeps_the_identity_and_composition() {
                 );
             }
         }
+    }
+}
+
+/// A leaf is a node that pushes no child, whose one node is all a measure reads of it. A
+/// self-reference pushes none either and is no leaf, since a measure reads its binder.
+#[test]
+fn a_leaf_is_a_node_a_measure_reads_nothing_more_of() {
+    for schema in every_variant() {
+        let mut held = Vec::new();
+        schema.push_children(&mut held);
+        let holds_a_schema = matches!(
+            schema,
+            Schema::Seq { .. } | Schema::KeyedMap { .. } | Schema::AttrRecord { .. }
+        );
+        let leaf = held.is_empty() && !holds_a_schema && !matches!(schema, Schema::SelfRef(_));
+        assert_eq!(schema.is_a_leaf(), leaf, "{schema:?}");
     }
 }
 
@@ -1606,6 +1631,13 @@ fn an_assignment_gives_an_unknown_atom_one_set_wherever_it_stands() {
     }
 
     let constant = Schema::Literal(ConstIx::new(0));
+    let constants = |atom: Atom<'_>, _| match atom {
+        Atom::Node(Schema::Bool) => Some(constant.clone()),
+        _ => None,
+    };
+    let of_a_flag = list_of(Schema::Bool.complement());
+    let written = Some(list_of(constant.clone().complement()));
+    assert_eq!(of_a_flag.assigned(&constants), written);
     let apart = |schema: &Schema| {
         schema.assigned(&|atom, inside| match atom {
             Atom::Constraint(Constraint::Predicate(at)) if at.get() == 0 => Some(if inside {

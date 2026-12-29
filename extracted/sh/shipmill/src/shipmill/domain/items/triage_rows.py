@@ -14,6 +14,7 @@ from shipmill.domain.items.item import ItemFacts
 from shipmill.domain.items.item_rules import (
     DECISION_LABEL,
     HOLD_AGE,
+    HOLD_CLOSED,
     STATE_ROWS,
     STATES,
     Cycle,
@@ -47,6 +48,7 @@ from shipmill.domain.items.item_rules import (
     pulls_rule,
     read_state,
     recorded_facts,
+    ref_state,
     relation_reads,
     resolve_roles,
     reverts,
@@ -373,6 +375,37 @@ class OpenRules:
         linked = spec_files(issue["body"] or "")
         if linked:  # spec 053: the specs it follows, for github-ship-watch's SPEC_UNSPLIT
             found["specs"] = linked
+
+        def related(field: str) -> list[str]:
+            """S-094-18: the targets of the node's blockedBy or subIssues GitHub gave not closed, as
+            owner/name#N, each once in the order read; a node read without the field has none"""
+            nodes = (issue.get(field) or {}).get("nodes") or []
+            named = (n for n in nodes if ref_state({**n, "__typename": "Issue"}) not in HOLD_CLOSED)
+            return list(dict.fromkeys(f"{n['repository']['nameWithOwner']}#{n['number']}" for n in named))
+
+        found.update(self.wait_fields(issue["number"], related("blockedBy"), related("subIssues")))
+        return found
+
+    def wait_fields(self, number: int, blocked: list[str], children: list[str]) -> dict[str, list[str]]:
+        """S-094-18 (D-245): what the one rule of what an open issue waits on reads of it beyond its
+        note, for the gate's listing and the tick's items, from what this read already holds: the
+        targets of its blocked-by relations and its sub-issues its node read not closed ("blocked_by",
+        "sub_issues", given), and its marks' targets (recorded_facts, from its facts) whose state the
+        read asked for and found not closed ("depends"), each as owner/name#N in the order read and
+        only where it has one. An issue whose facts the model refuses names no marks"""
+        found: dict[str, list[str]] = {}
+        if blocked:
+            found["blocked_by"] = blocked
+        facts = self.read.facts[number]
+        if facts is not None:
+            states = self.context.states
+            marks = recorded_facts(facts, self.read.setup.bot_login)
+            held = (str(r) for r in marks if states.get(ref_of(r)) not in HOLD_CLOSED)
+            depends = [r for r in dict.fromkeys(held) if r not in blocked]
+            if depends:
+                found["depends"] = depends
+        if children:
+            found["sub_issues"] = children
         return found
 
     def person_fields(self, issue: dict[str, Any], state: str) -> dict[str, Any]:
@@ -381,11 +414,11 @@ class OpenRules:
         found: dict[str, Any] = {}
         if state == "WITH_PERSON":
             # a parent's check waits on the person its check-waiting comment names (#740)
-            waits = None if person_item(issue) else check_waiting(issue["comments"]["nodes"], bot, None)
+            waits = None if person_item(issue_labels(issue)) else check_waiting(issue["comments"]["nodes"], bot, None)
             found["assignees"] = assignees(issue) if waits is None else [waits[0]]
         if roles is not None and state == "ASSIGN_DUE":
             found["assign"] = list(resolve_roles(item_roles(issue), roles)[0])
-        if roles is not None and state in ("HANDOFF_DUE", "WITH_PERSON") and person_item(issue):
+        if roles is not None and state in ("HANDOFF_DUE", "WITH_PERSON") and person_item(issue_labels(issue)):
             # Spec 036: whom the hand-off mentions, its assignees (maybe none) and its roles' teams
             found["assignees"] = assignees(issue)
             found["teams"] = list(resolve_roles(item_roles(issue), roles)[1])
@@ -421,7 +454,7 @@ class OpenRules:
         found = OpenRows()
         for issue in printed:
             number = int(issue["number"])
-            person = person_item(issue)
+            person = person_item(issue_labels(issue))
             if person:
                 found.people.add(number)
             cycle = self.cycle_of(issue)

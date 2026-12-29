@@ -73,10 +73,17 @@ def link_request(
 def post_link_check(
     client: TraceblocClient, data: Mapping[str, Any], api_base_url: str
 ) -> requests.Response:
-    """POST ``data`` to check-model; a network failure is a :class:`DatasetLinkingError`."""
+    """POST ``data`` to check-model; a network failure is a :class:`DatasetLinkingError`.
+
+    A 503 with ``Retry-After`` is waited out: the backend answers it when its model
+    checks cannot run right now, and sending a link again repeats nothing."""
     try:
         return client.post(
-            "check-model/", data=data, raise_on_error=False, retry_on_429=True
+            "check-model/",
+            data=data,
+            raise_on_error=False,
+            retry_on_429=True,
+            retry_on_busy_503=True,
         )
     except APIError as api_error:
         # raise_on_error=False suppresses HTTP-status raises except a

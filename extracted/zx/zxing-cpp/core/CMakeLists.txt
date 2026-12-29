@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project (ZXing VERSION "3.2.2")
+project (ZXing VERSION "3.2.3")
 set (ZXING_VERSION_SUFFIX "") # e.g. "-rc1"
 set (ZXING_SONAME 4) # see https://github.com/zxing-cpp/zxing-cpp/issues/333
 
@@ -51,7 +51,7 @@ set (ZXING_USE_ZINT ${ZXING_WRITERS_NEW}) # see Version.h.in
 set (ZXING_PRIVATE_FLAGS
     -DZXING_INTERNAL
     $<$<BOOL:${ZXING_UNIT_TESTS}>:-DZXING_BUILD_FOR_TEST>
-    $<$<BOOL:${ZXING_C_API}>:-DZXING_C_API>
+    $<$<BOOL:${ZXING_C_API}>:-DZXING_C_API> # redundant with define in ZXingC.cpp, required for the PCH support
 )
 
 if (WINRT)

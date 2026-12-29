@@ -1,6 +1,7 @@
 """PyTorch Lightning dataset."""
 
 import csv
+import gc
 import itertools
 import json
 import logging
@@ -150,6 +151,15 @@ class VitsDataModule(L.LightningDataModule):
             self.vowel_clusters = {tuple(vc) for vc in json.loads(vowel_clusters)}
 
     def prepare_data(self):
+        self._prepare_data()
+        # A phonemizer holding an onnxruntime session (g2pW for pinyin) can outlive
+        # _prepare_data as cyclic garbage. If the GC first reaches it inside a forked
+        # DataLoader worker, the session's destructor blocks on thread-pool state
+        # copied from this process and training hangs at a random epoch. Collect it
+        # here, before the workers fork.
+        gc.collect()
+
+    def _prepare_data(self):
         self.cache_dir.mkdir(parents=True, exist_ok=True)
 
         phoneme_id_map = DEFAULT_PHONEME_ID_MAP
@@ -185,6 +195,7 @@ class VitsDataModule(L.LightningDataModule):
             phoneme_id_map=phoneme_id_map,
             phoneme_type=self.phoneme_type,
             piper_version="1.5.0",
+            hop_length=self.hop_length,
             vowel_clusters=self.vowel_clusters,
         )
 
@@ -196,7 +207,7 @@ class VitsDataModule(L.LightningDataModule):
         speaker_id_map: Dict[str, int] = {}
         if self.is_multispeaker:
             # Generate speaker id map
-            with open(self.csv_path, "r", encoding="utf-8") as csv_file:
+            with open(self.csv_path, "r", encoding="utf-8-sig") as csv_file:
                 reader = csv.reader(csv_file, delimiter="|")
                 for row in reader:
                     assert (
@@ -304,7 +315,7 @@ class VitsDataModule(L.LightningDataModule):
         num_utterances = 0
         phoneme_ids_paths: List[Path] = []
         report_prepare: Optional[bool] = None
-        with open(self.csv_path, "r", encoding="utf-8") as csv_file:
+        with open(self.csv_path, "r", encoding="utf-8-sig") as csv_file:
             reader = csv.reader(csv_file, delimiter="|")
             for row_number, row in enumerate(reader, start=1):
                 utt_id = row[0]
@@ -487,7 +498,7 @@ class VitsDataModule(L.LightningDataModule):
         all_utts: list[CachedUtterance] = []
         speaker_id_map = self.piper_config.speaker_id_map
 
-        with open(self.csv_path, "r", encoding="utf-8") as csv_file:
+        with open(self.csv_path, "r", encoding="utf-8-sig") as csv_file:
             reader = csv.reader(csv_file, delimiter="|")
             for row_number, row in enumerate(reader, start=1):
                 utt_id = row[0]

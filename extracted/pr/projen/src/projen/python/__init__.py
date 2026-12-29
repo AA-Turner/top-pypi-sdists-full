@@ -1947,6 +1947,7 @@ class PyprojectTomlProjectDynamic(enum.Enum):
         "poe": "poe",
         "poetry": "poetry",
         "poetry_dynamic_versioning": "poetryDynamicVersioning",
+        "pylint": "pylint",
         "pyright": "pyright",
         "pytest": "pytest",
         "quikrun": "quikrun",
@@ -1988,6 +1989,7 @@ class PyprojectTomlTool:
         poe: typing.Any = None,
         poetry: typing.Any = None,
         poetry_dynamic_versioning: typing.Any = None,
+        pylint: typing.Any = None,
         pyright: typing.Any = None,
         pytest: typing.Any = None,
         quikrun: typing.Any = None,
@@ -2028,6 +2030,7 @@ class PyprojectTomlTool:
         :param poe: (experimental) A task runner that works well with ``pyproject.toml`` files.
         :param poetry: (experimental) Python dependency management and packaging made easy.
         :param poetry_dynamic_versioning: (experimental) Dynamic versioning plugin for Poetry, based on VCS tags.
+        :param pylint: 
         :param pyright: (experimental) Static type checker for Python.
         :param pytest: (experimental) Standardized automated testing of Python packages.
         :param quikrun: (experimental) A CLI tool to run code files instantly without typing complex commands in terminal.
@@ -2069,6 +2072,7 @@ class PyprojectTomlTool:
             check_type(argname="argument poe", value=poe, expected_type=type_hints["poe"])
             check_type(argname="argument poetry", value=poetry, expected_type=type_hints["poetry"])
             check_type(argname="argument poetry_dynamic_versioning", value=poetry_dynamic_versioning, expected_type=type_hints["poetry_dynamic_versioning"])
+            check_type(argname="argument pylint", value=pylint, expected_type=type_hints["pylint"])
             check_type(argname="argument pyright", value=pyright, expected_type=type_hints["pyright"])
             check_type(argname="argument pytest", value=pytest, expected_type=type_hints["pytest"])
             check_type(argname="argument quikrun", value=quikrun, expected_type=type_hints["quikrun"])
@@ -2123,6 +2127,8 @@ class PyprojectTomlTool:
             self._values["poetry"] = poetry
         if poetry_dynamic_versioning is not None:
             self._values["poetry_dynamic_versioning"] = poetry_dynamic_versioning
+        if pylint is not None:
+            self._values["pylint"] = pylint
         if pyright is not None:
             self._values["pyright"] = pyright
         if pytest is not None:
@@ -2337,6 +2343,15 @@ class PyprojectTomlTool:
         :schema: PyprojectTomlTool#poetry-dynamic-versioning
         '''
         result = self._values.get("poetry_dynamic_versioning")
+        return typing.cast(typing.Any, result)
+
+    @builtins.property
+    def pylint(self) -> typing.Any:
+        '''
+        :stability: experimental
+        :schema: PyprojectTomlTool#pylint
+        '''
+        result = self._values.get("pylint")
         return typing.cast(typing.Any, result)
 
     @builtins.property
@@ -6466,6 +6481,7 @@ def _typecheckingstub__bc2ba765e25294b713eef60bd54f79fe7e8b12bdfb44298beec4d108c
     poe: typing.Any = None,
     poetry: typing.Any = None,
     poetry_dynamic_versioning: typing.Any = None,
+    pylint: typing.Any = None,
     pyright: typing.Any = None,
     pytest: typing.Any = None,
     quikrun: typing.Any = None,

@@ -19,13 +19,13 @@ use pyo3::types::{PyBool, PyString};
 use pyo3::{PyTraverseError, PyVisit};
 use valgebra_core::{Measure, Polarity, Relation, Schema};
 
-use crate::build::{Pool, PoolKeys, build_root, build_root_inside};
+use crate::build::{Pool, PoolKeys, build_root, build_root_inside, compose};
 use crate::check::{
     Ctx, Frame, RegexIndex, Unwritten, ValidatorIndex, WalkMode, WalkState, build_index_from,
     compile_patterns, member, root_scalar,
 };
 use crate::errors::{into_pyerr, refused_memory_is_memory_error};
-use crate::finite::read_at_the_bounds_of_its_code;
+use crate::finite::{read_at_the_bounds_of_its_code, read_by_the_constants_of};
 use crate::input::{JsonInput, Value, decode_json_input, parse_json};
 use crate::oracle::PoolRelations;
 use crate::render::render;
@@ -226,35 +226,43 @@ impl Validator {
     }
 
     /// The keys of this validator's pool, read once and shared after.
-    pub(crate) fn pool_keys(&self, py: Python<'_>) -> Arc<PoolKeys> {
-        Arc::clone(
-            self.keys
-                .get_or_init(py, || Arc::new(PoolKeys::of(py, &self.literals))),
-        )
+    pub(crate) fn pool_keys(&self, py: Python<'_>) -> PyResult<Arc<PoolKeys>> {
+        self.keys
+            .get_or_try_init(py, || PoolKeys::of(py, &self.literals).map(Arc::new))
+            .map(Arc::clone)
     }
 
-    /// The pool a relation with `other` builds in: this validator's constants,
-    /// indexed by keys read once rather than per question.
+    /// `other` as a schema beside this validator's own, with the pool and the definitions
+    /// that hold the constants and the bodies of both.
     ///
-    /// Where `other` is a validator its keys are read now, and kept, so the
-    /// build that pools its constants reads them from the cache: a pair asked
-    /// about twice pays the interpreter for its keys once.
-    fn relation_pool(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> Pool {
-        if let Ok(other) = other.cast::<Validator>() {
-            other.get().pool_keys(py);
-        }
-        Pool::seeded_by(
+    /// A validator is composed as it stands: the build that made it held it to every
+    /// bound, so it opens no build here ([`compose`]). Its keys are read before, and
+    /// kept, as this validator's are, so a pair asked about twice pays the interpreter
+    /// for its keys once.
+    fn beside(
+        &self,
+        py: Python<'_>,
+        other: &Bound<'_, PyAny>,
+    ) -> PyResult<(Schema, Pool, Vec<Schema>)> {
+        let mut pool = Pool::seeded_by(
             self.literals.iter().map(|o| o.clone_ref(py)).collect(),
-            self.pool_keys(py),
-        )
+            self.pool_keys(py)?,
+        );
+        let mut definitions = self.definitions.clone();
+        let schema = if let Ok(other) = other.cast::<Validator>() {
+            let other = other.get();
+            other.pool_keys(py)?;
+            compose(py, other, &mut pool, &mut definitions)?.0
+        } else {
+            build_root_inside(other, &mut pool, &mut definitions)?
+        };
+        Ok((schema, pool, definitions))
     }
 
     /// The inclusion of this schema in `other`, in three answers
     /// ([`relation_between`]).
     fn relation_with(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<Relation> {
-        let mut literals = self.relation_pool(py, other);
-        let mut definitions = self.definitions.clone();
-        let other = build_root_inside(other, &mut literals, &mut definitions)?;
+        let (other, literals, definitions) = self.beside(py, other)?;
         let oracle = PoolRelations::new(py, literals.items(), &definitions);
         relation_between(
             py,
@@ -409,8 +417,7 @@ impl Validator {
     /// stay valid, then `other` interns into it.
     fn union_with(&self, other: &Bound<'_, PyAny>, side: Operand) -> PyResult<Validator> {
         let py = other.py();
-        let mut literals =
-            Pool::seeded(py, self.literals.iter().map(|o| o.clone_ref(py)).collect());
+        let mut literals = Pool::seeded(self.literals.iter().map(|o| o.clone_ref(py)).collect());
         let mut definitions = self.definitions.clone();
         let other_schema = build_root(other, &mut literals, &mut definitions)?;
         let members = if side == Operand::Left {
@@ -924,9 +931,7 @@ impl Validator {
     #[pyo3(signature = (other, /))]
     fn is_equivalent(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<bool> {
         refused_memory_is_memory_error(|| {
-            let mut literals = self.relation_pool(py, other);
-            let mut definitions = self.definitions.clone();
-            let other = build_root_inside(other, &mut literals, &mut definitions)?;
+            let (other, literals, definitions) = self.beside(py, other)?;
             let oracle = PoolRelations::new(py, literals.items(), &definitions);
             Ok(relation_between(
                 py,
@@ -1029,11 +1034,11 @@ impl Validator {
     /// the other and no law does. `is_equivalent` compares the sets two schemas
     /// denote, whatever their shape.
     ///
-    /// A pooled constant is compared the way a literal reads one: same type and
-    /// equal. Python's `==` runs across types, so equality alone makes
-    /// `Literal[1]` and `Literal[True]` the same validator while `is_equivalent`
-    /// reports them disjoint — two answers about one pair. The type test is what
-    /// `Literal` already means, so equality says what the schema says.
+    /// Two pooled constants are one where a pool holds them in one slot
+    /// ([`crate::constant::same_constant`]), so `Literal[1]` and `Literal[True]` are two
+    /// schemas although `1 == True`, and two checks a class of the program's calls
+    /// equal are two as well. No constant's own `==` or `hash` is asked, but for the
+    /// interpreter's of a value of its own.
     ///
     /// A non-validator gets `NotImplemented` rather than `False`: the data model
     /// asks the other operand next, and it may know something about validators
@@ -1073,9 +1078,8 @@ impl Validator {
     /// the reason this method exists -- into a linear scan.
     ///
     /// A union's members are folded commutatively, since their order is not
-    /// part of the schema, and a constant with no hash contributes nothing:
-    /// that is a collision, so a validator stays usable as a key whatever it
-    /// pools.
+    /// part of the schema, and a constant with no hash of its own contributes its
+    /// key, so a validator is usable as a key whatever it pools.
     ///
     /// The digest is kept once computed, the way a `frozenset` keeps its own:
     /// a registry keyed by validators hashes a key on every lookup, and the
@@ -1132,16 +1136,23 @@ fn relation_between(
     let mut raised = None;
     let relation = subject.subtype_relation_beside(supertype, oracle, definitions, || {
         let read = read_by_values(py, oracle, subject, supertype, literals, definitions);
-        read.and_then(|read| match read {
-            Relation::Unknown => read_at_the_bounds_of_its_code(
-                py,
-                oracle,
-                [subject, supertype],
-                literals,
-                definitions,
-                |below, above| read_by_values(py, oracle, below, above, literals, definitions),
-            ),
-            read => Ok(Some(read)),
+        read.and_then(|read| {
+            if read != Relation::Unknown {
+                return Ok(Some(read));
+            }
+            let pair = [subject, supertype];
+            let ask = |[below, above]: [&Schema; 2], pool: &[Py<PyAny>]| {
+                let oracle = PoolRelations::new(py, pool, definitions);
+                relation_between(py, &oracle, below, above, pool, definitions)
+            };
+            let read = read_by_the_constants_of(py, oracle, pair, literals, definitions, ask)?;
+            if read.is_some() {
+                return Ok(read);
+            }
+            let values = |below: &_, above: &_| {
+                read_by_values(py, oracle, below, above, literals, definitions)
+            };
+            read_at_the_bounds_of_its_code(py, oracle, pair, literals, definitions, values)
         })
         .unwrap_or_else(|err| {
             raised = Some(err);
@@ -1193,8 +1204,11 @@ pub(crate) fn read_by_values(
     if let Some(values) = crate::finite::values_of(py, subject, literals)? {
         let admitted = oracle.admits_every(above, &values);
         oracle.answer(())?;
+        let proves = || {
+            widened.is_none() && crate::finite::stand_for_their_shapes(&values, above, definitions)
+        };
         return Ok(match admitted {
-            Some(true) if widened.is_none() => Relation::Holds,
+            Some(true) if proves() => Relation::Holds,
             Some(false) => Relation::Fails,
             _ => Relation::Unknown,
         });

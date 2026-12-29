@@ -10,34 +10,31 @@ from typing import Concatenate
 
 import pytest
 
-from shipmill.agent_marker import marked
-from shipmill.autonomy import HOLD_LABEL
-from shipmill.config import CONFIG_PATH, config_path
+from shipmill.config import config_path
+from shipmill.domain.errors import ShipmillError
 from shipmill.domain.gate.worktrees import BranchPull, EndedPull
-from shipmill.errors import ReleaseError
-from shipmill.github import (
-    LABELLED_LIMIT,
-    Deployment,
-    DeploymentState,
-    DeploymentStatus,
-    Forbidden,
-    Issue,
+from shipmill.domain.items.label import Labels
+from shipmill.domain.items.labelled_issue import LabelledIssue
+from shipmill.domain.items.repo_labels import LabelledItems, RepoLabel
+from shipmill.domain.marks.agent_marker import marked
+from shipmill.domain.release.deployment import Deployment, DeploymentState, DeploymentStatus, StartedRun
+from shipmill.domain.release.hub_items import (
     IssueClose,
-    LabelledItems,
-    MergeMethods,
     Milestone,
     MilestoneIssues,
     OpenMilestone,
     Outcome,
-    RepoLabel,
-    RunState,
     ShippedPull,
-    WorkflowRun,
 )
+from shipmill.domain.release.workflow_run import Forbidden, RunState
+from shipmill.forge.doctor_hub import LABELLED_LIMIT
+from shipmill.forge.merge_settings import MergeMethods
 from shipmill.host.git import Git
-from shipmill.leaks import PRIVATE_FILE
-from shipmill.model import Labels
+from shipmill.host.release_files import ReleaseFiles
 from shipmill.policy import Policy
+from shipmill.policy.autonomy import HOLD_LABEL
+from shipmill.policy.private_file import PRIVATE_FILE
+from shipmill.policy.table import CONFIG_PATH
 
 from . import selection, testmap
 from .shards import Shard
@@ -141,7 +138,7 @@ class FakePulls:
 
     def open(self) -> list[BranchPull]:
         if self.pulls_error:
-            raise ReleaseError(f"gh pr list failed: {self.pulls_error}")
+            raise ShipmillError(f"gh pr list failed: {self.pulls_error}")
         return sorted(self.pulls, key=lambda p: p.number)
 
     def ended(self, branches: Sequence[str], numbers: Sequence[int] = ()) -> list[EndedPull]:
@@ -149,16 +146,20 @@ class FakePulls:
             return []
         self.merged_reads.append((*branches, *(f"#{n}" for n in numbers)))
         if self.merged_error:
-            raise ReleaseError(f"gh api graphql failed: {self.merged_error}")
+            raise ShipmillError(f"gh api graphql failed: {self.merged_error}")
         found = (p for p in self.merged if p.head in branches or p.number in numbers)
         return sorted(found, key=lambda p: p.number)
+
+
+OFF = 'name = "demo"\nmode = "off"\n\n'
+"""The keys no config can leave out, where releases are off"""
 
 
 @dataclass
 class FakeGitHub:
     blockers: list[str] = field(default_factory=list)
     holds: list[str] = field(default_factory=list)  # open shipmill-hold issues, '#N title'
-    issues: dict[int, Issue] = field(default_factory=dict)  # issues shipmill opened, by number
+    issues: dict[int, LabelledIssue] = field(default_factory=dict)  # issues shipmill opened, by number
     edits: int = 0  # update_issue calls
     labels: dict[int, tuple[str, ...]] = field(default_factory=dict)  # the labels of issues shipmill opened
     comments: dict[int, list[str]] = field(default_factory=dict)  # by issue, oldest first
@@ -180,18 +181,19 @@ class FakeGitHub:
     dispatched: list[tuple[str, str, str | None, dict[str, str]]] = field(default_factory=list)
     branch_moves: list[tuple[str, str]] = field(default_factory=list)  # each move_branch call: (branch, sha)
     closed: dict[int, str] = field(default_factory=dict)  # issues closed, with their comment
-    closed_issues: dict[int, Issue] = field(default_factory=dict)
+    closed_issues: dict[int, LabelledIssue] = field(default_factory=dict)
     now: dt.datetime = T0  # when a status written now is created
     envs: dict[str, list[Deployment]] = field(default_factory=dict)  # deployments by environment, newest first
     statuses: dict[int, list[DeploymentStatus]] = field(default_factory=dict)  # by deployment, oldest first
     status_writes: list[tuple[int, DeploymentState, str]] = field(default_factory=list)
-    runs: list[tuple[str, str, WorkflowRun]] = field(default_factory=list)  # (workflow, ref, run), as dispatched
-    scan_limit: int = 500  # the newest open issues find_issue reads, as gh lists them
-    active: dict[str, list[WorkflowRun]] = field(default_factory=dict)  # unfinished runs by workflow file
+    runs: list[tuple[str, str, StartedRun]] = field(default_factory=list)  # (workflow, ref, run), as dispatched
+    scan_limit: int = 500  # the newest open issues newest_issues reads, as gh lists them
+    author: str = "app/github-actions"  # who create_issue writes as, as gh lists it: the workflow's own token
+    active: dict[str, list[StartedRun]] = field(default_factory=dict)  # unfinished runs by workflow file
     actions_error: str = ""  # when set, listing runs fails with it: Forbidden when it holds "(HTTP 403)"
     # what each read of a run gives, by run id, in turn; the last stays. A run without any passed.
     # An error is raised, as a 404 (Missing) for a run GitHub doesn't serve yet
-    run_states: dict[int, list[RunState | ReleaseError]] = field(default_factory=dict)
+    run_states: dict[int, list[RunState | ShipmillError]] = field(default_factory=dict)
     run_reads: list[int] = field(default_factory=list)  # the run id of each run_state call
     no_run_url: bool = False  # dispatch names no run, as a gh too old to print its URL
     repo_labels: set[str] = field(default_factory=set)  # the repository's labels, as label_names reads them
@@ -215,7 +217,7 @@ class FakeGitHub:
     def pull_body(self, number: int) -> str:
         self.body_reads.append(number)
         if number not in self.bodies:
-            raise ReleaseError(f"gh api -X GET repos/o/demo/issues/{number} failed: Not Found (HTTP 404)")
+            raise ShipmillError(f"gh api -X GET repos/o/demo/issues/{number} failed: Not Found (HTTP 404)")
         return self.bodies[number]
 
     def deploy(self, environment: str, ref: str, at: dt.datetime, *states: DeploymentState) -> int:
@@ -241,7 +243,7 @@ class FakeGitHub:
 
     def milestone(self, title: str) -> Milestone | None:
         if self.milestone_error:
-            raise ReleaseError(self.milestone_error)
+            raise ShipmillError(self.milestone_error)
         return self.milestones.get(title)
 
     def open_milestones(self) -> list[OpenMilestone]:
@@ -255,19 +257,19 @@ class FakeGitHub:
     def close_milestone(self, number: int) -> None:
         self.milestone_writes.append(("close", number))
         if self.milestone_write_error:
-            raise ReleaseError(f"gh api -X PATCH failed: {self.milestone_write_error}")
+            raise ShipmillError(f"gh api -X PATCH failed: {self.milestone_write_error}")
         self.open = [m for m in self.open if m.number != number]
 
     def set_milestone(self, issue: int, milestone: int) -> None:
         self.milestone_writes.append((f"#{issue}", milestone))
         if self.milestone_write_error:
-            raise ReleaseError(f"gh api -X PATCH failed: {self.milestone_write_error}")
+            raise ShipmillError(f"gh api -X PATCH failed: {self.milestone_write_error}")
 
     def issue_closes(self, numbers: Sequence[int]) -> list[IssueClose]:
         self.close_reads.append(tuple(numbers))
         missing = [n for n in numbers if n not in self.closes]
         if missing:
-            raise ReleaseError(f"gh api graphql failed: Could not resolve to an Issue with the number of {missing[0]}")
+            raise ShipmillError(f"gh api graphql failed: Could not resolve to an Issue with the number of {missing[0]}")
         return [self.closes[n] for n in sorted(set(numbers))]
 
     def app_id(self, slug: str) -> int:
@@ -281,7 +283,7 @@ class FakeGitHub:
 
     def dispatch(self, workflow: str, ref: str, tag: str | None, inputs: Mapping[str, str] | None = None) -> str | None:
         self.dispatched.append((workflow, ref, tag, dict(inputs or {})))
-        self.runs.append((workflow, ref, WorkflowRun(len(self.runs) + 1, "queued", self.now)))
+        self.runs.append((workflow, ref, StartedRun(len(self.runs) + 1, "queued", self.now)))
         return None if self.no_run_url else f"https://github.com/o/demo/actions/runs/{len(self.runs)}"
 
     def move_branch(self, branch: str, sha: str) -> None:
@@ -291,21 +293,21 @@ class FakeGitHub:
         self.run_reads.append(run)
         states = self.run_states.get(run, [RunState("completed", "success")])
         state = states.pop(0) if len(states) > 1 else states[0]
-        if isinstance(state, ReleaseError):
+        if isinstance(state, ShipmillError):
             raise state
         return state
 
-    def workflow_runs(self, workflow: str, ref: str) -> list[WorkflowRun]:
+    def workflow_runs(self, workflow: str, ref: str) -> list[StartedRun]:
         return [run for w, r, run in reversed(self.runs) if (w, r) == (workflow, ref)]
 
-    def find_issue(self, marker: str) -> Issue | None:
-        newest = sorted(self.issues.values(), key=lambda i: -i.number)[: self.scan_limit]
-        hits = [i for i in newest if marker in i.body]
-        return min(hits, key=lambda i: i.number) if hits else None
+    def newest_issues(self) -> list[LabelledIssue]:
+        return sorted(self.issues.values(), key=lambda i: -i.number)[: self.scan_limit]
 
     def create_issue(self, title: str, body: str, labels: Sequence[str] = ()) -> int:
         number = 100 + len(self.issues) + len(self.closed)
-        self.issues[number] = Issue(number, title, marked(body))  # as GhCli writes it (spec 050)
+        self.issues[number] = LabelledIssue(
+            number, title, marked(body), author=self.author
+        )  # as GhCli writes it (spec 050)
         self.labels[number] = tuple(labels)
         return number
 
@@ -313,20 +315,20 @@ class FakeGitHub:
         assert number in self.issues, f"#{number} is not open"
         self.comments.setdefault(number, []).append(body)
 
-    def labelled_issues(self, label: str) -> list[Issue]:
+    def labelled_issues(self, label: str) -> list[LabelledIssue]:
         found = [
             replace(i, labels=Labels.of(self.labels.get(i.number, ())))
             for i in (*self.issues.values(), *self.closed_issues.values())
         ]
         return sorted((i for i in found if label in i.labels), key=lambda i: -i.number)
 
-    def open_labelled_issues(self, label: str) -> list[Issue]:
+    def open_labelled_issues(self, label: str) -> list[LabelledIssue]:
         return sorted(
             (i for i in self.issues.values() if label in self.labels.get(i.number, ())), key=lambda i: -i.number
         )
 
     def update_issue(self, number: int, title: str, body: str, labels: Sequence[str] = ()) -> None:
-        self.issues[number] = Issue(number, title, marked(body))  # as GhCli writes it (spec 050)
+        self.issues[number] = replace(self.issues[number], title=title, body=marked(body))
         have = self.labels.get(number, ())
         self.labels[number] = (*have, *(label for label in labels if label not in have))
         self.edits += 1
@@ -342,7 +344,7 @@ class FakeGitHub:
     def described_labels(self) -> tuple[RepoLabel, ...]:
         self.described_reads += 1
         if self.described_error:
-            raise ReleaseError(f"gh api --paginate repos/o/demo/labels failed: {self.described_error}")
+            raise ShipmillError(f"gh api --paginate repos/o/demo/labels failed: {self.described_error}")
         return tuple(RepoLabel(name, self.label_descriptions.get(name, "")) for name in sorted(self.repo_labels))
 
     def open_labelled(self, label: str) -> LabelledItems:
@@ -352,7 +354,7 @@ class FakeGitHub:
 
     def merge_methods(self) -> MergeMethods:
         if self.allowed_error:
-            raise ReleaseError(f"gh api -X GET failed: {self.allowed_error}")
+            raise ShipmillError(f"gh api -X GET failed: {self.allowed_error}")
         return self.allowed
 
     def close_issue(self, number: int, comment: str) -> None:
@@ -369,23 +371,23 @@ class FakeGitHub:
         self.status_writes.append((deployment, state, description))
         self._status(deployment, state, description, self.now)
 
-    def active_runs(self, workflow: str) -> list[WorkflowRun]:
+    def active_runs(self, workflow: str) -> list[StartedRun]:
         if "(HTTP 403)" in self.actions_error:
             raise Forbidden(f"gh api -X GET failed: {self.actions_error}")
         if self.actions_error:
-            raise ReleaseError(f"gh api -X GET failed: {self.actions_error}")
+            raise ShipmillError(f"gh api -X GET failed: {self.actions_error}")
         return sorted(self.active.get(workflow, []), key=lambda r: -r.id)
 
     def shipped_pulls(self, since: dt.datetime) -> list[ShippedPull]:
         self.shipped_reads.append(since)
         if self.shipped_error:
-            raise ReleaseError(f"gh api graphql failed: {self.shipped_error}")
+            raise ShipmillError(f"gh api graphql failed: {self.shipped_error}")
         return sorted(self.shipped, key=lambda p: p.number)
 
     def expedite_outcomes(self, since: dt.datetime) -> list[Outcome]:
         self.outcome_reads.append(since)
         if self.outcomes_error:
-            raise ReleaseError(f"gh api graphql failed: {self.outcomes_error}")
+            raise ShipmillError(f"gh api graphql failed: {self.outcomes_error}")
         return sorted(self.outcomes, key=lambda o: o.number)
 
 
@@ -398,6 +400,10 @@ class Repo:
     @property
     def policy(self) -> Policy:
         return Policy.load(config_path(self.root))
+
+    @property
+    def files(self) -> ReleaseFiles:
+        return ReleaseFiles(self.git, self.policy)
 
     @property
     def policy_file(self) -> str:
@@ -507,6 +513,7 @@ DEMO_ORIGIN = "https://github.com/romamo/demo.git"
 
 def _inited(tree: Path, origin: str) -> None:
     subprocess.run(["git", "init", "-q", "-b", "main", str(tree)], check=True)
+    no_auto_maintenance(tree)  # a commit could pack the object a test then unlinks
     Git(tree).run("remote", "add", "origin", origin)
     at_origin_head(tree)
 

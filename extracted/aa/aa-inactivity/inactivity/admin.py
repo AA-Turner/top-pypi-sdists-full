@@ -1,9 +1,9 @@
 """Admin site for Inactivity."""
 
-# pylint: disable = missing-class-docstring, missing-function-docstring
-
 from django.conf import settings
 from django.contrib import admin
+from django.db import transaction
+from django.utils.translation import gettext_lazy as _
 
 from inactivity.models import (
     InactivityPing,
@@ -11,6 +11,7 @@ from inactivity.models import (
     LeaveOfAbsence,
     Webhook,
 )
+from inactivity.tasks import check_inactivity
 
 
 @admin.register(InactivityPingConfig)
@@ -18,11 +19,21 @@ class InactivityPingConfigAdmin(admin.ModelAdmin):
     list_display = ("name", "days", "_groups", "_states")
     filter_horizontal = ("groups", "states")
 
+    def save_related(self, request, form, formsets, change):
+        """Check users again when a policy is new or applies differently."""
+        super().save_related(request, form, formsets, change)
+        if not change or {"days", "groups", "states"} & set(form.changed_data):
+            transaction.on_commit(check_inactivity.delay)
+            self.message_user(
+                request,
+                _("Checking all users now. Inactive users will be notified."),
+            )
+
     def _groups(self, obj):
         return ", ".join(obj.groups.values_list("name", flat=True))
 
     def _states(self, obj):
-        return (", ".join(obj.states.values_list("name", flat=True)),)
+        return ", ".join(obj.states.values_list("name", flat=True))
 
 
 @admin.register(Webhook)
@@ -50,7 +61,7 @@ if settings.DEBUG:
             ("user", admin.RelatedOnlyFieldListFilter),
             ("config", admin.RelatedOnlyFieldListFilter),
         )
-        order = ["-timestamp"]
+        ordering = ("-timestamp",)
 
         def has_add_permission(self, request):
             return False
@@ -73,7 +84,7 @@ if settings.DEBUG:
 
         @admin.display(description="Approve selected leave of absences")
         def approve_leaveofabsence(self, request, queryset):
-            queryset.update(approver=request.user)
+            queryset.update(approver=request.user, reason=None)
 
         def has_add_permission(self, request):
             return False

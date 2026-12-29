@@ -1000,6 +1000,61 @@ class PreviewUpdateInvoiceMode(BaseModel):
         return m
 
 
+PreviewUpdateMarketplaceModeIssueMethod = Literal[
+    "send",
+    "draft",
+]
+r"""Send releases the offer so the buyer can accept it immediately; draft leaves it in draft. Defaults to send."""
+
+
+class PreviewUpdateMarketplaceModeTypedDict(TypedDict):
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
+
+    marketplace: Literal["aws"]
+    r"""The marketplace that issues the private offer."""
+    issue_method: NotRequired[PreviewUpdateMarketplaceModeIssueMethod]
+    r"""Send releases the offer so the buyer can accept it immediately; draft leaves it in draft. Defaults to send."""
+    expires_in_days: NotRequired[int]
+    r"""How many days the buyer has to accept the offer. Defaults to the organization's default net terms, or 30."""
+    auto_renew: NotRequired[bool]
+    r"""Whether the offer renews automatically. Defaults to true; false omits the RenewalTerm so the agreement doesn't auto-renew."""
+
+
+class PreviewUpdateMarketplaceMode(BaseModel):
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
+
+    marketplace: Annotated[
+        Annotated[Literal["aws"], AfterValidator(validate_const("aws"))],
+        pydantic.Field(alias="marketplace"),
+    ] = "aws"
+    r"""The marketplace that issues the private offer."""
+
+    issue_method: Optional[PreviewUpdateMarketplaceModeIssueMethod] = "send"
+    r"""Send releases the offer so the buyer can accept it immediately; draft leaves it in draft. Defaults to send."""
+
+    expires_in_days: Optional[int] = None
+    r"""How many days the buyer has to accept the offer. Defaults to the organization's default net terms, or 30."""
+
+    auto_renew: Optional[bool] = None
+    r"""Whether the offer renews automatically. Defaults to true; false omits the RenewalTerm so the agreement doesn't auto-renew."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["issue_method", "expires_in_days", "auto_renew"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
 PreviewUpdateEnablePlan = Literal[
     "on_payment",
     "on_finalize",
@@ -1626,6 +1681,8 @@ class PreviewUpdateParamsTypedDict(TypedDict):
     r"""Customize the plan to attach. Can override the price, items, licenses, free trial, or a combination."""
     invoice_mode: NotRequired[PreviewUpdateInvoiceModeTypedDict]
     r"""Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately. This uses Stripe's send_invoice collection method."""
+    marketplace_mode: NotRequired[PreviewUpdateMarketplaceModeTypedDict]
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
     enable_plan: NotRequired[PreviewUpdateEnablePlan]
     r"""When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags."""
     proration_behavior: NotRequired[PreviewUpdateProrationBehavior]
@@ -1695,6 +1752,9 @@ class PreviewUpdateParams(BaseModel):
 
     invoice_mode: Optional[PreviewUpdateInvoiceMode] = None
     r"""Invoice mode creates a draft or open invoice and sends it to the customer, instead of charging their card immediately. This uses Stripe's send_invoice collection method."""
+
+    marketplace_mode: Optional[PreviewUpdateMarketplaceMode] = None
+    r"""Route this request to a marketplace private offer. marketplace_mode.marketplace 'aws' issues an AWS Marketplace offer; issue_method defaults to send."""
 
     enable_plan: Optional[PreviewUpdateEnablePlan] = None
     r"""When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags."""
@@ -1768,6 +1828,7 @@ class PreviewUpdateParams(BaseModel):
                 "bill_upfront",
                 "customize",
                 "invoice_mode",
+                "marketplace_mode",
                 "enable_plan",
                 "proration_behavior",
                 "redirect_mode",
@@ -2661,5 +2722,9 @@ except NameError:
     pass
 try:
     PreviewUpdateCreditSchemaUpsertLicense1.model_rebuild()
+except NameError:
+    pass
+try:
+    PreviewUpdateMarketplaceMode.model_rebuild()
 except NameError:
     pass

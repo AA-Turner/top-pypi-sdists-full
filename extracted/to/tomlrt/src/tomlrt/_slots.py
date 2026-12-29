@@ -7,7 +7,6 @@ A document is an intrusive doubly linked list of physical slots:
 
 from __future__ import annotations
 
-import copy
 import sys
 from typing import TYPE_CHECKING
 
@@ -24,7 +23,6 @@ else:  # pragma: no cover -- backport for Python < 3.12
 
 from tomlrt._trivia import retarget_newlines
 from tomlrt._values import (
-    ScalarValue,
     make_keyparts,
     render_dotted,
     retarget_value_newlines,
@@ -81,16 +79,15 @@ class Slot:
     for an unlinked slot, which is stamped afresh when spliced back in.
     """
 
-    def __deepcopy__(self, memo: dict[int, object]) -> Slot:
+    def clone(self) -> Slot:
         """Copy the slot's own state, sharing everything immutable.
 
-        Clones start with no doc-stream links; callers splice them in
-        themselves. Following ``_prev``/``_next`` would drag the whole
-        source document in.
+        Clones start with no doc-stream links; callers splice them in.
         """
         raise NotImplementedError
 
-    def render(self) -> str:
+    def render_into(self, out: list[str]) -> None:
+        """Append the slot's text to ``out``, a fragment buffer joined once."""
         raise NotImplementedError
 
 
@@ -149,11 +146,8 @@ class KVSlot(Slot):
         self.value = value
 
     @override
-    def __deepcopy__(self, memo: dict[int, object]) -> KVSlot:
-        value = self.value
-        if not isinstance(value, ScalarValue) or not value.is_shareable:
-            value = copy.deepcopy(value, memo)
-        new = KVSlot(
+    def clone(self) -> KVSlot:
+        return KVSlot(
             self.leading,
             self.eol,
             self.host_path,
@@ -162,17 +156,17 @@ class KVSlot(Slot):
             self.key_path,
             self.pre_eq,
             self.post_eq,
-            value,
+            self.value.clone(),
         )
-        memo[id(self)] = new
-        return new
 
     @override
-    def render(self) -> str:
-        return (
+    def render_into(self, out: list[str]) -> None:
+        out.append(
             f"{self.leading}{render_dotted(self.key_parts, self.key_seps)}"
-            f"{self.pre_eq}={self.post_eq}{self.value.render()}{self.eol}"
+            f"{self.pre_eq}={self.post_eq}"
         )
+        self.value.render_into(out)
+        out.append(self.eol)
 
 
 class StructuralHeaderSlot(Slot):
@@ -235,8 +229,8 @@ class StructuralHeaderSlot(Slot):
         self.container = None
 
     @override
-    def __deepcopy__(self, memo: dict[int, object]) -> StructuralHeaderSlot:
-        new = StructuralHeaderSlot(
+    def clone(self) -> StructuralHeaderSlot:
+        return StructuralHeaderSlot(
             self.leading,
             self.eol,
             self.key_parts,
@@ -247,13 +241,11 @@ class StructuralHeaderSlot(Slot):
             self.is_aot,
             self.synthetic,
         )
-        memo[id(self)] = new
-        return new
 
     @override
-    def render(self) -> str:
+    def render_into(self, out: list[str]) -> None:
         open_br, close_br = ("[[", "]]") if self.is_aot else ("[", "]")
-        return (
+        out.append(
             f"{self.leading}{open_br}{self.inner_pre}"
             f"{render_dotted(self.key_parts, self.key_seps)}"
             f"{self.inner_post}{close_br}{self.eol}"

@@ -246,7 +246,7 @@ def missing_loss_message(category: str | None = None, model_type: str | None = N
         return (
             "loss.py file missing in the zip. A YOLO model trains with its "
             "own loss.py, so upload model.py and loss.py together as one zip.\n"
-            "For a model zoo YOLO template, upload the ready-made zip next to "
+            "For a ready-made YOLO model, upload the zip next to "
             "its folder, e.g. model_zoo/object_detection/pytorch/yolo_v8.zip "
             "instead of yolo_v8/model.py.\n"
             "For your own YOLO model, zip model.py and loss.py flat (both at "

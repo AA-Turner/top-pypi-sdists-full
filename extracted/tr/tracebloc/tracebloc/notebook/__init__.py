@@ -70,7 +70,7 @@ A cell or fragment is kept only when every condition on its header holds:
 
 - ``category=a,b`` / ``framework=a,b`` — the pair being rendered;
 - ``single_pass=true|false`` — whether the framework is one the SDK forces to
-  one cycle and one epoch (``tracebloc.training.plan._SURVIVAL_FRAMEWORKS``);
+  one cycle and one epoch (``tracebloc.training.schedule.SINGLE_PASS_FRAMEWORKS``);
 - ``classes=true|false`` — whether the category has classes, i.e. is not in
   ``tracebloc.utils.constants.CLASSLESS_CATEGORIES`` (``training_classes``);
 - ``flag=allow_feature_modification`` — the dataset flag is ``True`` in the
@@ -89,6 +89,11 @@ fills in what the context leaves out; the RFC names one variable for it,
 credential from being rendered by mistake: no key takes one, and this module
 never reads ``TRACEBLOC_TOKEN``. Values go into code as ``repr()`` of a
 checked literal, so a value can never add a line or leave its string.
+
+``cycles``, ``epochs`` and ``loss_function`` (``{"type": "standard", "value":
+"mse"}``) start at the task's defaults. To run an experiment again with its own
+settings, pass the values it was started with: the defaults may have changed
+since. A custom loss is refused here; it is set from its ``loss.py`` file.
 
 A value that is ``None`` (JSON ``null``), or a string that is empty or only
 whitespace, is **absent**: exactly as if the key were missing. A line whose
@@ -172,6 +177,9 @@ CONTEXT_ENV_VARS = {"dataset_id": "TRACEBLOC_DATASET_ID"}
 #: when ``context`` is ``None`` (see "Passing the context in safely").
 CONTEXT_ENV_VAR = "TRACEBLOC_RENDER_CONTEXT"
 
+#: The context key that carries the loss of the experiment being run again.
+LOSS_FUNCTION = "loss_function"
+
 #: The ``name`` of the plan cell in :func:`render_cells`.
 PLAN = "plan"
 
@@ -182,7 +190,7 @@ _PLACEHOLDER = re.compile(r"\{\{\s*(\w+)\s*\}\}")
 _CONDITIONS = ("category", "framework", "single_pass", "classes", "model_type", "flag")
 _ATTRS = {"cell_type", "name", "plan", "fragment", "partial", *_CONDITIONS}
 # Filled in from the pair, never from the context.
-_DERIVED = ("category", "framework", "loss_default", "loss_allowed")
+_DERIVED = ("category", "framework", "loss", "loss_allowed", "keep_custom")
 
 
 class _Cell(TypedDict):
@@ -282,12 +290,12 @@ def _family(category: str, framework: str) -> str:
 def _applies(
     attrs: Mapping[str, Any], category: str, framework: str, ctx: Mapping[str, Any]
 ) -> bool:
-    from tracebloc.training.plan import _SURVIVAL_FRAMEWORKS  # pyright: ignore[reportPrivateUsage]
+    from tracebloc.training.schedule import SINGLE_PASS_FRAMEWORKS
 
     actual: dict[str, Any] = {
         "category": category,
         "framework": framework,
-        "single_pass": "true" if framework in _SURVIVAL_FRAMEWORKS else "false",
+        "single_pass": "true" if framework in SINGLE_PASS_FRAMEWORKS else "false",
         "classes": "false" if category in CLASSLESS_CATEGORIES else "true",
         "model_type": ctx.get("model_type"),
     }
@@ -301,21 +309,39 @@ def _values(
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Placeholder values as code (``repr`` of a literal) and as display text."""
     from tracebloc.training.loss_policy import _resolve_loss_policy  # pyright: ignore[reportPrivateUsage]
+    from tracebloc.training.schedule import default_schedule
 
     default, allowed = _resolve_loss_policy(framework, category)
     values: dict[str, Any] = {
+        **default_schedule(framework, category)._asdict(),
         **ctx,
         "category": category,
         "framework": framework,
-        "loss_default": default,
+        "loss": _loss(ctx.get(LOSS_FUNCTION), default, allowed),
         "loss_allowed": list(allowed),
     }
     code = {key: repr(value) for key, value in values.items()}
+    # The task's own default must not replace a loss.py; a loss that was asked for does.
+    code["keep_custom"] = "" if LOSS_FUNCTION in ctx else ", keep_custom=True"
     text = {
         key: " ".join((value if isinstance(value, str) else repr(value)).split())
         for key, value in values.items()
     }
     return code, text
+
+
+def _loss(given: Any, default: str, allowed: tuple[str, ...]) -> dict[str, str]:
+    """The standard loss to show: the context's, else the task's default."""
+    if given is None:
+        return {"type": "standard", "value": default}
+    loss = cast("dict[str, Any]", given) if isinstance(given, dict) else {}
+    value = str(loss.get("value")).lower()
+    if loss.get("type") != "standard" or value not in allowed:
+        raise NotebookContextError(
+            f"context['{LOSS_FUNCTION}'] must be {{'type': 'standard', 'value': <name>}} "
+            f"with one of {list(allowed)}. A custom loss is set from its loss.py file."
+        )
+    return {"type": "standard", "value": value}
 
 
 def _fill(body: str, code: Mapping[str, str], text: Mapping[str, str], markdown: bool) -> str:
@@ -362,7 +388,7 @@ def _context(context: Mapping[str, Any] | None) -> dict[str, Any]:
     if unknown:
         raise NotebookContextError(
             f"Unknown notebook context key(s) {unknown}; "
-            f"the templates take {sorted(_context_keys())}."
+            f"the settings take {sorted(_context_keys())}."
         )
     for key, value in given.items():
         if not _is_literal(value):
@@ -404,7 +430,7 @@ def _is_literal(value: Any) -> bool:
 @lru_cache(maxsize=None)
 def _context_keys() -> frozenset[str]:
     """Every key a context may carry: the templates' own vocabulary."""
-    keys: set[str] = {"model_type"}
+    keys: set[str] = {"model_type", LOSS_FUNCTION}
     for family in FAMILIES:
         for cell in _template(family):
             for guards, line in cell["lines"]:

@@ -38,7 +38,7 @@ def test_invoke_anonymous(name, func):
         "array_position",  # wrapped in coalesce to return 0 instead of NULL when not found
         "named_struct",  # SQLGlot parses named_struct as Struct, which emits STRUCT instead
         "try_divide",  # Uses native SafeDivide when the active generator supports it
-        # Typed expressions added after SQLGlot 30.0 (the minimum supported version), and they
+        # Typed expressions added after SQLGlot 30.2 (the minimum supported version), and they
         # currently generate the same SQL in every dialect, so these stay anonymous for now
         "cardinality",
         "find_in_set",
@@ -1234,6 +1234,7 @@ def test_lead(expression, expected):
         (SF.nth_value("cola", 3), "NTH_VALUE(cola, 3)"),
         (SF.nth_value(SF.col("cola"), 3), "NTH_VALUE(cola, 3)"),
         (SF.nth_value("cola"), "NTH_VALUE(cola, 1)"),
+        (SF.nth_value("cola", ignoreNulls=False), "NTH_VALUE(cola, 1)"),
         (SF.nth_value("cola", ignoreNulls=True), "NTH_VALUE(cola, 1) IGNORE NULLS"),
     ],
 )
@@ -3227,7 +3228,7 @@ def test_sqlglot_requirement_is_singular_in_distribution_metadata():
     ]
 
     assert len(sqlglot_requirements) == 1
-    assert ">=30.0.0" in sqlglot_requirements[0]
+    assert ">=30.2.0" in sqlglot_requirements[0]
     assert any(spec.operator == "<" for spec in Requirement(sqlglot_requirements[0]).specifier)
 
 

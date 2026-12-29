@@ -12,9 +12,14 @@ from urllib.parse import quote
 
 import httpx
 
-from late.client.base import _retry_after_seconds, _unsendable_header_message
+from late.client.base import (
+    _retry_after_seconds,
+    _unsendable_header_message,
+    _unsendable_id_message,
+)
 from late.client.exceptions import LateAPIError
 from late.mcp.auth import forget_rejected_token
+from late.mcp.middleware.payment_required import billing_step
 from late.mcp.middleware.rate_limit import wait_hint
 from late.mcp.response_format import format_payload
 from late.mcp.user_agent import mcp_user_agent
@@ -105,7 +110,11 @@ def prepare_request(operation: Operation, arguments: JsonObject) -> PreparedRequ
             continue
         if parameter["in"] == "path":
             path = path.replace(
-                "{" + parameter["name"] + "}", quote(str(value), safe="")
+                "{" + parameter["name"] + "}",
+                quote(
+                    _sendable_id(str(value), argument=argument_name(parameter)),
+                    safe="",
+                ),
             )
         elif parameter["in"] == "query":
             params[parameter["name"]] = value
@@ -128,6 +137,15 @@ def prepare_request(operation: Operation, arguments: JsonObject) -> PreparedRequ
         idempotency_key=idempotency_key,
         starts_run=operation.starts_run,
     )
+
+
+def _sendable_id(value: str, *, argument: str) -> str:
+    problem = _unsendable_id_message(value)
+    if problem is not None:
+        raise EnvelopeError(
+            {"code": INVALID_ARGUMENTS, "message": problem, "param": argument}
+        )
+    return value
 
 
 def _sendable_header(name: str, value: str, *, argument: str) -> str:
@@ -345,6 +363,26 @@ def _api_error(response: httpx.Response) -> LateAPIError:
     )
 
 
+def _resets_at(error: JsonObject) -> str | None:
+    details = error.get("details")
+    resets_at = details.get("resetsAt") if isinstance(details, dict) else None
+    return resets_at if isinstance(resets_at, str) else None
+
+
+def _payment_step(error: JsonObject) -> str | None:
+    details = error.get("details")
+    if not isinstance(details, dict):
+        return None
+    action = details.get("nextAction")
+    asks_manager = (
+        isinstance(action, dict) and action.get("type") == "ask_billing_manager"
+    )
+    return billing_step(
+        may_fix=False if asks_manager else details.get("canAddCard"),
+        dashboard_url=details.get("dashboardUrl"),
+    )
+
+
 def error_envelope(response: httpx.Response, request: PreparedRequest) -> JsonObject:
     error = _error_of(response)
     compact: JsonObject = {
@@ -357,7 +395,11 @@ def error_envelope(response: httpx.Response, request: PreparedRequest) -> JsonOb
     answer: JsonObject = {"status": response.status_code, **compact}
     if response.status_code == 429:
         retry_after = _retry_after_seconds(response.headers.get("Retry-After"))
-        answer["next"] = wait_hint(retry_after)
+        answer["next"] = wait_hint(retry_after, resets_at=_resets_at(error))
+    elif response.status_code == 402:
+        step = _payment_step(error)
+        if step is not None:
+            answer["next"] = step
     elif request.starts_run and error.get("retryable") is True:
         answer["next"] = _CHECK_RUNS_FIRST
         if error.get("code") == "idempotency_conflict":

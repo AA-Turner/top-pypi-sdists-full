@@ -21,16 +21,14 @@ import re
 import typing
 from typing import Any
 
-# The SDK no longer mints eval/optimization/example ids. They are
-# server-assigned and opaque to the SDK — the server (observe UUIDs, serve
-# `op_`/`ev_`/`ex_` base62) mints on the synchronous start POST / on ingest,
-# and the SDK adopts whatever it returns, so there is nothing here that mints
-# one. OTel trace_id/span_id are the exception and stay client-side (uuid4,
-# Family 1, not server-assigned).
+# The SDK no longer mints eval/optimization/example ids. Serve mints opaque
+# prefixed base62 ids (`op_`/`ev_`/`ex_`) on start or ingest, and the SDK
+# adopts whatever serve returns. OTel trace_id/span_id are the exception and
+# stay client-side (uuid4, not server-assigned).
 
 
 def _unsigned_to_signed_int64(value: int) -> int:  # pyright: ignore[reportUnusedFunction]
-    """Two's-complement reinterpret-cast for Postgres BIGINT / ClickHouse Int64.
+    """Two's-complement reinterpret-cast to signed 64-bit integer (Postgres BIGINT).
 
     Written as arithmetic rather than as ``ctypes.c_int64(value).value``, which
     is the identical operation spelled with a C type: mask to 64 bits, then
@@ -82,11 +80,7 @@ def refuses_deprecated_program_id(source: str, replacement: str) -> typing.Calla
 
 
 def is_program_id(value: object) -> bool:
-    """Whether ``value`` has the shape of a server-issued program id.
-
-    The ``p_`` prefix is also what tells a program id from a legacy signature
-    hash wherever a parameter accepts either.
-    """
+    """Whether ``value`` has the shape of a server-issued program id."""
     return isinstance(value, str) and _PROGRAM_ID.fullmatch(value) is not None
 
 
@@ -221,7 +215,7 @@ def get_program_signature(program: Any) -> Any:
 
 
 def compute_example_hash(inputs: dict[str, Any]) -> str:
-    """SHA256[:16] hash of an example's inputs (matches Rails-side algorithm)."""
+    """SHA256[:16] hash of an example's canonical JSON inputs."""
     canonical = json.dumps(inputs, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
@@ -232,7 +226,7 @@ def compute_metric_hash(metric_fn: Any) -> str:
 
     Keyed on the **module-qualified name** only (``module.qualname``). That is
     available whether or not source is retrievable, so the same metric hashes
-    identically in a source-rich dev checkout and a frozen/Lambda deploy; it does
+    identically in a local checkout and a hosted worker; it does
     not move when the source gains a comment or reflows whitespace; and it is
     never empty. This replaces an earlier ``inspect.getsource`` hash that
     produced a *different* value per environment (source vs. qualname fallback)

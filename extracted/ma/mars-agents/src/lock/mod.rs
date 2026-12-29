@@ -1,5 +1,6 @@
 use mars_schema::append_instructions::AppendInstructions;
 use mars_schema::item::ItemKind;
+use mars_schema::names::ItemName;
 use std::collections::BTreeMap;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -35,6 +36,9 @@ pub struct LockFile {
     /// `mars list` and `mars why` show of them, and the record whose change makes the warning
     /// news. Always machine-local, because this machine's layers take part.
     pub yielded: Vec<YieldedRecord>,
+    /// The agent this project starts in when no setting names one. Always machine-local like
+    /// `yielded`, because the user level's packages can supply it and its layers can take its name.
+    pub primary: Option<PrimaryRecord>,
     /// Project-package records displaced on this machine by a host's or the user level's
     /// `.mars-src` item. Without them `mars.lock` would lack an item every other machine installs,
     /// and `mars sync --frozen` would fail there. Never serialized directly,
@@ -55,6 +59,14 @@ pub struct YieldedRecord {
     pub source: SourceName,
     /// Why, as the sync's warning says it.
     pub why: String,
+}
+
+/// The default agent a package's `[package.primary]` supplies (`sync::finalize::default_primary`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrimaryRecord {
+    /// The name it is installed under.
+    pub agent: ItemName,
+    pub source: SourceName,
 }
 
 /// Custom `Deserialize` for `LockFile`, delegated to the current wire type.
@@ -92,6 +104,7 @@ impl LockFile {
             config_entries,
             provided_entries,
             yielded: wire.yielded,
+            primary: wire.primary,
             dependency_model_aliases: wire.dependency_model_aliases,
             displaced_committed: IndexMap::new(),
         };
@@ -106,6 +119,7 @@ impl LockFile {
             config_entries: BTreeMap::new(),
             provided_entries: Default::default(),
             yielded: Vec::new(),
+            primary: None,
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
         }
@@ -501,6 +515,7 @@ struct LockFileWire {
     provided_entries: Option<std::collections::BTreeSet<(String, String)>>,
     #[serde(default)]
     yielded: Vec<YieldedRecord>,
+    primary: Option<PrimaryRecord>,
 }
 
 /// The parts of a v2 lock (mars 0.11 and earlier) that still mean something: the
@@ -829,13 +844,7 @@ pub fn write(
 ) -> Result<(), MarsError> {
     let (mut committed, mut local) = machine::split(lock.clone(), project_targets);
     let Some(local_path) = layout.machine_lock() else {
-        // The user level's one lock is machine-local already.
-        committed.yielded = std::mem::take(&mut local.yielded);
-        if !local.is_empty() {
-            return Err(MarsError::Internal(
-                "the user level has a machine-local record, which it has no file for".to_string(),
-            ));
-        }
+        fold_user_level(&mut committed, &mut local)?;
         return write_lock_file(&layout.lock(), &committed, false);
     };
     let (old_local, _) = read_lock_file(layout, &local_path, true)?;
@@ -852,6 +861,42 @@ pub fn write(
     Ok(())
 }
 
+/// The user level's one lock is machine-local already, so it takes what `machine.lock` would hold.
+fn fold_user_level(committed: &mut LockFile, local: &mut LockFile) -> Result<(), MarsError> {
+    committed.yielded = std::mem::take(&mut local.yielded);
+    committed.primary = local.primary.take();
+    if !local.is_empty() {
+        return Err(MarsError::Internal(
+            "the user level has a machine-local record, which it has no file for".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// The lock files whose content [`write`] would change.
+pub(crate) fn changed_files(
+    layout: &Layout,
+    lock: &LockFile,
+    project_targets: &std::collections::BTreeSet<String>,
+) -> Result<Vec<std::path::PathBuf>, MarsError> {
+    let (mut committed, mut local) = machine::split(lock.clone(), project_targets);
+    let mut wanted = Vec::new();
+    match layout.machine_lock() {
+        None => fold_user_level(&mut committed, &mut local)?,
+        Some(path) if local.is_empty() => wanted.push((path, None)),
+        Some(path) => wanted.push((path, Some(lock_file_text(&local, true)?))),
+    }
+    wanted.insert(0, (layout.lock(), Some(lock_file_text(&committed, false)?)));
+    Ok(wanted
+        .into_iter()
+        .filter(|(path, text)| match text {
+            Some(text) => !crate::fs::holds(path, text.as_bytes()),
+            None => path.symlink_metadata().is_ok(),
+        })
+        .map(|(path, _)| path)
+        .collect())
+}
+
 /// The file as written. Only `machine.lock` names `provided_entries`, even empty: a machine
 /// file without it is one Mars 0.38.0 wrote, where every config entry is provided.
 #[derive(Serialize)]
@@ -866,9 +911,16 @@ struct LockFileOut<'a> {
     provided_entries: Option<&'a std::collections::BTreeSet<(String, String)>>,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     yielded: &'a [YieldedRecord],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    primary: Option<&'a PrimaryRecord>,
 }
 
 fn write_lock_file(path: &Path, lock: &LockFile, machine: bool) -> Result<(), MarsError> {
+    let content = lock_file_text(lock, machine)?;
+    crate::fs::atomic_write_if_changed(path, content.as_bytes()).map(|_| ())
+}
+
+fn lock_file_text(lock: &LockFile, machine: bool) -> Result<String, MarsError> {
     let mut normalized = lock.clone();
     normalized.version = LOCK_VERSION;
     normalized.dependencies.sort_keys();
@@ -891,7 +943,7 @@ fn write_lock_file(path: &Path, lock: &LockFile, machine: bool) -> Result<(), Ma
         });
     }
 
-    let content = toml::to_string_pretty(&LockFileOut {
+    toml::to_string_pretty(&LockFileOut {
         version: normalized.version,
         dependencies: &normalized.dependencies,
         items: &normalized.items,
@@ -899,11 +951,14 @@ fn write_lock_file(path: &Path, lock: &LockFile, machine: bool) -> Result<(), Ma
         dependency_model_aliases: &normalized.dependency_model_aliases,
         provided_entries: machine.then_some(&normalized.provided_entries),
         yielded: &normalized.yielded,
+        primary: normalized.primary.as_ref(),
     })
-    .map_err(|e| LockError::Corrupt {
-        message: format!("failed to serialize lock file: {e}"),
-    })?;
-    crate::fs::atomic_write_if_changed(path, content.as_bytes()).map(|_| ())
+    .map_err(|e| {
+        LockError::Corrupt {
+            message: format!("failed to serialize lock file: {e}"),
+        }
+        .into()
+    })
 }
 
 /// The row of each dependency in `graph`.
@@ -927,26 +982,6 @@ fn dependency_rows(
             (name.clone(), locked)
         })
         .collect()
-}
-
-/// Whether a sync of `graph` changes what `mars.lock` records of the dependencies themselves:
-/// their rows and their model `aliases`. Which items they install is the plan's to say.
-pub(crate) fn dependencies_change(
-    old: &LockFile,
-    graph: &crate::resolve::ResolvedGraph,
-    aliases: &IndexMap<String, ModelAlias>,
-) -> bool {
-    // A row of another layer is in `machine.lock`, and `_self` follows the items.
-    let shared = |rows: IndexMap<SourceName, LockedDependency>| {
-        rows.into_iter()
-            .filter(|(name, _)| {
-                !crate::layer::is_machine_local(name.as_ref())
-                    && name.as_ref() != SourceOrigin::LocalPackage.to_string()
-            })
-            .collect::<IndexMap<_, _>>()
-    };
-    shared(old.dependencies.clone()) != shared(dependency_rows(graph, &BTreeMap::new()))
-        || old.dependency_model_aliases != *aliases
 }
 
 pub(crate) fn build(
@@ -1000,15 +1035,18 @@ pub(crate) fn build(
                     .into());
                 }
             }
-            ActionTaken::Removed | ActionTaken::Skipped | ActionTaken::Kept => {}
+            ActionTaken::Removed
+            | ActionTaken::Skipped
+            | ActionTaken::Repaired
+            | ActionTaken::Kept => {}
         }
     }
 
     for outcome in &applied.outcomes {
         match &outcome.action {
             ActionTaken::Removed => {}
-            ActionTaken::Skipped | ActionTaken::Kept => {
-                // Neither action writes bytes; retain the existing ownership and provenance.
+            ActionTaken::Skipped | ActionTaken::Repaired | ActionTaken::Kept => {
+                // None of these writes bytes; retain the existing ownership and provenance.
                 let item_key = item_key(&outcome.item_id);
                 if let Some(old_item) = old_lock.items.get(&item_key) {
                     items.insert(item_key, old_item.clone());
@@ -1135,6 +1173,7 @@ pub(crate) fn build(
         config_entries,
         provided_entries,
         yielded: Vec::new(),
+        primary: None,
         dependency_model_aliases: IndexMap::new(),
         displaced_committed: IndexMap::new(),
     })
@@ -1207,7 +1246,7 @@ pub fn apply_apply_outcomes_to_lock(
     for outcome in outcomes {
         match outcome.action {
             ActionTaken::Removed => {}
-            ActionTaken::Skipped => {
+            ActionTaken::Skipped | ActionTaken::Repaired => {
                 let key = item_key(&outcome.item_id);
                 if lock.items.contains_key(&key) {
                     continue;
@@ -1365,35 +1404,11 @@ pub struct CompiledNativeOutput {
     pub installed_checksum: ContentHash,
 }
 
-/// How a freshly compiled native output compares to the previous lock at the same
-/// `(target_root, dest_path)`.
+/// What writing a native agent file did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeOutputChange {
     Added,
     Updated,
-}
-
-/// Whether a freshly compiled native output is new or content-changed vs the
-/// previous lock at the same `(target_root, dest_path)`. Lets the sync summary
-/// count only real emissions — steady-state re-emits don't inflate the count.
-pub fn native_output_change(
-    old: &LockFile,
-    out: &CompiledNativeOutput,
-) -> Option<NativeOutputChange> {
-    for item in old.items.values() {
-        for output in &item.outputs {
-            if output.target_root == out.target_root
-                && crate::target::dest_paths_equivalent(output.dest_path.as_str(), &out.dest_path)
-            {
-                return match output.installed_checksum() {
-                    Some(checksum) if checksum == &out.installed_checksum => None,
-                    Some(_) => Some(NativeOutputChange::Updated),
-                    None => Some(NativeOutputChange::Added),
-                };
-            }
-        }
-    }
-    Some(NativeOutputChange::Added)
 }
 
 pub fn apply_removed_native_outputs<'a>(
@@ -1794,6 +1809,7 @@ mod tests {
             config_entries: BTreeMap::new(),
             provided_entries: Default::default(),
             yielded: Vec::new(),
+            primary: None,
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
         }
@@ -2190,6 +2206,7 @@ installed_checksum = "sha256:bbb"
             config_entries: BTreeMap::new(),
             provided_entries: Default::default(),
             yielded: Vec::new(),
+            primary: None,
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
         };
@@ -2277,6 +2294,7 @@ installed_checksum = "sha256:bbb"
             config_entries: BTreeMap::new(),
             provided_entries: Default::default(),
             yielded: Vec::new(),
+            primary: None,
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
         };
@@ -2358,6 +2376,7 @@ installed_checksum = "sha256:bbb"
             config_entries: BTreeMap::new(),
             provided_entries: Default::default(),
             yielded: Vec::new(),
+            primary: None,
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
         };
@@ -2469,6 +2488,7 @@ installed_checksum = "sha256:bbb"
                     installed_checksum: "sha256:opencode".into(),
                 }],
                 removed_dest_paths: Vec::new(),
+                unwritten_skill_md: Default::default(),
             }],
         );
         assert!(view.contains_output(".mars", "agents/coder.md"));
@@ -2491,6 +2511,7 @@ installed_checksum = "sha256:bbb"
                     installed_checksum: "sha256:opencode".into(),
                 }],
                 removed_dest_paths: Vec::new(),
+                unwritten_skill_md: Default::default(),
             }],
         );
         assert!(view.contains_output(".opencode", "agents/coder.md"));
@@ -2512,6 +2533,7 @@ installed_checksum = "sha256:bbb"
                     installed_checksum: "sha256:opencode".into(),
                 }],
                 removed_dest_paths: Vec::new(),
+                unwritten_skill_md: Default::default(),
             }],
         );
         assert!(lock.contains_output(".opencode", "agents/coder.md"));
@@ -2525,6 +2547,7 @@ installed_checksum = "sha256:bbb"
                 errors: Vec::new(),
                 synced_outputs: Vec::new(),
                 removed_dest_paths: vec!["agents/coder.md".to_string()],
+                unwritten_skill_md: Default::default(),
             }],
         );
         assert!(!lock.contains_output(".opencode", "agents/coder.md"));
@@ -2573,6 +2596,7 @@ installed_checksum = "sha256:bbb"
         nodes.insert(
             git_name.clone(),
             ResolvedNode {
+                broken_links: Some(Default::default()),
                 fetch_url: None,
                 source_name: git_name.clone(),
                 source_id: SourceId::git_with_subpath(
@@ -2599,6 +2623,7 @@ installed_checksum = "sha256:bbb"
         nodes.insert(
             path_name.clone(),
             ResolvedNode {
+                broken_links: Some(Default::default()),
                 fetch_url: None,
                 source_name: path_name.clone(),
                 source_id: SourceId::Path {
@@ -2654,6 +2679,7 @@ installed_checksum = "sha256:bbb"
             config_entries: std::collections::BTreeMap::new(),
             provided_entries: Default::default(),
             yielded: Vec::new(),
+            primary: None,
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
         };
@@ -2701,6 +2727,7 @@ installed_checksum = "sha256:bbb"
         nodes.insert(
             source_name.clone(),
             ResolvedNode {
+                broken_links: Some(Default::default()),
                 fetch_url: None,
                 source_name: source_name.clone(),
                 source_id: SourceId::git_with_subpath("https://example.com/base.git".into(), None),
@@ -2789,6 +2816,7 @@ installed_checksum = "sha256:bbb"
             config_entries: std::collections::BTreeMap::new(),
             provided_entries: Default::default(),
             yielded: Vec::new(),
+            primary: None,
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
         };
@@ -2902,6 +2930,7 @@ installed_checksum = "sha256:bbb"
             config_entries: std::collections::BTreeMap::new(),
             provided_entries: Default::default(),
             yielded: Vec::new(),
+            primary: None,
             dependency_model_aliases: IndexMap::new(),
             displaced_committed: IndexMap::new(),
         };

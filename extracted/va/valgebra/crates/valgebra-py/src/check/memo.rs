@@ -14,7 +14,7 @@
 //!
 //! The memo answers a definition at a value from the walk that answered it
 //! before, so each pair is walked once. It is kept where it can be read as the
-//! value's own answer, which is four conditions:
+//! value's own answer, which is three conditions:
 //!
 //! - **An answer holds for a walk that would not have stopped.** A walk that
 //!   decided used some of each bound, [`Room`]'s two counts past where it
@@ -31,10 +31,6 @@
 //!   past the bounds stops every walk of it, and a memo keeping decided walks
 //!   alone would keep nothing for it. A fatal signal unwinds the walk, and
 //!   nothing is kept.
-//! - **Only a definition that reaches no code the walk calls at each
-//!   occurrence**: no predicate, and no class whose metaclass answers
-//!   `isinstance` itself. Both are promised a call wherever the walk reaches
-//!   them, and a memo would choose which of an impure answer's readings counts.
 //! - **For the length of the call.** The memo lives in the call's
 //!   [`WalkState`](super::WalkState) and is dropped with it.
 //! - **Holding each Python value it keys.** A key is the value's address, and
@@ -45,6 +41,17 @@
 //!   while it is walked, and a string of it is keyed by its text, since an
 //!   object's key is read through a node built where it is asked
 //!   ([`Value::id`]).
+//!
+//! A definition that reaches a predicate, or a class whose metaclass answers
+//! `isinstance`, is kept as any other: the walk of one definition at one value
+//! reads its user code under one assignment of a set to each predicate, and
+//! asks it once.
+//!
+//! **A scalar is walked again, not kept, where its definition alone reads it**
+//! ([`MemoPlan::alone`]). A scalar has no part, so a body naming no definition
+//! at the value itself walks no reference there, and the walks of a container
+//! that meet the scalar are the ones its own pairs count. Keeping it would cost
+//! more than walking it, over every scalar of the value.
 //!
 //! Remembering costs a hash insert and a reference a walk, so it runs only
 //! where it can be found again: in the walk of a member after the first, of a
@@ -62,12 +69,11 @@
 use std::cell::Cell;
 
 use pyo3::prelude::*;
-use pyo3::types::PyType;
 use rustc_hash::{FxHashMap, FxHashSet};
-use valgebra_core::{Constraint, DefIx, PathSegment, Schema, Violation};
+use valgebra_core::{DefIx, PathSegment, Schema, Violation};
 
 use crate::codes::Code;
-use crate::input::Value;
+use crate::input::{Exact, Value};
 
 /// The definitions a plan can name, one bit each in a `u128`. The validator
 /// refuses a table longer than that (`MAX_DEFINITIONS`), so every table it
@@ -84,52 +90,221 @@ const _: () = assert!(crate::validator::MAX_DEFINITIONS <= PLANNED_DEFINITIONS);
 /// does with room for a value dearer to read.
 pub(crate) const UNARMED_MEETS: usize = 3;
 
-/// Which definitions a walk may remember, and which nodes arm it: built once
-/// per validator, beside the other plans in its index.
+/// Which nodes arm the memo, and what each definition's body reads at a value:
+/// built once per validator, beside the other plans in its index.
 #[derive(Default)]
 pub(crate) struct MemoPlan {
-    /// One bit per definition whose walk may be kept: no predicate and no
-    /// hooked class in its body or in any definition it reaches.
-    remembered: u128,
     /// The member buffers, by address, of the unions and meets two of whose
-    /// members reach a remembered definition, and the clause buffers of the
-    /// maps two of whose clauses do.
+    /// members reach a definition in common, and the clause buffers of the maps
+    /// two of whose clauses do.
     shared: FxHashSet<usize>,
-    /// By definition, as many walk levels as its body can open before it names
-    /// another definition. Every level a walk opens is below some reference it
-    /// entered, so what a walk reached is read at the references alone, and the
-    /// walk's per-node path carries no count for it.
-    levels: Box<[usize]>,
+    /// What each definition's body reads, by definition.
+    bodies: Box<[Body]>,
+}
+
+/// What a definition's body reads before it names another definition.
+pub(crate) struct Body {
+    /// As many walk levels as it can open. Every level a walk opens is below
+    /// some reference it entered, so what a walk reached is read at the
+    /// references alone, and the walk's per-node path carries no count for it.
+    pub(crate) levels: usize,
+    /// Whether it names no definition at the value itself, so it alone reads a
+    /// value with no parts.
+    pub(crate) alone: bool,
+    /// The exact scalar types whose every value it answers alike, and those of
+    /// them it admits, as [`Read`] holds them.
+    told: u8,
+    admitted: u8,
+}
+
+impl Body {
+    pub(crate) fn of(schema: &Schema) -> Body {
+        let Read {
+            told,
+            admitted,
+            names,
+            height,
+        } = Read::of(schema);
+        Body {
+            // A node opens at most two levels, a meet and a record read at one
+            // element; the two levels past that are the reference's own.
+            levels: 2 * height + 2,
+            alone: !names,
+            told,
+            admitted,
+        }
+    }
+
+    /// What this body answers for every value of the exact scalar type `exact`,
+    /// or `None` where the answer is the value's.
+    #[inline]
+    pub(crate) fn told(&self, exact: Exact) -> Option<bool> {
+        let bit = exact as u8;
+        (self.told & bit != 0).then_some(self.admitted & bit != 0)
+    }
+}
+
+/// What one reading of a schema tells of it, for its [`Body`].
+///
+/// A type is one kind of the values, and a set is told kind by kind: a union,
+/// a meet and a complement hold of one kind what the same operation of their
+/// parts at that kind holds [FCB08, Def. 4.1]. So one reading tells every type,
+/// an operation on sets being one on their bits, where a reading for each type
+/// and each answer costs the compile of a recursive type a quarter.
+#[derive(Clone, Copy)]
+struct Read {
+    /// The exact scalar types the set admits every value of or refuses every
+    /// value of, and which of them it admits, as their [`Exact`] bits: a bit of
+    /// `admitted` that `told` lacks says nothing. A type left out of `told` takes
+    /// the value to tell, as a bound, a literal, a class and a definition do:
+    /// each may run a caller's code, so a node with one is asked of the value
+    /// whatever its other parts tell.
+    told: u8,
+    admitted: u8,
+    /// Whether it names a definition at the value it reads, not below a part of
+    /// it. An attribute is no part: a scalar has attributes, and each is read as
+    /// a value of its own.
+    names: bool,
+    /// How many nodes its longest path holds, references not followed.
+    height: usize,
+}
+
+impl Read {
+    /// The bits of every scalar type.
+    const EVERY: u8 = Exact::None as u8
+        | Exact::Bool as u8
+        | Exact::Int as u8
+        | Exact::Float as u8
+        | Exact::Str as u8
+        | Exact::Bytes as u8;
+    /// Those of `int`, which `bool` subclasses.
+    const INTS: u8 = Exact::Int as u8 | Exact::Bool as u8;
+
+    /// A node of no child, which holds every value of the types `admitted` and
+    /// none of another.
+    const fn exactly(admitted: u8) -> Read {
+        Read {
+            told: Self::EVERY,
+            admitted,
+            names: false,
+            height: 1,
+        }
+    }
+
+    /// A node of no child, which takes the value at each type.
+    const fn asking(names: bool) -> Read {
+        Read {
+            told: 0,
+            admitted: 0,
+            names,
+            height: 1,
+        }
+    }
+
+    fn complement(self) -> Read {
+        Read {
+            admitted: self.told & !self.admitted,
+            ..self
+        }
+    }
+
+    /// The union of what `part` reads of each member. A type one member leaves to
+    /// the value is the value's, whatever another holds.
+    fn of_each<'a>(members: impl Iterator<Item = &'a Schema>, part: fn(Read) -> Read) -> Read {
+        let (mut admitted, mut told) = (0, Self::EVERY);
+        let (mut names, mut height) = (false, 0);
+        for member in members {
+            let one = part(Read::of(member));
+            admitted |= one.admitted;
+            told &= one.told;
+            names |= one.names;
+            height = height.max(one.height);
+        }
+        Read {
+            told,
+            admitted,
+            names,
+            height,
+        }
+    }
+
+    fn of(schema: &Schema) -> Read {
+        let below = match schema {
+            Schema::Anything(_) => return Read::exactly(Self::EVERY),
+            Schema::Nothing => return Read::exactly(0),
+            Schema::NoneType => return Read::exactly(Exact::None as u8),
+            Schema::Bool => return Read::exactly(Exact::Bool as u8),
+            Schema::Int => return Read::exactly(Self::INTS),
+            Schema::Float => return Read::exactly(Exact::Float as u8),
+            Schema::Str => return Read::exactly(Exact::Str as u8),
+            Schema::Bytes => return Read::exactly(Exact::Bytes as u8),
+            Schema::Literal(_) | Schema::Instance(_) | Schema::SelfRef(_) => {
+                return Read::asking(false);
+            }
+            Schema::Ref(_) => return Read::asking(true),
+            // Its parts are not the value: they count in its height alone.
+            Schema::Seq { .. } | Schema::Coll { .. } | Schema::KeyedMap { .. } => Read {
+                height: height(schema) - 1,
+                ..Read::exactly(0)
+            },
+            Schema::AttrRecord { fields } => Read {
+                told: 0,
+                ..Read::of_each(fields.iter().map(|field| &field.schema), |one| one)
+            },
+            // A base refuses before a constraint is asked.
+            Schema::Refine { base, .. } => {
+                let base = Read::of(base);
+                Read {
+                    told: base.told & !base.admitted,
+                    ..base
+                }
+            }
+            Schema::Union(members) => Read::of_each(members.iter(), |one| one),
+            // A meet refuses what a member refuses: the union of the complements, left out.
+            Schema::Intersection(members) => {
+                Read::of_each(members.iter(), Read::complement).complement()
+            }
+            Schema::Complement(inner) => Read::of(inner).complement(),
+        };
+        Read {
+            height: below.height + 1,
+            ..below
+        }
+    }
 }
 
 impl MemoPlan {
     /// The walk levels a body of this definition can open by itself; past
     /// what the plan reads, any number.
     pub(crate) fn levels(&self, def: DefIx) -> usize {
-        self.levels.get(def.get()).copied().unwrap_or(usize::MAX)
+        self.bodies
+            .get(def.get())
+            .map_or(usize::MAX, |body| body.levels)
     }
 
-    /// Whether a walk of this definition may be kept.
+    /// Whether the plan holds this definition, so a walk of it may be kept.
     #[inline]
     pub(crate) fn remembers(&self, def: DefIx) -> bool {
-        def.get() < PLANNED_DEFINITIONS && (self.remembered >> def.get()) & 1 == 1
+        def.get() < self.bodies.len()
     }
 
-    /// Whether two members of the node owning this buffer reach a remembered
-    /// definition in common.
+    /// What this definition's body reads, where it alone reads a value with no
+    /// parts: it names no definition but below a list, a set, a tuple or a dict.
+    #[inline]
+    pub(crate) fn alone(&self, def: DefIx) -> Option<&Body> {
+        self.bodies.get(def.get()).filter(|body| body.alone)
+    }
+
+    /// Whether two members of the node owning this buffer reach a definition in
+    /// common.
     pub(crate) fn shares(&self, members: usize) -> bool {
         !self.shared.is_empty() && self.shared.contains(&members)
     }
 }
 
 /// Plan the memo for a finished schema and its definitions.
-pub(crate) fn plan(
-    py: Python<'_>,
-    schema: &Schema,
-    defs: &[Schema],
-    pool: &[Py<PyAny>],
-) -> MemoPlan {
-    if defs.len() > PLANNED_DEFINITIONS {
+pub(crate) fn plan(schema: &Schema, defs: &[Schema]) -> MemoPlan {
+    if !(1..=PLANNED_DEFINITIONS).contains(&defs.len()) {
         return MemoPlan::default();
     }
     // What each body names, closed under naming: a definition reaches what
@@ -145,38 +320,14 @@ pub(crate) fn plan(
         }
         reach = closed;
     }
-    let calling = definitions(
-        defs.iter()
-            .enumerate()
-            .filter(|(_, body)| calls_code(py, body, pool))
-            .map(|(at, _)| at),
-    );
-    let remembered = definitions(
-        reach
-            .iter()
-            .enumerate()
-            .filter(|(at, reached)| (calling >> at) & 1 == 0 && *reached & calling == 0)
-            .map(|(at, _)| at),
-    );
     let mut shared = FxHashSet::default();
-    if remembered != 0 {
-        for body in defs {
-            collect_shared(body, &reach, remembered, UNARMED_MEETS, &mut shared);
-        }
-        collect_shared(schema, &reach, remembered, 0, &mut shared);
+    for body in defs {
+        collect_shared(body, &reach, UNARMED_MEETS, &mut shared);
     }
-    // A node opens at most two levels, a meet and a record read at one element;
-    // the two levels past that are the reference's own. Read only where a walk
-    // can be kept, the one place they are asked.
-    let levels = if remembered == 0 {
-        Box::default()
-    } else {
-        defs.iter().map(|body| 2 * height(body) + 2).collect()
-    };
+    collect_shared(schema, &reach, 0, &mut shared);
     MemoPlan {
-        remembered,
         shared,
-        levels,
+        bodies: defs.iter().map(Body::of).collect(),
     }
 }
 
@@ -185,12 +336,6 @@ fn height(schema: &Schema) -> usize {
     let mut below = 0;
     for_each_child(schema, &mut |child| below = below.max(height(child)));
     below + 1
-}
-
-/// The definitions at these indices, one bit each, every index inside the
-/// plan's table: an index met twice is in the set once.
-fn definitions(indices: impl Iterator<Item = usize>) -> u128 {
-    indices.fold(0, |bits, at| bits | 1 << at)
 }
 
 /// `named` together with everything the definitions it names reach.
@@ -219,34 +364,8 @@ fn name_into(schema: &Schema, bits: &mut u128) {
     for_each_child(schema, &mut |child| name_into(child, bits));
 }
 
-/// Whether a schema, read without following its references -- a reference has
-/// no children to read -- carries code the walk calls at each occurrence: a
-/// predicate, or a class whose metaclass is not `type`. Such a metaclass may
-/// answer `isinstance` itself; telling one that does from one that does not
-/// would read its namespace, and an unreadable class is read as calling code.
-fn calls_code(py: Python<'_>, schema: &Schema, pool: &[Py<PyAny>]) -> bool {
-    match schema {
-        Schema::Refine { base, constraints } => {
-            constraints
-                .iter()
-                .any(|c| matches!(c, Constraint::Predicate(_)))
-                || calls_code(py, base, pool)
-        }
-        Schema::Instance(index) => !pool
-            .get(index.get())
-            .is_some_and(|class| class.bind(py).get_type().is(py.get_type::<PyType>())),
-        _ => {
-            let mut calls = false;
-            for_each_child(schema, &mut |child| {
-                calls = calls || calls_code(py, child, pool);
-            });
-            calls
-        }
-    }
-}
-
 /// Record every union, meet and clause list below `schema` two of whose members
-/// reach a remembered definition in common, and answer the most of them one
+/// reach a definition in common, and answer the most of them one
 /// path below `schema` holds. `around` is how many of them `schema` stands
 /// inside, and in a definition's body as many as leave none out.
 ///
@@ -263,11 +382,10 @@ fn calls_code(py: Python<'_>, schema: &Schema, pool: &[Py<PyAny>]) -> bool {
 fn collect_shared(
     schema: &Schema,
     reach: &[u128],
-    remembered: u128,
     around: usize,
     shared: &mut FxHashSet<usize>,
 ) -> usize {
-    let reached = |named: u128| through(reach, named) & remembered;
+    let reached = |named: u128| through(reach, named);
     let (node, sharing) = match schema {
         Schema::Union(members) | Schema::Intersection(members) => (
             members.as_ptr() as usize,
@@ -286,13 +404,7 @@ fn collect_shared(
     let through_here = around + usize::from(sharing > 0);
     let mut below = 0;
     for_each_child(schema, &mut |child| {
-        below = below.max(collect_shared(
-            child,
-            reach,
-            remembered,
-            through_here,
-            shared,
-        ));
+        below = below.max(collect_shared(child, reach, through_here, shared));
     });
     if sharing == 0 {
         return below;
@@ -722,7 +834,7 @@ impl Kept {
 mod tests {
     use valgebra_core::{DefIx, Schema};
 
-    use super::{Memo, PLANNED_DEFINITIONS, definitions, names};
+    use super::{Memo, PLANNED_DEFINITIONS, names};
 
     /// A reference names its own bit up to the last definition the plan's
     /// table holds, and a reference past it names none: a bit past a `u128`'s
@@ -735,14 +847,6 @@ mod tests {
         assert_eq!(names(&at(PLANNED_DEFINITIONS)), 0);
         let both = Schema::Union(vec![at(PLANNED_DEFINITIONS), at(3)].into());
         assert_eq!(names(&both), 1 << 3);
-    }
-
-    /// The set a plan folds its definitions into holds each index once, an
-    /// index met twice as one met once.
-    #[test]
-    fn a_definition_met_twice_is_in_the_set_once() {
-        assert_eq!(definitions([3, 0, 3].into_iter()), 0b1001);
-        assert_eq!(definitions(std::iter::empty()), 0);
     }
 
     /// Arming marks the memo used for the rest of the call and armed for the

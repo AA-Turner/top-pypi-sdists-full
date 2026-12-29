@@ -437,6 +437,7 @@ class LogTeeMixin:
         client = None
         is_sent = False
         try:
+            from ...delivery.outbox.drain.lanes import _multipart_pending_count
             from ...delivery.transport.deadlines import deadline_scope, without_patience
             from .recovery import _recovery_client
 
@@ -448,7 +449,8 @@ class LogTeeMixin:
                     # it sends this op; this waits for that, never past the deadline.
                     left = deadline - time.monotonic()
                     report = client._drain_for_close(self.run_id, lock_timeout=min(1.0, left))
-                    if not report.lock_busy and not report.remaining:
+                    # Big files wait in a queue of their own, which a run's own pass never sends from.
+                    if not report.lock_busy and report.remaining <= _multipart_pending_count(client.journal):
                         is_sent = not report.dead_lettered and self._has_nothing_left(client)
                         break
                     if report.unreachable or report.auth_blocked:

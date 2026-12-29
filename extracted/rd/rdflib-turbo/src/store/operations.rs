@@ -3,8 +3,9 @@ use oxigraph::sparql::SparqlEvaluator;
 use oxigraph::store::Transaction;
 use pyshacl_turbo_engine::{CompiledShapes, Options};
 use std::sync::Arc;
-use turbo_rdf_io::{DocumentParser, RdfSyntax};
+use turbo_rdf_io::{Declarations, DocumentParser, RdfSyntax};
 
+use crate::document::Document;
 use crate::rdf12::Nesting;
 use crate::{Error, Result};
 
@@ -45,12 +46,10 @@ pub(super) enum Operation {
     QueryGraph(String, String, Option<String>),
     QueryPrepared(String, Option<String>, bool, Option<String>),
     LoadGraph {
-        source: String,
+        source: Document,
         format: RdfSyntax,
         base: Option<String>,
         graph: String,
-        /// The receiver is one graph, with no place for the statements of an N3 formula.
-        single_graph: bool,
     },
     Graphs,
     ForkGraph(Option<String>, super::fork::Placement),
@@ -59,12 +58,13 @@ pub(super) enum Operation {
     Graph(String, bool),
     Len,
     Load {
-        source: String,
+        source: Document,
         format: RdfSyntax,
         base: Option<String>,
     },
     Update(String, Option<String>),
     UpdateGraph(String, String, Option<String>),
+    UpdateUnion(String, Option<String>),
     Infer(String, Option<String>, crate::inference::InferenceRequest),
     InferGraph {
         mode: String,
@@ -128,6 +128,7 @@ impl Operation {
             | Self::Load { .. }
             | Self::Update(..)
             | Self::UpdateGraph(..)
+            | Self::UpdateUnion(..)
             | Self::Infer(..)
             | Self::InferGraph { .. } => true,
             Self::ExpandRules { .. }
@@ -231,7 +232,6 @@ impl Operation {
                 format,
                 base,
                 graph,
-                single_graph,
             } => {
                 // RDFLib parses a dataset document into a Graph's store: default-graph
                 // statements land in the Graph, named graphs in their own contexts.
@@ -243,10 +243,7 @@ impl Operation {
                 if format != RdfSyntax::JsonLd {
                     parser = parser.rename_blank_nodes();
                 }
-                if single_graph {
-                    parser = parser.without_formulas();
-                }
-                let found = parser.parse(&source, |quad| insert_parsed(transaction, quad))?;
+                let found = load(parser, format, &source, transaction)?;
                 serde_json::to_string(&(found.prefixes, found.warnings))
                     .map(Reply::Text)
                     .map_err(runtime)
@@ -371,10 +368,10 @@ impl Operation {
                 format,
                 base,
             } => {
-                let found = DocumentParser::new(format)
+                let parser = DocumentParser::new(format)
                     .with_base_iri(base.as_deref())
-                    .rename_blank_nodes()
-                    .parse(&source, |quad| insert_parsed(transaction, quad))?;
+                    .rename_blank_nodes();
+                let found = load(parser, format, &source, transaction)?;
                 Ok(Reply::Warnings(found.warnings))
             }
             Self::InferGraph {
@@ -408,11 +405,16 @@ impl Operation {
                     .map(Reply::Inference)
             }
             Self::Update(source, bindings) => {
-                execute_update(transaction, source, bindings, None)?;
+                execute_update(transaction, source, bindings, UpdateScope::Default)?;
+                Ok(Reply::Done)
+            }
+            Self::UpdateUnion(source, bindings) => {
+                execute_update(transaction, source, bindings, UpdateScope::Union)?;
                 Ok(Reply::Done)
             }
             Self::UpdateGraph(source, graph, bindings) => {
-                execute_update(transaction, source, bindings, Some(pattern::graph(&graph)?))?;
+                let graph = UpdateScope::Graph(pattern::graph(&graph)?);
+                execute_update(transaction, source, bindings, graph)?;
                 Ok(Reply::Done)
             }
             Self::Query(source, union, bindings) => {
@@ -443,14 +445,25 @@ impl Operation {
     }
 }
 
-/// Add one statement of a document to the pending transaction.
-fn insert_parsed(
+/// Add the statements of a document to the pending transaction.
+fn load(
+    parser: DocumentParser<'_>,
+    format: RdfSyntax,
+    source: &Document,
     transaction: &mut Transaction<'_>,
-    quad: oxigraph::model::QuadRef<'_>,
-) -> Result<()> {
-    Nesting::check_quad(quad)?;
-    transaction.insert(quad);
-    Ok(())
+) -> Result<Declarations> {
+    if format == RdfSyntax::N3 {
+        return source.parse_generalized(parser, |quad| {
+            Nesting::check_term(quad.object)?;
+            transaction.insert_generalized(quad);
+            Ok(())
+        });
+    }
+    source.parse(parser, |quad| {
+        Nesting::check_quad(quad)?;
+        transaction.insert(quad);
+        Ok(())
+    })
 }
 
 pub(super) fn named_graph(source: &str) -> Result<oxigraph::model::NamedOrBlankNode> {
@@ -471,11 +484,19 @@ pub(super) fn runtime(error: impl std::fmt::Display) -> Error {
     Error::Runtime(error.to_string())
 }
 
+/// Where an update reads and writes without GRAPH, WITH or USING.
+enum UpdateScope {
+    Default,
+    Graph(oxigraph::model::GraphName),
+    /// It writes to the default graph, but a WHERE searches all graphs.
+    Union,
+}
+
 fn execute_update(
     transaction: &mut Transaction<'_>,
     source: String,
     bindings: Option<String>,
-    graph: Option<oxigraph::model::GraphName>,
+    scope: UpdateScope,
 ) -> Result<()> {
     let evaluator = if bindings.is_some() {
         SparqlEvaluator::new().with_rdflib_query_context()
@@ -486,9 +507,11 @@ fn execute_update(
     if let Some(bindings) = bindings {
         update = update.with_initial_bindings(super::bindings::decode(&bindings)?);
     }
-    if let Some(graph) = graph {
-        update = update.with_default_graph(graph);
-    }
+    update = match scope {
+        UpdateScope::Default => update,
+        UpdateScope::Graph(graph) => update.with_default_graph(graph),
+        UpdateScope::Union => update.with_default_graph_as_union(),
+    };
     update
         .on_transaction(transaction)
         .execute()

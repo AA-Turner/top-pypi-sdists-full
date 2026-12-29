@@ -52,7 +52,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 log = logging.getLogger(__name__)
 
@@ -162,34 +162,43 @@ def inspect_vault(root_dir: Path | str, *, limit: int = INSPECT_WALK_LIMIT) -> d
 
 # ── export ───────────────────────────────────────────────────────────────
 
-def snapshot_databases(vault_dir: Path, staging: Path) -> list[Path]:
+def snapshot_databases(vault_dir: Path, staging: Path, *, strict: bool = False) -> list[Path]:
     """Consistent copies of every ``*.db`` under ``vault_dir`` via SQLite's
     online backup API — the live files stay open in the running stack."""
     staging.mkdir(parents=True, exist_ok=True)
     out: list[Path] = []
-    for src in sorted(Path(vault_dir).glob("*.db")):
+    sources = (p for p in vault_dir.iterdir() if p.name.endswith(".db")) if strict else Path(vault_dir).glob("*.db")
+    for src in sorted(sources):
+        if strict:
+            from agntspace.infra.vault_archive import local_path
+
+            local_path(src)
         dst = staging / src.name
         try:
             # `with` on a connection commits, it does not close — close explicitly
             # or the handles outlive the snapshot (and on Windows pin the folder).
-            source = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
+            source = sqlite3.connect(src.resolve().as_uri() + "?mode=ro", uri=True)
             try:
                 target = sqlite3.connect(dst)
                 try:
                     source.backup(target)
+                    if strict and target.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                        raise ValueError("Database snapshot failed integrity check")
                 finally:
                     target.close()
             finally:
                 source.close()
             out.append(dst)
         except sqlite3.Error as exc:
+            if strict:
+                raise
             log.warning("snapshot of %s failed (%s); copying the file instead", src.name, exc)
             shutil.copy2(src, dst)
             out.append(dst)
     return out
 
 
-def rekey_credentials(app_home: Path, master_key: str, out_path: Path, *, source_master_key: str | None = None) -> int:
+def rekey_credentials(app_home: Path, master_key: str, out_path: Path, *, source_master_key: str | None = None, strict: bool = False) -> int:
     """Every entry of the app-home store, re-encrypted under ``master_key``
     into ``out_path``. Returns the number of services moved (0 = no store)."""
     from agntspace.infra.credentials import CredentialStore, resolve_master_key
@@ -198,6 +207,8 @@ def rekey_credentials(app_home: Path, master_key: str, out_path: Path, *, source
     if not src_path.is_file():
         return 0
     source = CredentialStore(src_path, master_key=source_master_key if source_master_key is not None else resolve_master_key())
+    if strict and source._read_disk() is None:
+        raise ValueError("Credential store cannot be read")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     if out_path.exists():
         out_path.unlink()
@@ -208,6 +219,10 @@ def rekey_credentials(app_home: Path, master_key: str, out_path: Path, *, source
         if creds:
             target.set(service, creds)
             count += 1
+    if strict:
+        recovered = CredentialStore(out_path, master_key=master_key)
+        if count != len(source.list_services()) or count != len(recovered.list_services()):
+            raise ValueError("Incomplete credential snapshot")
     return count
 
 
@@ -247,7 +262,7 @@ def default_read_workers() -> int:
     return max(2, min(16, (os.cpu_count() or 4) * 2))
 
 
-def _add_files(tar: tarfile.TarFile, root: Path, files: list[Path], report: Progress, total: int, *, workers: int = 8) -> int:
+def _add_files(tar: tarfile.TarFile, root: Path, files: list[Path], report: Progress, total: int, *, workers: int = 8, strict: bool = False) -> int:
     """Add ``files`` to ``tar`` under ``vault/`` with the READS parallel and
     the writes in order. The per-file cost — open, stat, and on Windows the
     scanner's look at every open — dominated a million-file vault at ~60
@@ -258,23 +273,44 @@ def _add_files(tar: tarfile.TarFile, root: Path, files: list[Path], report: Prog
     import io
     from concurrent.futures import ThreadPoolExecutor
 
+    def check_file(st: os.stat_result, fh: BinaryIO) -> None:
+        opened = os.fstat(fh.fileno())
+        if not os.path.samestat(opened, st) or (st.st_size, st.st_mtime_ns) != (opened.st_size, opened.st_mtime_ns):
+            raise ValueError("File changed during backup")
+
     def read(path: Path):
-        st = path.stat()
+        st = path.stat(follow_symlinks=not strict)
+        if strict:
+            import stat
+
+            if not stat.S_ISREG(st.st_mode) or getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise ValueError("Vault entry changed type during backup")
         if st.st_size > INLINE_READ_LIMIT:
             return path, st, None
         with open(path, "rb") as fh:
-            return path, st, fh.read()
+            if strict:
+                check_file(st, fh)
+            data = fh.read()
+            if strict:
+                check_file(st, fh)
+            return path, st, data
 
     def add(path: Path, st: os.stat_result, data: bytes | None) -> None:
         arc = f"vault/{path.relative_to(root).as_posix()}"
-        if data is None:
+        if data is None and not strict:
             tar.add(str(path), arcname=arc, recursive=False)
             return
         info = tarfile.TarInfo(arc)
-        info.size = len(data)
+        info.size = st.st_size if data is None else len(data)
         info.mtime = int(st.st_mtime)
         info.mode = st.st_mode & 0o7777 or 0o644
-        tar.addfile(info, io.BytesIO(data))
+        if data is None:
+            with path.open("rb") as fh:
+                check_file(st, fh)
+                tar.addfile(info, fh)
+                check_file(st, fh)
+        else:
+            tar.addfile(info, io.BytesIO(data))
 
     done = 0
     if workers <= 1:
@@ -301,6 +337,7 @@ def build_export_archive(
     app_home: Path,
     master_key: str,
     out_path: Path,
+    encrypted_sink: BinaryIO | None = None,
     progress: Progress | None = None,
     source_master_key: str | None = None,
     workers: int | None = None,
@@ -311,20 +348,30 @@ def build_export_archive(
     root = Path(root_dir)
     internals = root / "agntspace"
     report = progress or (lambda step, done, total: None)
-    staging = Path(tempfile.mkdtemp(prefix="agntspace-move-"))
+    strict = encrypted_sink is not None
+    staging = Path(tempfile.mkdtemp(prefix="agntspace-move-", dir=app_home if strict else None))
     try:
+        if strict:
+            from agntspace.infra.vault_archive import backup_files
+
+            # Validate the source tree before opening any database or credential.
+            if not internals.is_dir():
+                raise ValueError("Missing Vault")
+            checked = list(backup_files(root))
         report("snapshot", 0, 1)
-        snapshots = snapshot_databases(internals, staging / "db") if internals.is_dir() else []
+        snapshots = snapshot_databases(internals, staging / "db", strict=strict) if strict or internals.is_dir() else []
+        if strict and {entry.name for entry in checked if entry.parent == internals and entry.name.endswith(".db")} != {db.name for db in snapshots}:
+            raise ValueError("Database list changed during backup")
         report("snapshot", 1, 1)
-        services = rekey_credentials(Path(app_home), master_key, staging / CREDENTIALS, source_master_key=source_master_key)
+        services = rekey_credentials(Path(app_home), master_key, staging / CREDENTIALS, source_master_key=source_master_key, strict=strict)
         cfg = curated_config(Path(app_home) / "config.toml")
         import tomli_w
 
         (staging / CONFIG).write_bytes(tomli_w.dumps(cfg).encode("utf-8"))
 
         files: list[Path] = []
-        for p in root.rglob("*"):
-            if not p.is_file():
+        for p in (checked if strict else root.rglob("*")):
+            if not strict and not p.is_file():
                 continue
             if len(files) % 1000 == 0:
                 report("listing", len(files), 0)
@@ -357,8 +404,8 @@ def build_export_archive(
         # scanner) dominates a vault of a million small files; bytes on a LAN
         # are not the bottleneck. Measured 2026-09-08: ~60 files/s on the
         # owner's 1.21 M-file vault, i.e. hours — the job says so (eta).
-        with tarfile.open(out_path, mode="w:gz", compresslevel=1) as tar:
-            done = _add_files(tar, root, files, report, total, workers=workers if workers is not None else default_read_workers())
+        with tarfile.open(out_path, mode="w:gz", fileobj=encrypted_sink, compresslevel=1, dereference=strict) as tar:
+            done = _add_files(tar, root, files, report, total, strict=strict, workers=workers if workers is not None else default_read_workers())
             for s in snapshots:
                 tar.add(str(s), arcname=f"vault/agntspace/{s.name}", recursive=False)
                 done += 1
@@ -367,7 +414,7 @@ def build_export_archive(
                 if src.is_file():
                     tar.add(str(src), arcname=f"{MOVE_DIR}/{name}", recursive=False)
             report("archive", total, total)
-        manifest["bytes"] = out_path.stat().st_size
+        manifest["bytes"] = encrypted_sink.tell() if strict else out_path.stat().st_size
         return manifest
     finally:
         shutil.rmtree(staging, ignore_errors=True)

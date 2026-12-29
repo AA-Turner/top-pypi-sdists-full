@@ -28,10 +28,11 @@ class SamplesView(StrEnum):
     sample arrive, and what each producer cannot capture (`run`). `tasks`: the run's tasks (`split`). `task`: one
     `task`, its totals the train split's. `task_samples`, `curve`: one `task`'s samples, its reward by step
     (`split`). `compare`: one `task` `at` steps or checkpoints. `task_list`: one part's tasks over the whole run,
-    worst first (`run`, `split` train|eval the part, default train; `sort` worst|name|episodes|rate|scoredSteps,
-    `direction`, `search`, `filter` an outcome, `snapshot`): train worst = least learning signal, eval worst = last
+    worst first (`run`, `split` train|eval the part, default train; `sort` worst|name|episodes|rate|scoredSteps|
+    newly_passing, `direction`, `search`, `filter` an outcome or what broke, `dataset`, `snapshot`): train worst = least learning signal, eval worst = last
     validation failed. `task_history`: one task's rows per (step, writing) in a part, with data pass and time
-    (`run`, `task` its key, `split`, `snapshot`). `best_checkpoint`: by `metric`, `mode`. `points`: per-sample
+    (`run`, `task` its key, `split`, `dataset`, `snapshot`). `dataset_scores`: each dataset's scores at every step of a
+    part (`run`, `split` eval|train, default eval, `snapshot`), whether each changed by more than luck. `best_checkpoint`: by `metric`, `mode`. `points`: per-sample
     metrics: the run's keys (`run`), one key's series (`run`, `metric` = the key, `split`, `by` step|update|run), or
     one sample's (`sample`, optional `metric`). `points_capture`: per step, declared vs received and the loss checks
     (`run`)."""
@@ -50,6 +51,7 @@ class SamplesView(StrEnum):
     TASK_LIST = "task_list"
     TASK_SAMPLES = "task_samples"
     TASK_HISTORY = "task_history"
+    DATASET_SCORES = "dataset_scores"
     CURVE = "curve"
     COMPARE = "compare"
     BEST_CHECKPOINT = "best_checkpoint"
@@ -60,7 +62,8 @@ class SamplesView(StrEnum):
 
 #: The run-wide task reads' parts (`EpisodeTaskPart`) and outcomes (server `selection.OUTCOMES`).
 _PARTS = ("train", "eval")
-_OUTCOMES = ("passed", "failed", "no_verdict", "no_score")
+_OUTCOMES = ("passed", "failed", "no_verdict", "no_score", "never_passed")
+_BROKE = "broke."
 
 
 def _get_part(view: SamplesView, query: SamplesQuery) -> str:
@@ -72,23 +75,32 @@ def _get_part(view: SamplesView, query: SamplesQuery) -> str:
 
 def _list_task_totals(client: Any, query: SamplesQuery) -> dict:
     """One part's tasks over the whole run (`/episode-task-totals`); `filter` is an outcome, `outcomes.<name>` as
-    `episodes` step_tasks takes it, or the bare name."""
+    `episodes` step_tasks takes it, or the bare name; or `broke.<code>`, a key of the rows' `breaks`."""
     check_sort("samples", SamplesView.TASK_LIST.value, query, TOTALS_SORTS)
-    outcome = query.filter.removeprefix("outcomes.") or None
+    broke = query.filter.removeprefix(_BROKE) if query.filter.startswith(_BROKE) else None
+    outcome = None if broke else query.filter.removeprefix("outcomes.") or None
     if outcome is not None and outcome not in _OUTCOMES:
         raise ToolError(f"samples view=task_list filters by an outcome, `outcomes.<name>` with name one of "
-                        f"{', '.join(_OUTCOMES)}; not `{query.filter}`")
+                        f"{', '.join(_OUTCOMES)}, or by what broke, `broke.<code>` (a key of `breaks`); not `{query.filter}`")
     sort = "scored_steps" if query.sort == SamplesSort.SCORED_STEPS else query.sort or None
     return read_page(query, lambda snapshot: client.list_episode_task_totals(
         query.run, part=_get_part(SamplesView.TASK_LIST, query), sort=sort, direction=query.direction or None,
-        search=query.search or None, outcome=outcome, cursor=query.cursor, limit=query.limit,
+        search=query.search or None, outcome=outcome, broke=broke, dataset=query.dataset or None, has_facts=True if broke else None,
+        cursor=query.cursor, limit=query.limit,
         evidence_snapshot=snapshot))  # fmt: skip
 
 
 def _read_task_history(client: Any, query: SamplesQuery) -> dict:
     """One task's `rows` per (step, writing) in a part, and its `points` (passed and failed per step)."""
     return read_page(query, lambda snapshot: client.get_episode_task_history(
-        query.run, query.task, evidence_snapshot=snapshot, part=_get_part(SamplesView.TASK_HISTORY, query)))
+        query.run, query.task, evidence_snapshot=snapshot, part=_get_part(SamplesView.TASK_HISTORY, query),
+        dataset=query.dataset or None))  # fmt: skip
+
+
+def _read_dataset_scores(client: Any, query: SamplesQuery) -> dict:
+    """Each dataset's points and change; the part is eval unless `split` names train."""
+    part = _get_part(SamplesView.DATASET_SCORES, query) if query.split else "eval"
+    return read_page(query, lambda snapshot: client.get_episode_dataset_scores(query.run, part=part, evidence_snapshot=snapshot))
 
 
 def _list_samples(client: Any, query: SamplesQuery) -> dict:
@@ -512,23 +524,25 @@ def _read_sample(client: Any, query: SamplesQuery) -> dict:
 #: `task` dropped there reads as that task's. A sample's own views name one sample, never a narrowed list.
 _TASK_READS = frozenset(SamplesView) - {
     SamplesView.TASK_LIST, SamplesView.FAILURES, SamplesView.LIST, SamplesView.CAPTURE, SamplesView.BEST_CHECKPOINT,
-    SamplesView.POINTS, SamplesView.POINTS_CAPTURE}
+    SamplesView.POINTS, SamplesView.POINTS_CAPTURE, SamplesView.DATASET_SCORES}
 #: The run-wide task list's own arguments, as the tab sends them (`episodes` reads the rest of the page's).
 _PAGE_ARGUMENTS: tuple[tuple[str, str, frozenset[SamplesView]], ...] = (
     ("task", "task", _TASK_READS),
     *((name, name, frozenset({SamplesView.TASK_LIST})) for name in ("filter", "search", "sort", "direction")),
+    ("dataset", "dataset", frozenset({SamplesView.TASK_LIST, SamplesView.TASK_HISTORY})),
     # The step task rows' own (`episodes` view=step_tasks): refused, never dropped.
     *((name, field_name, frozenset()) for name, field_name in (("task_search", "task_search"),
                                                               ("mixed_only", "show_mixed_only"),
                                                               ("then_by", "then_by"))),
     # verdict's route reads the sample as it is now and takes no snapshot.
-    ("snapshot", "snapshot", frozenset({SamplesView.TASK_LIST, SamplesView.TASK_HISTORY})),
+    ("snapshot", "snapshot", frozenset({SamplesView.TASK_LIST, SamplesView.TASK_HISTORY, SamplesView.DATASET_SCORES})),
 )
 
 #: Each view: the arguments it needs, and its read.
 READS: dict[SamplesView, tuple[tuple[str, ...], Callable[[Any, SamplesQuery], dict]]] = {
     SamplesView.TASK_LIST: (("run",), _list_task_totals),
     SamplesView.TASK_HISTORY: (("run", "task"), _read_task_history),
+    SamplesView.DATASET_SCORES: (("run",), _read_dataset_scores),
     SamplesView.TOKENS: (("sample",), lambda c, q: c.get_sample_tokens(q.sample, start=q.start, end=q.end)),
     SamplesView.HARDWARE: (("sample",), lambda c, q: c.get_sample_hardware(q.sample)),
     SamplesView.FAILURES: (("run", "step"), lambda c, q: c.get_step_failures(q.run, step=q.step,

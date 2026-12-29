@@ -6,8 +6,16 @@ import typing
 from importlib import import_module
 
 if typing.TYPE_CHECKING:
-    from .types import SemanticModelQueryRequestInOrderItem
-_dynamic_imports: typing.Dict[str, str] = {"SemanticModelQueryRequestInOrderItem": ".types"}
+    from .types import (
+        SemanticModelExportRequestInFormat,
+        SemanticModelExportRequestInOrderItem,
+        SemanticModelQueryRequestInOrderItem,
+    )
+_dynamic_imports: typing.Dict[str, str] = {
+    "SemanticModelExportRequestInFormat": ".types",
+    "SemanticModelExportRequestInOrderItem": ".types",
+    "SemanticModelQueryRequestInOrderItem": ".types",
+}
 
 
 def __getattr__(attr_name: str) -> typing.Any:
@@ -31,4 +39,8 @@ def __dir__():
     return sorted(lazy_attrs)
 
 
-__all__ = ["SemanticModelQueryRequestInOrderItem"]
+__all__ = [
+    "SemanticModelExportRequestInFormat",
+    "SemanticModelExportRequestInOrderItem",
+    "SemanticModelQueryRequestInOrderItem",
+]

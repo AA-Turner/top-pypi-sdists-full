@@ -82,7 +82,7 @@ def stop(store, tid: int) -> bool:
     store.audit('task', tid, 'stopped_turn', 'owner', detail={'starting': True} if at_start else None)
     # ...AND WHAT WAITED IS HANDED OVER IN THE SAME STEP (2026-11-12): his waiting lines are heard now, under the stop - the turn that answers
     # them takes them as it begins (send_prompt), already heard
-    if isinstance(s, general.GeneralSession) and (rows := [r for r in store.list_comments(int(tid), internal=True) if r.get('ActorType') == general.WAITING_TYPE]):
+    if isinstance(s, general.GeneralSession) and (rows := general.kept_rows(store, int(tid))):
         from . import conversation
         with store.lock: conversation.hear(store, tid, rows, standing=True); start(store, tid)       # ...one step: the turn under them is a start's from its first read
     return True
@@ -325,7 +325,7 @@ def ran_on(store, tid: int, sid: str, road: str) -> None:
     with store.lock:
         r = store.cx.execute("SELECT * FROM chatlog WHERE TaskId=? AND Kind='turn' AND Parent IS NULL ORDER BY Id DESC LIMIT 1", (int(tid),)).fetchone()
         if not r or (b := json.loads(r['Body'] or '{}')).get('road') or b.get('sid') not in (None, '', sid): return
-        store.cx.execute('UPDATE chatlog SET Body=? WHERE Id=?', (json.dumps({**b, 'road': road}, default=str), r['Id'])); store.cx.commit()
+        store.cx.execute('UPDATE chatlog SET Body=?, Rev=Rev+1 WHERE Id=?', (json.dumps({**b, 'road': road}, default=str), r['Id'])); store.cx.commit()
 
 
 def close_row_(store, row, state: str) -> bool:

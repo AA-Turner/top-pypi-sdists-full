@@ -1,8 +1,5 @@
-"""An app for monitoring game activity of members with Member Audit and Alliance Auth."""
+"""Keep track of inactive members and manage leaves of absence. Built for Alliance Auth."""
 
-# pylint: disable = invalid-name
-default_app_config = "inactivity.apps.InactivityConfig"
-
-__version__ = "3.1.0"
+__version__ = "3.2.0"
 
 __title__ = "Inactivity"

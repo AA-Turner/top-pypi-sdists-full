@@ -83,11 +83,20 @@ export type Approval = "default" | "auto" | "confirm" | "never";
 export type Network = "allow" | "deny" | "allowlist";
 export type Harness = "claude" | "codex" | "pi" | "opencode" | "agy";
 
+/**
+ * What a tool rule does. `allow`, `load` and `defer` all permit the tool. `load` sends its
+ * definition up front, `defer` leaves it out of the request until the Agent asks for it, and with
+ * `allow` the app decides. `load` and `defer` take a whole tool, an MCP server or an MCP tool, never
+ * a pattern (`bash(git *)`). Of the rules that match a call the strictest wins: deny, ask, defer,
+ * load, allow.
+ */
+export type ToolAction = "allow" | "load" | "defer" | "deny" | "ask";
+
 export interface ToolRule {
   /** A canonical capability, `*`, `mcp`, or the author's spelling of an unknown name. */
   capability: string;
   pattern: string | null;
-  action: "allow" | "deny" | "ask";
+  action: ToolAction;
   /**
    * Where the rule came from: `"profile"` (the Agent's own `tools`) or `"package"` (the package's
    * `[package.tools]`, added by `prepare` to an Agent that does not name the key). `read` of one
@@ -250,8 +259,14 @@ export interface ManifestFields {
   "uses-providers"?: string[];
   "requires-mars"?: string;
   "requires-meridian"?: string;
+  /** `agent` is the package's own Agent to start by default, by its file name; `check` reports a
+   * name the package doesn't ship. */
+  primary?: { agent: string };
+  /** @deprecated The older spelling of `primary.agent`, returned where the file has it: read
+   * `primary?.agent ?? fields["primary-agent"]`. */
+  "primary-agent"?: string;
   /** Rules added to every agent the package ships; omitted when empty. */
-  tools?: Record<string, "allow" | "deny" | "ask">;
+  tools?: Record<string, ToolAction>;
   /** By the name the package's own Agents would call each Agent; omitted when empty. `selectItems`
    * finds the Agents (`extended_agents`). */
   agents?: { [name: string]: PackageAgentExtension };
@@ -331,7 +346,7 @@ export interface AgentOverlay {
   "network-deny"?: string[] | { replace: string[] };
   "model-invocable"?: boolean;
   "user-invocable"?: boolean;
-  tools?: Record<string, "allow" | "deny" | "ask">;
+  tools?: Record<string, ToolAction>;
   "model-policies"?: ModelPolicyRule[];
   /** Categories (`lab`); replaces the profile's list and `[settings]`'s. `[]` turns it off. */
   "cross-family"?: string[];
@@ -361,7 +376,7 @@ export interface Settings {
   default_network?: Network;
   "network-allow"?: string[] | { replace: string[] };
   "network-deny"?: string[] | { replace: string[] };
-  tools?: Record<string, "allow" | "deny" | "ask">;
+  tools?: Record<string, ToolAction>;
   harness_order?: string[];
   provider_order?: string[];
   catalog_providers?: string[];
@@ -499,7 +514,6 @@ export interface ToolCatalog {
     syntax: string;
     support:
       | { kind: "per-reference"; singleToolAcrossServers: boolean }
-      | { kind: "connection-tools"; tools: string[] }
       | { kind: "no-name"; note: string }
       | { kind: "ungated" };
   };
@@ -513,7 +527,8 @@ export type Host = Harness | "meridian-flow";
 
 /** One rule's lowering on a host. */
 export interface ProjectedRule {
-  /** The rule as given, in the shape `read` reports it. `origin` is the input's, `"profile"` when it gave none. */
+  /** The rule as given, in the shape `read` reports it, but with `load` and `defer` as `allow` on
+   * every host except `meridian-flow` (`note` says so). `origin` is the input's, `"profile"` when it gave none. */
   rule: ToolRule;
   /**
    * `known`: Mars names the tool; `absent`: the host has no such tool; `unknown`: Mars cannot
@@ -521,50 +536,58 @@ export interface ProjectedRule {
    * with the reason in `note`; `unscopable`: the rule has a pattern and the host's tool takes
    * none. `null` for `*`, which names no tool.
    *
-   * On `meridian-flow`, `mcp(...)` rules and MCP wire tokens lower onto the connection tools
-   * `mcp_describe`, `mcp_call` and `mcp_run`: a deny of any server or tool covers all of them
-   * (which can be broader than written), as does an ask with no allow-list; an allow with no
-   * allow-list loses nothing, and an allow or ask under an allow-list is `known` with no native
-   * names and a `note` saying none is granted, since granting them would give every connection.
+   * On `meridian-flow`, `mcp(...)` rules and MCP wire tokens name the tool as `mcp(server/tool)`
+   * (`*` for a whole segment), with or without an allow-list. A name `matchToolPattern`
+   * cannot match (`mcp__server__`, `mcp(github/delete_*)`) is `unknown` with a `note` saying why,
+   * and a wire token with a pattern (`mcp__server__tool(x)`) is `unscopable`.
    */
   status: "known" | "absent" | "unknown" | "unscopable" | null;
   /** The permission names the rule keeps. Empty for a gap, and when a stricter rule won every name. */
   native: string[];
   /** The unscoped tool names behind `native`. */
   native_tools: string[];
-  /** Why the rule is not applied as written: the gap's reason, or the overlap with a stricter rule. */
+  /** Why the rule is not applied as written: the gap's reason, the overlap with a stricter rule, or a
+   * `load` or `defer` this host is given as `allow`; joined with `; `. */
   note: string | null;
   /** The stricter rule (`deny bash`) that wins every call or name this rule has. */
-  covered_by: { action: "allow" | "deny" | "ask"; key: string } | null;
+  covered_by: { action: ToolAction; key: string } | null;
 }
 
 export interface ToolProjection {
   host: Host;
-  /** What a tool no rule names gets: the strictest `*` rule's action, or `null` without one. */
-  default: "allow" | "deny" | "ask" | null;
+  /** What a tool no rule names gets: the strictest `*` rule's action, or `null` without one.
+   * `"load"` and `"defer"` only on `meridian-flow`. */
+  default: ToolAction | null;
   /** In the order given. */
   rules: ProjectedRule[];
-  /** The native names that end up allowed, denied and asked, after stricter rules win shared names. */
+  /** The native names that end up with each action, after stricter rules win shared names. A name in
+   * `load` or `defer` is a grant although it is not in `allow`; both lists are empty except on
+   * `meridian-flow`. MCP names (`mcp(github/*)`) can overlap across the lists: see the README. */
   allow: string[];
+  load: string[];
+  defer: string[];
   deny: string[];
   ask: string[];
-  /** Every allow and ask rule's names before conflicts were resolved: what an allowlist keeps available. */
+  /** Every allow, load, defer and ask rule's names before conflicts were resolved: what an allowlist keeps available. */
   available: string[];
 }
 
 /**
  * Lower tool rules (an Agent's `tools` as `prepare` reports it) onto a host, the way `mars sync`
- * does for a harness. Throws `input.invalid` for an unknown host or a rule that does not parse.
+ * does for a harness. Throws `input.invalid` for an unknown host, a rule that does not parse or a
+ * `load` or `defer` with a pattern.
  * A consumer must refuse a rule whose `status` is `unscopable` or `unknown` rather than read only
- * `allow`/`deny`/`ask`: an unscopable `read(src/**): deny` leaves `allow: ["read"]` granting every read.
+ * `allow`/`load`/`defer`/`deny`/`ask`: an unscopable `read(src/**): deny` leaves `allow: ["read"]` granting every read.
  * When a tool is in both `available` and `deny`, `deny` wins.
  */
-export function project(rules: { /** A capability, or a whole key such as `bash(git *)` or `Bash(git push:*)` when `pattern` is absent. */ capability: string; pattern?: string | null; action: "allow" | "deny" | "ask"; origin?: ToolRule["origin"] }[], host: Host): ToolProjection;
+export function project(rules: { /** A capability, or a whole key such as `bash(git *)` or `Bash(git push:*)` when `pattern` is absent. */ capability: string; pattern?: string | null; action: ToolAction; origin?: ToolRule["origin"] }[], host: Host): ToolProjection;
 
 /**
- * Match a concrete simple command, skill name, or MCP server/tool key. Capability names
- * accept Mars aliases. Returns undefined for inputs without a defined meaning, including
- * path scopes, nonliteral skill patterns, and invalid or nonconcrete MCP subjects.
+ * Match a concrete simple command, skill name, or MCP `server/tool` key. Capability names
+ * accept Mars aliases. For MCP, the server is everything before the first `/` and the tool is
+ * the rest, so a tool name may contain `/`. Returns undefined for inputs without a defined
+ * meaning, including path scopes, nonliteral skill patterns, invalid MCP patterns, a `*`
+ * inside an MCP name (`github/delete_*`), and MCP subjects with a segment that is empty or `*`.
  */
 export function matchToolPattern(capability: string, pattern: string, subject: string): boolean | undefined;
 

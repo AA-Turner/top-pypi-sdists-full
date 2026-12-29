@@ -972,7 +972,7 @@ class RawAccountsClient:
         """
         Permanently deletes an account by ID or external ID. With `erase`, the account's personal data is erased in the background before the account is deleted.
 
-        **Rate limit:** 30 requests per minute
+        **Rate limit:** 120 requests per minute
 
         Parameters
         ----------
@@ -2444,7 +2444,7 @@ class AsyncRawAccountsClient:
         """
         Permanently deletes an account by ID or external ID. With `erase`, the account's personal data is erased in the background before the account is deleted.
 
-        **Rate limit:** 30 requests per minute
+        **Rate limit:** 120 requests per minute
 
         Parameters
         ----------

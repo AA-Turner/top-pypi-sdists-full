@@ -121,6 +121,12 @@ class _HarnessRolloutLoop(AsyncRolloutLoop):
                 "`top_p < 1.0` or `top_k > 0` needs the candidate set of every sampled token, which an agent-owned "
                 "loop does not record. Pass a `harness_adapter` so TRL samples each turn, or sample the full vocabulary."
             )
+        if harness_adapter is None and self.config.score_centering:
+            raise ValueError(
+                "`score_centering=True` needs the sampler's top log-probabilities of every sampled token, which an "
+                "agent-owned loop does not record. Pass a `harness_adapter` so TRL samples each turn, or set "
+                "`score_centering=False`."
+            )
         if harness_adapter is None:
             sampling_kwargs = {
                 "temperature": self.config.temperature,
@@ -266,13 +272,13 @@ class _HarnessRolloutLoop(AsyncRolloutLoop):
                 ]
             else:
                 if not isinstance(session, TrainableSession):
-                    raise CaptureContractError("loop-owning training requires OpenEnv fetch_training_trace()")
+                    raise CaptureContractError("loop-owning training requires OpenEnv `fetch_training_trace()`")
                 loop_session = cast(TrainableSession, session)
                 exit_code = 0
                 try:
                     exit_code = loop_session.wait_for_completion()
                 except TimeoutError:
-                    logger.warning("harness agent timed out; training captured turns, timed_out flagged")
+                    logger.warning("harness agent timed out; training captured turns, `timed_out` flagged")
                     timed_out = True
                 try:
                     captured = loop_session.fetch_training_trace()
@@ -281,7 +287,7 @@ class _HarnessRolloutLoop(AsyncRolloutLoop):
                     trace = entries
                 except (ValueError, TypeError, KeyError) as exc:
                     # A session that exited non-zero already reported a failed rollout, whose capture may be
-                    # untrainable (e.g. fatal validation findings). Drop it like a transport failure; a malformed
+                    # untrainable (e.g., fatal validation findings). Drop it like a transport failure; a malformed
                     # capture from a successful rollout still stops the worker.
                     if exit_code != 0:
                         logger.warning("capture of failed rollout (exit code %s) rejected: %s", exit_code, exc)
@@ -445,8 +451,8 @@ class HarnessAsyncGRPOTrainer(AsyncGRPOTrainer):
             Processing class used to process the data, as in [`AsyncGRPOTrainer`].
         harness_adapter (`HarnessAdapter`, *optional*):
             Adapter that lets TRL sample each turn of the session. If `None`, the agent owns its loop and TRL trains on
-            what the session captured, which requires sampling the full vocabulary (`top_p=1.0`, `top_k=0`). Used in
-            the rollout process, so it must be picklable.
+            what the session captured, which requires sampling the full vocabulary (`top_p=1.0`, `top_k=0`) and
+            `score_centering=False`. Used in the rollout process, so it must be picklable.
         rollout_reward_fn (`Callable[[HarnessRolloutOutcome], float | None]`, *optional*):
             Turns a finished session into a reward. Return `None` to mark the rollout unscorable. If `None`, the
             session's verifier reward is used. Called in the rollout process, so it must be picklable, like

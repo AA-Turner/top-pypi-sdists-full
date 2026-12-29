@@ -114,6 +114,7 @@ from sarj_python_lint.rules.no_psycopg_execution_outside_injected_owner import (
     NoPsycopgExecutionOutsideInjectedOwner,
 )
 from sarj_python_lint.rules.no_quadratic_lookup_in_loop import NoQuadraticLookupInLoop
+from sarj_python_lint.rules.no_raise_in_result_function import NoRaiseInResultFunction
 from sarj_python_lint.rules.no_raising_abc_method_without_abstractmethod import (
     NoRaisingAbcMethodWithoutAbstractmethod,
 )
@@ -332,6 +333,7 @@ from sarj_python_lint.rules.no_empty_before_validator_return import NoEmptyBefor
 from sarj_python_lint.rules.no_empty_nominal_id import NoEmptyNominalId
 from sarj_python_lint.rules.no_empty_string_absence_default import NoEmptyStringAbsenceDefault
 from sarj_python_lint.rules.no_empty_string_default import NoEmptyStringDefault
+from sarj_python_lint.rules.no_empty_update_model import NoEmptyUpdateModel
 from sarj_python_lint.rules.no_enum_literal_comparison import NoEnumLiteralComparison
 from sarj_python_lint.rules.no_enum_value_bridge import NoEnumValueBridge
 from sarj_python_lint.rules.no_exception_text_in_500_detail import NoExceptionTextIn500Detail
@@ -414,6 +416,7 @@ from sarj_python_lint.rules.no_work_verb_get_route import NoWorkVerbGetRoute
 from sarj_python_lint.rules.numeric_literal_separators import NumericLiteralSeparators
 from sarj_python_lint.rules.prefer_application_model_joins import PreferApplicationModelJoins
 from sarj_python_lint.rules.prefer_bulk_upsert import PreferBulkUpsert
+from sarj_python_lint.rules.prefer_callback_protocol import PreferCallbackProtocol
 from sarj_python_lint.rules.prefer_connection_execute import PreferConnectionExecute
 from sarj_python_lint.rules.prefer_contextlib_closing import PreferContextlibClosing
 from sarj_python_lint.rules.prefer_contextvar_token_with import PreferContextvarTokenWith
@@ -487,6 +490,7 @@ from sarj_python_lint.rules.require_total_enum_mapping import RequireTotalEnumMa
 from sarj_python_lint.rules.server_proxied_file_upload import ServerProxiedFileUpload
 from sarj_python_lint.rules.service_singleton_delegates_to_bulk import ServiceSingletonDelegatesToBulk
 from sarj_python_lint.rules.stable_retry_idempotency_key import StableRetryIdempotencyKey
+from sarj_python_lint.rules.stale_docstring_parameter import StaleDocstringParameter
 from sarj_python_lint.rules.store_field_update_reuses_upsert import StoreFieldUpdateReusesUpsert
 from sarj_python_lint.rules.store_insert_requires_explicit_conflict_policy import (
     StoreInsertRequiresExplicitConflictPolicy,
@@ -498,6 +502,10 @@ from sarj_python_lint.rules.validator_returns_witness import ValidatorReturnsWit
 
 _AUTHORING_REGISTRY: Mapping[str, type[Rule]] = MappingProxyType(
     {
+        NoRaiseInResultFunction.id: NoRaiseInResultFunction,
+        NoEmptyUpdateModel.id: NoEmptyUpdateModel,
+        PreferCallbackProtocol.id: PreferCallbackProtocol,
+        StaleDocstringParameter.id: StaleDocstringParameter,
         DuplicateBranchPrefix.id: DuplicateBranchPrefix,
         DuplicateBranchTail.id: DuplicateBranchTail,
         RequireClickhouseFinalPrewhere.id: RequireClickhouseFinalPrewhere,

@@ -7,18 +7,22 @@ fake and nothing reaches the network"""
 
 import pytest
 
-from shipmill import release_marks
-from shipmill.agent_marker import marked
 from shipmill.commands import marker_render
-from shipmill.doctor import incident_checks
+from shipmill.commands._doctor.label_rows import incident_rows
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.items.label_registry import PROPOSAL
+from shipmill.domain.items.labelled_issue import LabelledIssue
+from shipmill.domain.marks import intake_marks
+from shipmill.domain.marks.agent_marker import marked
 from shipmill.domain.marks.hand import held
-from shipmill.errors import ReleaseError
-from shipmill.github import PROPOSAL_LABEL, Issue
-from shipmill.operate import Incident, approve, deploy_marker, read_incident
-from shipmill.operations import Code, Refused
+from shipmill.domain.release import release_marks
+from shipmill.domain.release.incident_issue import Incident, read_incident
+from shipmill.domain.release.version import Version
+from shipmill.ops.deploy_proposal import deploy_marker
+from shipmill.ops.operate_approve import approve
+from shipmill.ops.refusal import Code, Refused
+from shipmill.ops.release_proposal import Outcome, close_released, marker, propose
 from shipmill.policy import Lane
-from shipmill.propose import Outcome, close_released, marker, propose
-from shipmill.version import Version
 
 from . import releases
 from .conftest import Repo, at_day
@@ -61,7 +65,7 @@ def test_s160_3d_the_lane_proposals_marker_line_is_the_one_its_lookup_searches_f
 def test_s160_3d_a_lane_proposal_opens_with_its_propose_and_tag_pairs(repo: Repo) -> None:
     repo.merge(1, "Added", "Feature A")
     set_autonomy(repo, 'release = "propose"\n')
-    rc, _ = propose(repo.git, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
+    rc, _ = propose(repo.files, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
     body = repo.github.issues[rc.issue].body
     assert body.startswith(release_marks.lane_pairs("rc", Version.parse("1.1.0rc1")) + "\n")
     assert held(body)[1] == []  # every pair it writes parses
@@ -70,8 +74,8 @@ def test_s160_3d_a_lane_proposal_opens_with_its_propose_and_tag_pairs(repo: Repo
 def test_s160_3d_a_legacy_lane_proposal_is_found_and_rewritten_in_place(repo: Repo) -> None:
     repo.merge(1, "Added", "Feature A")
     set_autonomy(repo, 'release = "propose"\n')
-    old = repo.github.create_issue("Ready to release v9.0.0 on rc", LEGACY_LANE, (PROPOSAL_LABEL,))
-    rc, _ = propose(repo.git, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
+    old = repo.github.create_issue("Ready to release v9.0.0 on rc", LEGACY_LANE, (PROPOSAL,))
+    rc, _ = propose(repo.files, repo.policy, repo.github, proposed(repo, at_day(1)).proposals)
     assert (rc.issue, rc.outcome) == (old, Outcome.UPDATED)  # no duplicate
     assert release_marks.proposed_tag(repo.github.issues[old].body) == Version.parse("1.1.0rc1")
 
@@ -82,7 +86,7 @@ def test_s160_3d_a_legacy_lane_proposal_is_found_and_rewritten_in_place(repo: Re
 def test_s160_d12_close_released_reads_the_tag_pair_not_the_prose(repo: Repo) -> None:
     set_autonomy(repo, 'release = "propose"\n')
     later = releases.lane_proposal("rc", "v1.2.0rc1", "shipmill would release **v1.0.0rc1** on the rc lane now.")
-    number = repo.github.create_issue("Ready to release v1.2.0rc1 on rc", later, (PROPOSAL_LABEL,))
+    number = repo.github.create_issue("Ready to release v1.2.0rc1 on rc", later, (PROPOSAL,))
     done = close_released(repo.policy, repo.github, Lane.RC, Version.parse("1.1.0rc1"), None)
     assert done == f"proposal #{number} names v1.2.0rc1, later than v1.1.0rc1: left open"
 
@@ -90,7 +94,7 @@ def test_s160_d12_close_released_reads_the_tag_pair_not_the_prose(repo: Repo) ->
 def test_s160_d12_a_legacy_lane_proposal_names_no_tag_and_closes_as_another_versions(repo: Repo) -> None:
     # behaviour change: its `would release **v9.0.0**` is prose no reader reads (D-199)
     set_autonomy(repo, 'release = "propose"\n')
-    number = repo.github.create_issue("Ready to release v9.0.0 on rc", marked(LEGACY_LANE), (PROPOSAL_LABEL,))
+    number = repo.github.create_issue("Ready to release v9.0.0 on rc", marked(LEGACY_LANE), (PROPOSAL,))
     close_released(repo.policy, repo.github, Lane.RC, Version.parse("1.1.0rc1"), None)
     assert repo.github.closed[number] == (
         "Released v1.1.0rc1 on the rc lane. This issue proposed another version; the lane released v1.1.0rc1,"
@@ -105,8 +109,8 @@ def test_s160_3d_a_legacy_deploy_proposal_names_no_tag_until_operate_rewrites_it
     # operate run finds it by its marker line and rewrites it in place, so approving works again
     repo, http = setup
     configure(repo, 'deploy.production = "propose"\n')
-    number = repo.github.create_issue("Ready to promote v1.1.0rc1 to production", LEGACY_DEPLOY, (PROPOSAL_LABEL,))
-    with pytest.raises(ReleaseError, match=f"proposal #{number} names no tag; the next operate run rewrites it"):
+    number = repo.github.create_issue("Ready to promote v1.1.0rc1 to production", LEGACY_DEPLOY, (PROPOSAL,))
+    with pytest.raises(ShipmillError, match=f"proposal #{number} names no tag; the next operate run rewrites it"):
         approve(repo.policy, repo.github, "production", dry_run=False)
     run(repo, http, minutes(61))
     assert list(repo.github.issues) == [number]
@@ -138,17 +142,17 @@ def test_s160_d3_an_open_legacy_incident_is_unread_so_a_second_one_opens(failing
     legacy = "<!-- shipmill:incident env=production tag=v1.1.0rc1 to=v1.0.0 state=failing -->\n**production** failed."
     old = repo.github.create_issue("Incident: production fails its health checks on v1.1.0rc1", legacy, ("incident",))
     assert read_incident(repo.github.issues[old]) is None
-    [check] = incident_checks(repo.policy, repo.github)
+    [check] = incident_rows(repo.policy, repo.github)
     assert (check.status, check.name) == ("WARN", "incidents") and f"#{old} is open" in check.detail
     found = fail_three_times(repo, http)
     assert len(repo.github.issues) == 2 and "opened incident" in found["production"].action
-    assert [c.detail for c in incident_checks(repo.policy, repo.github)] == [check.detail]  # the new one is read
+    assert [c.detail for c in incident_rows(repo.policy, repo.github)] == [check.detail]  # the new one is read
 
 
 def test_s160_d3_doctor_checks_no_incident_without_environments(repo: Repo) -> None:
     repo.github.create_issue("Incident: by hand", "down", ("incident",))
-    assert incident_checks(repo.policy, repo.github) == []
-    assert incident_checks(repo.policy, None) == []
+    assert incident_rows(repo.policy, repo.github) == []
+    assert incident_rows(repo.policy, None) == []
 
 
 # -- the guard: a hand pair of a release kind is refused; the session's kinds pass ---------------
@@ -187,7 +191,7 @@ def test_s160_d1_the_session_renders_and_posts_its_intake_pairs(kind: str, keys:
     body = marked(f"{marker_render.render(kind, keys, REPO)}\nWhy, for people.")
     checked(created(body))
     checked(created(body))
-    assert release_marks.stop_reason(body) == "out of budget" if kind == "project-stopped" else release_marks.held(body)
+    assert intake_marks.stop_reason(body) == "out of budget" if kind == "project-stopped" else intake_marks.held(body)
 
 
 @pytest.mark.parametrize("line", ["<!-- shipmill:intake-held -->", "<!-- shipmill:project-stopped -->"])
@@ -212,6 +216,6 @@ def test_s160_3d_a_pair_further_down_or_in_a_persons_text_counts_for_nothing() -
     assert release_marks.incident(marked(f"A note first.\n\n{pair}")) is None  # quoted, not opening
     assert release_marks.incident(pair.replace(marked("x").splitlines()[-1], "")) is None  # no agent marker
     held = releases.held("Waits for room.")
-    assert release_marks.held(held) and not release_marks.held(releases.stopped("moved"))
+    assert intake_marks.held(held) and not intake_marks.held(releases.stopped("moved"))
     assert release_marks.proposal(releases.incident("production", tag="v1.1.0")) is None
-    assert read_incident(Issue(5, "t", releases.lane_proposal("rc", "v1.0.0"))) is None
+    assert read_incident(LabelledIssue(5, "t", releases.lane_proposal("rc", "v1.0.0"))) is None

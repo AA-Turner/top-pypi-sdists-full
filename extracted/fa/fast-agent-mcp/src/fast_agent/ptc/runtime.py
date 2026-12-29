@@ -15,6 +15,7 @@ import fnmatch
 import json
 import re
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import AsyncExitStack, contextmanager, suppress
 from dataclasses import dataclass, field, replace
@@ -59,10 +60,10 @@ from fast_agent.ptc.output import (
     SandboxHelper,
 )
 from fast_agent.ptc.prompt import (
-    BASE_PRELUDE,
     PTC_BATCHING_INSTRUCTION_TEMPLATE,
     PTC_TOOL_NAME,
     SEARCH_EXAMPLE_CALL,
+    base_prelude,
     python_example,
     render_instructions,
     render_tool_description,
@@ -74,7 +75,7 @@ from fast_agent.ptc.search import (
     ToolSearchResult,
     run_tool_search,
 )
-from fast_agent.ptc.store import STORE_STUBS, SandboxStore
+from fast_agent.ptc.store import PROFILE_STORE_STUBS, STORE_STUBS, SandboxStore
 from fast_agent.ptc.stubs import PtcFunction, build_functions, render_stubs, tool_ptc_options
 from fast_agent.ptc.syntax import describe_syntax_error
 from fast_agent.ptc.transcript import SandboxResult
@@ -555,7 +556,8 @@ class ProgrammaticToolRuntime:
             f"    raise RuntimeError({unavailable_tool_message(name)!r})\n"
             for name in sorted(retired)
         )
-        return BASE_PRELUDE + unavailable + "".join(helper.prelude for helper in active_helpers)
+        base = base_prelude(canonical=self.vocabulary == 1)
+        return base + unavailable + "".join(helper.prelude for helper in active_helpers)
 
     def description_versions(self, *, use_history: bool = True) -> Mapping[str, str]:
         """Initial definitions, superseded by retained messages.
@@ -718,7 +720,7 @@ class ProgrammaticToolRuntime:
             [
                 *(function.stub() for function in catalog.upfront),
                 *([SEARCH_STUBS.rstrip()] if catalog.search_active else []),
-                STORE_STUBS.rstrip(),
+                (STORE_STUBS if self.vocabulary == 1 else PROFILE_STORE_STUBS).rstrip(),
             ]
         )
         return render_tool_description(self._instructions(), stubs=stubs)
@@ -1126,9 +1128,11 @@ class ProgrammaticToolRuntime:
         if printed:
             sections.append(f"Output before the error:\n{printed}")
         if stats.completed:
-            sections.append(
-                "Calls that completed (avoid repeating side effects): " + ", ".join(stats.completed)
+            completed = ", ".join(
+                f"{name} ×{count}" if count > 1 else name
+                for name, count in Counter(stats.completed).items()
             )
+            sections.append(f"Calls that completed (avoid repeating side effects): {completed}")
         sections.append(f"Error:\n{detail}")
         if stats.running:
             sections.append(_running_note(stats, catalog))

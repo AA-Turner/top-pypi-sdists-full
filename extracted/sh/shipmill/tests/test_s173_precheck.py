@@ -12,7 +12,6 @@ from typing import Any
 
 import pytest
 
-from shipmill import agents
 from shipmill.commands import gate, script_precheck, state_watch
 from shipmill.commands.gate import Prechecker
 from shipmill.commands.script_precheck import Outcome, Prechecked, kept_at
@@ -25,6 +24,7 @@ from shipmill.forge import tick_read
 from shipmill.forge.app_api import Answer
 from shipmill.forge.precheck import paths, read_all
 from shipmill.host.git import Git, state_dir
+from shipmill.policy import agents as policy_agents
 from shipmill.reconcile.precheck import side_reason
 from shipmill.store.launches import RECORD as LAUNCHES
 from shipmill.store.launches import load_launches
@@ -63,7 +63,7 @@ def decided(asked: Asked) -> dict[str, Any]:
     """The tick's pre-check of this checkout, as `precheck_cases.main` runs the wheel's"""
     prechecker = Prechecker(asked.transport, lambda: WORKFLOWS, lambda: "main", lambda now: asked.queued)
     sessions = [Session("s1", f"shipmill gate {REPO}", "busy", "working")] if asked.working else []
-    config = agents.AgentsConfig(prompt="/t", prs=False, retry_hours=24)
+    config = policy_agents.AgentsConfig(prompt="/t", prs=False, retry_hours=24)
     given = (asked.state, lambda: config, sessions, lambda pid: None, NOW, asked.forced)
     return answered(prechecked(prechecker, REPO, *given))
 
@@ -95,7 +95,7 @@ def test_s173_16_the_ticks_read_token_is_minted_as_0_415_1_minted_it(case: Token
         save_product_token=kept.save_product_token,
     )
     reads = SimpleNamespace(tick_token=tick_token)
-    assert minted(case, tmp_path, reads, app, agents, ShipmillError) == TOKENS[case.name]
+    assert minted(case, tmp_path, reads, app, policy_agents, ShipmillError) == TOKENS[case.name]
 
 
 # -- one read
@@ -157,7 +157,7 @@ def test_s173_16_reads_come_back_in_their_order_however_many_run_at_once() -> No
 
 
 def test_s173_16_the_gates_side_reads_no_config_without_a_cursor(tmp_path: Path) -> None:
-    def config() -> agents.AgentsConfig:
+    def config() -> policy_agents.AgentsConfig:
         raise AssertionError("the config is read only once cursor.json is found (S-103-5)")
 
     side = GateSide(tmp_path, config, None, (), NOW, lambda now: False, REPO, lambda pid: None)

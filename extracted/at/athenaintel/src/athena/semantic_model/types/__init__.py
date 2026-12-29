@@ -6,9 +6,13 @@ import typing
 from importlib import import_module
 
 if typing.TYPE_CHECKING:
+    from .semantic_model_export_request_in_format import SemanticModelExportRequestInFormat
+    from .semantic_model_export_request_in_order_item import SemanticModelExportRequestInOrderItem
     from .semantic_model_query_request_in_order_item import SemanticModelQueryRequestInOrderItem
 _dynamic_imports: typing.Dict[str, str] = {
-    "SemanticModelQueryRequestInOrderItem": ".semantic_model_query_request_in_order_item"
+    "SemanticModelExportRequestInFormat": ".semantic_model_export_request_in_format",
+    "SemanticModelExportRequestInOrderItem": ".semantic_model_export_request_in_order_item",
+    "SemanticModelQueryRequestInOrderItem": ".semantic_model_query_request_in_order_item",
 }
 
 
@@ -33,4 +37,8 @@ def __dir__():
     return sorted(lazy_attrs)
 
 
-__all__ = ["SemanticModelQueryRequestInOrderItem"]
+__all__ = [
+    "SemanticModelExportRequestInFormat",
+    "SemanticModelExportRequestInOrderItem",
+    "SemanticModelQueryRequestInOrderItem",
+]

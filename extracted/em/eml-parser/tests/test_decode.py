@@ -377,6 +377,14 @@ DATES_FOLLOW_RFC_5322_CASES = [
     ('Sun, 29 Feb 2023 12:00:00 +0000', DEFAULT),
     ('Sun, 00 Jun 2025 12:00:00 +0000', DEFAULT),
     ('Sun, 32 Jun 2025 12:00:00 +0000', DEFAULT),
+    # parts datetime cannot convert to a C int raise OverflowError instead of ValueError; leading zeros do not matter
+    ('Sun, 01 Jun 2025 2147483647:00:00 +0000', DEFAULT),
+    ('Sun, 2147483648 Jun 2025 12:00:00 +0000', DEFAULT),
+    ('Sun, 01 Jun 2025 2147483648:00:00 +0000', DEFAULT),
+    ('Sun, 01 Jun 2025 12:2147483648:00 +0000', DEFAULT),
+    ('Sun, 01 Jun 2025 12:00:2147483648 +0000', DEFAULT),
+    (f'Sun, 01 Jun 2025 {"9" * 900}:00:00 +0000', DEFAULT),
+    ('Sun, 01 Jun 2025 00000000012:00:00 +0000', '2025-06-01T12:00:00+00:00'),
     # comments and whitespace, also inside the date, and full month and day names
     ('Sun, 01 Jun 2025 (a comment) 12:00:00 +0200 (CEST)', '2025-06-01T12:00:00+02:00'),
     ('Sunday,   1   June\r\n 2025 12:00:00 +0200', '2025-06-01T12:00:00+02:00'),
@@ -499,6 +507,9 @@ CHARACTER_REFERENCE_DECODING_CASES = [
     ('&unknown; &zz &#;', '&unknown; &zz &#;', '&unknown; &zz &#;'),
     # invalid code points are replaced as by browsers (and html.unescape())
     ('&#0; &#x110000; &#xD800; &#128;', '\ufffd \ufffd \ufffd \u20ac', '\ufffd \ufffd \ufffd \u20ac'),
+    # numbers of any length, int() refuses more than 4 300 decimal digits
+    (f'&#{"9" * 5_000}; &#x{"f" * 5_000};', '\ufffd \ufffd', '\ufffd \ufffd'),
+    (f'&#{"0" * 5_000}58; &#x{"0" * 5_000}3A; &#{"0" * 5_000};', ': : \ufffd', ': : \ufffd'),
     # resolved once only
     ('&amp;#58; &#38;#58; &#&#53;&#56;;', '&#58; &#58; &#58;', '&#58; &#58; &#58;'),
 ]

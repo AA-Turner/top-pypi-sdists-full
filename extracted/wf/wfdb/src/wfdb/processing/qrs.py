@@ -65,12 +65,13 @@ class XQRS:
     >>> import wfdb
     >>> from wfdb import processing
 
-    >>> sig, fields = wfdb.rdsamp('100', pn_dir='mitdb', channels=[0],
-    ...                          sampto=10000)
-    >>> xqrs = processing.XQRS(signal=sig[:,0], fs=fields['fs'])
+    >>> record = wfdb.read_record("physionet://mitdb/1.0.0/100",
+    ...                           layout="uniform", channels=[0], stop=10000)
+    >>> signal = record.signals.values[:, 0]
+    >>> xqrs = processing.XQRS(signal=signal, fs=record.metadata.fs)
     >>> xqrs.detect(verbose=False)
 
-    >>> wfdb.plot_items(signal=sig, ann_samp=[xqrs.qrs_indices])
+    >>> wfdb.plot_items(signal=signal, ann_samp=[xqrs.qrs_indices])
 
     """
 
@@ -216,6 +217,15 @@ class XQRS:
         )
         sig = self.sig[self.sampfrom : self.sampto]
 
+        # Both filtfilt calls need more samples than their default padding.
+        # The integration wavelet has one tap per sample of the QRS width.
+        min_samples = 3 * max(len(a), len(b), self.qrs_width) + 1
+        if len(sig) < min_samples:
+            raise ValueError(
+                f"XQRS needs at least {min_samples} samples for filtering, "
+                f"but the selected range has {len(sig)}."
+            )
+
         # A single NaN would spread to the whole filtered signal, so draw a line
         # across missing samples first.
         missing = np.isnan(sig)
@@ -229,9 +239,9 @@ class XQRS:
             )
 
         self.sig_f = signal.filtfilt(b, a, sig, axis=0)
-        # Save the passband gain (x2 due to double filtering)
+        # Save the passband gain (squared because filtfilt filters twice)
         self.filter_gain = (
-            get_filter_gain(b, a, np.mean([fc_low, fc_high]), self.fs) * 2
+            get_filter_gain(b, a, np.mean([fc_low, fc_high]), self.fs) ** 2
         )
 
     def _find_peaks(self, sig):
@@ -276,8 +286,8 @@ class XQRS:
 
         self.sig_i = signal.filtfilt(wavelet_filter, [1], self.sig_f, axis=0) ** 2
 
-        # Save the MWI gain (x2 due to double filtering) and the total
-        # gain from raw to MWI
+        # Save the MWI gain (squared because filtfilt filters twice) and the
+        # total gain from raw to MWI, before the MWI signal is squared
         self.mwi_gain = (
             get_filter_gain(
                 wavelet_filter,
@@ -285,11 +295,27 @@ class XQRS:
                 np.mean([self.fc_low, self.fc_high]),
                 self.fs,
             )
-            * 2
+            ** 2
         )
         self.transform_gain = self.filter_gain * self.mwi_gain
         self.peak_inds_i = self._find_peaks(self.sig_i)
         self.n_peaks_i = len(self.peak_inds_i)
+
+    def _mv_to_mwi(self, amplitude):
+        """Convert an ECG amplitude in mV to the scale of the squared MWI signal.
+
+        Parameters
+        ----------
+        amplitude : int, float
+            The amplitude in mV.
+
+        Returns
+        -------
+        float
+            The amplitude in the units of the MWI signal.
+
+        """
+        return (amplitude * self.transform_gain) ** 2
 
     def _learn_init_params(self, n_calib_beats=8):
         """Find consecutive beats and use them to initialize the detector.
@@ -331,12 +357,13 @@ class XQRS:
         # Find the local peaks of the signal.
         peak_inds_f = self._find_peaks(self.sig_f)
 
-        # Peak numbers at least qrs_width away from signal boundaries
-        peak_nums_r = np.where(peak_inds_f > self.qrs_width)[0]
-        peak_nums_l = np.where(peak_inds_f <= self.sig_len - self.qrs_width)[0]
+        # Peak indices are relative to the filtered window, not the full signal.
+        peak_inds_f = peak_inds_f[
+            (peak_inds_f > self.qrs_width)
+            & (peak_inds_f <= len(self.sig_f) - self.qrs_width)
+        ]
 
-        # Skip if no peaks in range
-        if not peak_inds_f.size or not peak_nums_r.size or not peak_nums_l.size:
+        if not peak_inds_f.size:
             if self.verbose:
                 print("Failed to find %d beats during learning." % n_calib_beats)
             self._set_default_init_params()
@@ -353,8 +380,7 @@ class XQRS:
             noise_amps = []
 
             # Only inspect peaks with a full QRS segment on either side.
-            for peak_num in range(peak_nums_r[0], peak_nums_l[-1]):
-                i = peak_inds_f[peak_num]
+            for i in peak_inds_f:
                 # Question: should the signal be squared for inverse QRS?
                 sig_segment = normalize(
                     self.sig_f[i - self.qrs_radius : i + self.qrs_radius]
@@ -445,7 +471,7 @@ class XQRS:
         # min threshold? Should print warning?
         self.qrs_thr = max(
             0.25 * self.qrs_amp_recent + 0.75 * self.noise_amp_recent,
-            self.qrs_thr_min * self.transform_gain,
+            self._mv_to_mwi(self.qrs_thr_min),
         )
         self.rr_recent = rr_recent
         self.last_qrs_ind = last_qrs_ind
@@ -473,10 +499,7 @@ class XQRS:
         """
         if self.verbose:
             print("Initializing using default parameters")
-        # Multiply the specified ECG thresholds by the filter and MWI gain
-        # factors
-        qrs_thr_init = self.qrs_thr_init * self.transform_gain
-        qrs_thr_min = self.qrs_thr_min * self.transform_gain
+        qrs_thr_init = self._mv_to_mwi(self.qrs_thr_init)
 
         qrs_amp = 27 / 40 * qrs_thr_init
         noise_amp = qrs_amp / 10
@@ -568,7 +591,7 @@ class XQRS:
 
         self.qrs_thr = max(
             (0.25 * self.qrs_amp_recent + 0.75 * self.noise_amp_recent),
-            self.qrs_thr_min,
+            self._mv_to_mwi(self.qrs_thr_min),
         )
 
         return
@@ -723,16 +746,20 @@ class XQRS:
         if self.verbose:
             print("QRS detection complete.")
 
-    def detect(self, sampfrom=0, sampto="end", learn=True, verbose=True):
+    @keyword_alias("sampfrom", "start")
+    @keyword_alias("sampto", "stop")
+    def detect(self, sampfrom=0, sampto=None, learn=True, verbose=True):
         """Detect QRS locations between two samples.
 
         Parameters
         ----------
-        sampfrom : int, optional
-            The starting sample number to run the detection on.
-        sampto : int, optional
-            The final sample number to run the detection on. Set as
-            'end' to run on the entire signal.
+        start : int, optional
+            The first sample to run the detection on. ``sampfrom`` remains
+            an alias.
+        stop : int, optional
+            The sample after the last one to run the detection on. By
+            default, or if ``"end"``, the end of the signal. ``sampto``
+            remains an alias.
         learn : bool, optional
             Whether to apply learning on the signal before running the
             main detection. If learning fails or is not conducted, the
@@ -747,28 +774,40 @@ class XQRS:
         -------
         N/A
 
+        Raises
+        ------
+        ValueError
+            If ``start`` is negative, ``stop`` is past the end of the signal,
+            or the selected range is too short to filter.
+
         """
         if sampfrom < 0:
-            raise ValueError("'sampfrom' cannot be negative")
+            raise ValueError("'start' cannot be negative")
         self.sampfrom = sampfrom
 
-        if sampto == "end":
+        if sampto is None or (isinstance(sampto, str) and sampto == "end"):
             sampto = self.sig_len
         elif sampto > self.sig_len:
-            raise ValueError("'sampto' cannot exceed the signal length")
+            raise ValueError("'stop' cannot exceed the signal length")
         self.sampto = sampto
         self.verbose = verbose
 
         # Don't attempt to run without any samples to detect beats in
-        missing = np.isnan(self.sig[sampfrom:sampto])
-        if missing.size and missing.all():
+        window = self.sig[sampfrom:sampto]
+        if not window.size:
+            self.qrs_inds = np.empty(0)
+            if self.verbose:
+                print("No samples in the selected range. Detection skipped.")
+            return
+
+        if np.isnan(window).all():
             self.qrs_inds = np.empty(0)
             if self.verbose:
                 print("All samples are missing. Detection skipped.")
             return
 
         # Don't attempt to run on a flat signal
-        if np.nanmax(self.sig) == np.nanmin(self.sig):
+        if np.nanmax(window) == np.nanmin(window):
             self.qrs_inds = np.empty(0)
             if self.verbose:
                 print("Flat signal. Detection skipped.")
@@ -792,7 +831,9 @@ class XQRS:
 
 
 @keyword_alias("sig", "signal")
-def xqrs_detect(sig, fs, sampfrom=0, sampto="end", conf=None, learn=True, verbose=True):
+@keyword_alias("sampfrom", "start")
+@keyword_alias("sampto", "stop")
+def xqrs_detect(sig, fs, sampfrom=0, sampto=None, conf=None, learn=True, verbose=True):
     """Run the 'xqrs' QRS detection algorithm on a signal.
 
     See the docstring of the XQRS class for algorithm details.
@@ -804,11 +845,12 @@ def xqrs_detect(sig, fs, sampfrom=0, sampto="end", conf=None, learn=True, verbos
         (NaN) are skipped. ``sig`` remains an alias.
     fs : int, float
         The sampling frequency of the input signal.
-    sampfrom : int, optional
-        The starting sample number to run the detection on.
-    sampto : str
-        The final sample number to run the detection on. Set as 'end' to
-        run on the entire signal.
+    start : int, optional
+        The first sample to run the detection on. ``sampfrom`` remains an
+        alias.
+    stop : int, optional
+        The sample after the last one to run the detection on. By default,
+        or if ``"end"``, the end of the signal. ``sampto`` remains an alias.
     conf : XQRS.Conf object, optional
         The configuration object specifying signal configuration
         parameters. See the docstring of the XQRS.Conf class.
@@ -826,19 +868,27 @@ def xqrs_detect(sig, fs, sampfrom=0, sampto="end", conf=None, learn=True, verbos
     qrs_indices : ndarray
         The indices of the detected QRS complexes.
 
+    Raises
+    ------
+    ValueError
+        If ``start`` is negative, ``stop`` is past the end of the signal, or
+        the selected range is too short to filter.
+
     Examples
     --------
     >>> import wfdb
     >>> from wfdb import processing
 
-    >>> sig, fields = wfdb.rdsamp('100', pn_dir='mitdb', channels=[0],
-    ...                          sampto=10000)
-    >>> qrs_indices = processing.xqrs_detect(signal=sig[:,0], fs=fields['fs'],
-    ...                                      verbose=False)
+    >>> record = wfdb.read_record("physionet://mitdb/1.0.0/100",
+    ...                           layout="uniform", channels=[0], stop=10000)
+    >>> qrs_indices = processing.xqrs_detect(
+    ...     signal=record.signals.values[:, 0], fs=record.metadata.fs,
+    ...     verbose=False,
+    ... )
 
     """
     xqrs = XQRS(signal=sig, fs=fs, conf=conf)
-    xqrs.detect(sampfrom=sampfrom, sampto=sampto, learn=learn, verbose=verbose)
+    xqrs.detect(start=sampfrom, stop=sampto, learn=learn, verbose=verbose)
     return xqrs.qrs_indices
 
 
@@ -1928,20 +1978,23 @@ def gqrs_detect(
     >>> from wfdb import processing
 
     >>> # Detect using a physical input signal
-    >>> record = wfdb.rdrecord('100', pn_dir='mitdb', channels=[0],
-    ...                        sampto=10000)
+    >>> record = wfdb.read_record("physionet://mitdb/1.0.0/100",
+    ...                           layout="uniform", channels=[0], stop=10000)
     >>> qrs_locs = processing.gqrs_detect(
-    ...     signal=record.p_signal[:,0], fs=record.fs
+    ...     signal=record.signals.values[:, 0], fs=record.metadata.fs
     ... )
 
     >>> # Detect using a digital input signal
-    >>> record_2 = wfdb.rdrecord('100', pn_dir='mitdb', channels=[0],
-    ...                          sampto=10000, physical=False)
+    >>> digital = wfdb.read_record("physionet://mitdb/1.0.0/100",
+    ...                            layout="uniform", channels=[0], stop=10000,
+    ...                            kind="digital")
+    >>> channel = digital.metadata.channels[0]
     >>> qrs_locs_2 = processing.gqrs_detect(
-    ...                                     digital_signal=record_2.d_signal[:,0],
-    ...                                     fs=record_2.fs,
-    ...                                     adc_gain=record_2.adc_gain[0],
-    ...                                     adc_zero=record_2.adc_zero[0])
+    ...     digital_signal=digital.signals.values[:, 0],
+    ...     fs=digital.metadata.fs,
+    ...     adc_gain=channel.logical.adc_gain,
+    ...     adc_zero=channel.storage.adc_zero,
+    ... )
 
     """
     # Perform adc if input signal is physical

@@ -8,15 +8,16 @@ import tomllib
 import pytest
 
 from shipmill import refused
-from shipmill.agents import AgentsConfig
-from shipmill.cli import main
-from shipmill.config import Table
-from shipmill.doctor import REFUSED, Check, doctor
-from shipmill.errors import ReleaseError
+from shipmill.commands.doctor import REFUSED
+from shipmill.domain.errors import ShipmillError
+from shipmill.policy import Policy
+from shipmill.policy.agents import AgentsConfig
+from shipmill.policy.refused_key import RefusedKey
 from shipmill.policy.sandbox import Domain, LocalPort, RemoteAddress, SandboxConfig, SandboxPath, SshDestination, Tunnel
-from shipmill.refused import Refusal
+from shipmill.policy.table import Table
 
 from .conftest import POLICY, Repo
+from .doctoring import a_row, doctor
 
 AGENTS = '[agents]\nprompt = "/t"\n'
 DECLARED = """\
@@ -150,7 +151,7 @@ def test_s087_9_a_sandbox_that_isnt_a_table_is_dropped_whole() -> None:
 
 def test_s087_9_a_key_shipmill_never_knew_fails_the_load() -> None:
     """D-63: a typo fails fast; it is not a malformed escape key"""
-    with pytest.raises(ReleaseError, match=r"unknown keys \['domain'\]"):
+    with pytest.raises(ShipmillError, match=r"unknown keys \['domain'\]"):
         parse('[agents.sandbox]\ndomain = ["registry.npmjs.org"]\n')
 
 
@@ -170,7 +171,7 @@ def test_s087_9_the_refusals_message_names_the_key_its_fault_the_fix_and_what_is
     }
 
 
-def _refusal() -> Refusal:
+def _refusal() -> RefusedKey:
     [refusal] = parse(BAD_DOMAIN).refused
     return refusal
 
@@ -178,7 +179,7 @@ def _refusal() -> Refusal:
 def test_s087_9_doctor_prints_the_refusal_as_a_fail_row_and_the_policy_still_passes(repo: Repo) -> None:
     repo.write(repo.policy_file, POLICY + "\n" + AGENTS + BAD_DOMAIN)
     checks = doctor(repo.root, repo.github)
-    assert [c for c in checks if c.name == REFUSED] == [Check("FAIL", REFUSED, _refusal().message)]
+    assert [c for c in checks if c.name == REFUSED] == [a_row("FAIL", REFUSED, _refusal().message)]
     assert [c.status for c in checks if c.name == "policy"] == ["PASS"]
 
 
@@ -187,7 +188,8 @@ def test_s087_9_every_command_that_loads_the_config_says_it_once_on_stderr(
 ) -> None:
     repo.write(repo.policy_file, POLICY + "\n" + AGENTS + BAD_DOMAIN)
     refused.begin()
-    assert main(["--repo", str(repo.root), "settle-minutes"], github=repo.github) == 0
+    for _ in range(2):
+        Policy.load(repo.root / repo.policy_file)
     captured = capsys.readouterr()
     assert captured.err == f"shipmill: refused: {_refusal().message}\n"
-    assert captured.out == "30\n"
+    assert captured.out == ""

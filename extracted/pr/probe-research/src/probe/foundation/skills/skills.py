@@ -1,4 +1,4 @@
-"""One skill, two readers: the main agent's version and the daemon writer's, rendered from a
+"""Shared skills for the main agent, the main agent with a daemon, and the daemon writer. See the
 skill's `versions/` folder. Stdlib only (tools/vendor.py loads it by path). DESIGN.md (skills.py).
 """
 
@@ -8,8 +8,9 @@ import sys
 from pathlib import Path
 
 MAIN_AGENT = "main-agent"
+DAEMON = "daemon"
 WRITER = "writer"
-READERS = (MAIN_AGENT, WRITER)
+READERS = (MAIN_AGENT, DAEMON, WRITER)
 VERSIONS = "versions"
 
 
@@ -38,9 +39,10 @@ def render(skill_dir: Path, reader: str, extras: tuple[str, ...] = ()) -> str:
         return text
     front, base = split_front_matter(text)
     base = base.strip()
-    if reader == MAIN_AGENT:
-        header = _piece(skill_dir, f"header.{MAIN_AGENT}.md")
-        return front + "\n" + "\n\n".join(p for p in (header, base) if p) + "\n"
+    if reader in (MAIN_AGENT, DAEMON):
+        header = _piece(skill_dir, f"header.{reader}.md")
+        footer = _piece(skill_dir, f"footer.{reader}.md")
+        return front + "\n" + "\n\n".join(p for p in (header, base, footer) if p) + "\n"
     parts = (_piece(skill_dir, f"header.{WRITER}.md"), *(_piece(skill_dir, f"{name}.{WRITER}.md") for name in extras),
              base, _piece(skill_dir, f"footer.{WRITER}.md"))
     return "\n\n".join(p for p in parts if p) + "\n"
@@ -48,7 +50,7 @@ def render(skill_dir: Path, reader: str, extras: tuple[str, ...] = ()) -> str:
 
 def main(argv: list[str]) -> int:
     if len(argv) != 2:
-        print("usage: skills.py <skill dir> <main-agent|writer>", file=sys.stderr)
+        print("usage: skills.py <skill dir> <main-agent|daemon|writer>", file=sys.stderr)
         return 2
     sys.stdout.write(render(Path(argv[0]), argv[1]))
     return 0

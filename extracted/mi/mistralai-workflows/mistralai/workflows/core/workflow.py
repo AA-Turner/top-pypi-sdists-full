@@ -60,6 +60,7 @@ from mistralai.workflows.core.definition.workflow_definition import (
     set_workflow_search_key_info,
 )
 from mistralai.workflows.core.execution.workflow_execution import (  # noqa: F401 - used in static methods below
+    _UNSET,
     _raise_if_outside_workflow,
     execute_workflow,
 )
@@ -575,6 +576,9 @@ class workflow:
         execution_id: str | None = ...,
         wait: Literal[True] = ...,
         parent_close_policy: ParentClosePolicy | None = ...,
+        *,
+        deployment_name: str | None = ...,
+        result_type: Any = ...,
     ) -> Any: ...
 
     @staticmethod
@@ -586,6 +590,9 @@ class workflow:
         execution_id: str | None = ...,
         wait: Literal[False] = ...,
         parent_close_policy: ParentClosePolicy | None = ...,
+        *,
+        deployment_name: str | None = ...,
+        result_type: Any = ...,
     ) -> "workflow_execution.ChildWorkflowHandle": ...
 
     @staticmethod
@@ -597,43 +604,112 @@ class workflow:
         execution_id: str | None = ...,
         wait: bool = ...,
         parent_close_policy: ParentClosePolicy | None = ...,
+        *,
+        deployment_name: str | None = ...,
+        result_type: Any = ...,
+    ) -> Any: ...
+
+    @staticmethod
+    @overload
+    async def execute_workflow(
+        workflow: str,
+        params: BaseModel,
+        execution_timeout: timedelta | None = ...,
+        execution_id: str | None = ...,
+        wait: Literal[True] = ...,
+        parent_close_policy: ParentClosePolicy | None = ...,
+        *,
+        deployment_name: str | None = ...,
+        result_type: Any,
+    ) -> Any: ...
+
+    @staticmethod
+    @overload
+    async def execute_workflow(
+        workflow: str,
+        params: BaseModel,
+        execution_timeout: timedelta | None = ...,
+        execution_id: str | None = ...,
+        wait: Literal[False] = ...,
+        parent_close_policy: ParentClosePolicy | None = ...,
+        *,
+        deployment_name: str | None = ...,
+        result_type: Any,
+    ) -> "workflow_execution.ChildWorkflowHandle": ...
+
+    @staticmethod
+    @overload
+    async def execute_workflow(
+        workflow: str,
+        params: BaseModel,
+        execution_timeout: timedelta | None = ...,
+        execution_id: str | None = ...,
+        wait: bool = ...,
+        parent_close_policy: ParentClosePolicy | None = ...,
+        *,
+        deployment_name: str | None = ...,
+        result_type: Any,
     ) -> Any: ...
 
     @staticmethod
     async def execute_workflow(
-        workflow: Type,
+        workflow: Type | str,
         params: BaseModel,
         execution_timeout: timedelta | None = None,
         execution_id: str | None = None,
         wait: bool = True,
         parent_close_policy: ParentClosePolicy | None = None,
+        *,
+        deployment_name: str | None = None,
+        result_type: Any = _UNSET,
     ) -> Any:
         """Execute a workflow as a child workflow of the current workflow. Must be called from workflow code.
 
         Args:
-            workflow: The workflow class to execute (must be decorated with @workflow.define).
+            workflow: The workflow class (decorated with ``@workflow.define``) or its registered
+                workflow name. Passing a name string avoids importing another deployment's workflow
+                module (and its global ``@activity`` registrations) onto the parent worker, and
+                requires ``result_type``.
             params: The parameters to pass to the workflow (must be a BaseModel).
             execution_timeout: The maximum time the workflow can run. Defaults to the workflow's
-                declared execution_timeout from @workflow.define (itself 1 hour if unset).
+                declared execution_timeout from @workflow.define (itself 1 hour if unset), or 1 hour
+                when ``workflow`` is passed as a name string (overriding any longer timeout declared
+                on the target unless passed explicitly).
             execution_id: Optional workflow ID. If None, a random ID will be generated.
             wait: If True (default), wait for the child to complete and return the result.
                   If False, return a ChildWorkflowHandle immediately.
             parent_close_policy: Policy for the child when the parent closes.
                                  Defaults to TERMINATE when wait=True, ABANDON when wait=False.
+            deployment_name: Optional target deployment in the same namespace to run the child
+                workflow on. Defaults to the parent workflow's deployment when None. Workers on the
+                target deployment must share the same payload encryption key and offload storage
+                configuration as the parent, or the child will not be able to decode its input.
+            result_type: Expected return type used to coerce the child's result (Pydantic
+                BaseModel validation or primitive unwrapping). Required when ``workflow`` is a name
+                string (pass ``None`` if the child returns nothing); inferred from the entrypoint
+                annotation when ``workflow`` is a class.
 
         Returns:
             The return value of the workflow's entrypoint method (wait=True),
             or a ChildWorkflowHandle (wait=False).
 
         Raises:
-            WorkflowsException: If called outside workflow code, or if the workflow is not properly
-                decorated or configured.
+            WorkflowsException: If called outside workflow code, if the workflow or deployment name
+                is invalid, or if ``result_type`` is omitted when ``workflow`` is a name string.
 
         Example:
             result = await workflow.execute_workflow(
                 workflow=DataProcessingWorkflow,
                 params=ProcessingParams(data_id="123"),
                 execution_timeout=timedelta(minutes=30),
+            )
+
+            # Target another deployment in the same namespace:
+            result = await workflow.execute_workflow(
+                workflow="heavy-processing",
+                params=ProcessingParams(data_id="123"),
+                deployment_name="gpu-worker-pool",
+                result_type=ProcessingOutput,
             )
 
             # Non-blocking:
@@ -650,6 +726,8 @@ class workflow:
             execution_id=execution_id,
             wait=wait,
             parent_close_policy=parent_close_policy,
+            deployment_name=deployment_name,
+            result_type=result_type,
         )
 
     @staticmethod

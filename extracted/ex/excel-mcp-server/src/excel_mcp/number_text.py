@@ -20,6 +20,7 @@ _CURRENCY = '"$"#,##0{0}_);[Red]("$"#,##0{0})'  # built-in formats 6 and 8
 _EURO_AFTER = '#,##0{0} "€"'
 _EURO_BEFORE = '"€" #,##0{0}'
 _SPACE = r"[\s\u00a0]*"
+_LARGEST_FRACTION_PART = 32767  # Excel keeps a fraction as text past this, or past five digits
 
 
 @dataclass(frozen=True)
@@ -39,7 +40,7 @@ def _pattern(decimal: str) -> re.Pattern[str]:
         rf"""(?P<open>\(\s*)?(?P<sign>[+-]\s*)?(?P<currency>\$\s*)?{euro_before}(?P<inner>\(\s*)?
         (?P<pre>%\s*)?(?P<lead>[+-]\s*)?
         (?:(?P<whole>\d{{1,3}}(?:{group}\d{{3}})+|\d+)
-           (?:\ (?P<over>\d+)/(?P<under>\d+)|(?P<point>{point}\d*))?
+           (?:\ (?P<over>\d{{1,5}})/(?P<under>\d{{1,5}})|(?P<point>{point}\d*))?
          |(?P<fraction>{point}\d+))
         (?P<exponent>[eE][+-]?\d+)?
         (?P<post>\s*%)?{euro_after}(?P<inner_close>\s*\))?(?P<close>\s*\))?""",
@@ -51,6 +52,11 @@ def read_number(text: str, decimal: str = ".") -> NumberText | None:
     """The number Excel reads in ``text`` (already stripped, ASCII digits), or None."""
     match = _pattern(decimal).fullmatch(text)
     if match is None or not _consistent(match):
+        return None
+    exponent = match["exponent"]
+    if exponent and len(exponent.lstrip("eE+-").lstrip("0")) > 4:
+        # Decimal itself overflows on an exponent this far out; Excel
+        # keeps such a magnitude as text either way (see _in_range).
         return None
     has_point = match["point"] is not None or match["fraction"] is not None
     percent = bool(match["pre"] or match["post"])
@@ -98,7 +104,10 @@ def _consistent(match: re.Match[str]) -> bool:
         return False
     if match["lead"] and not (match["currency"] or match["inner"] or match["pre"]):
         return False
-    return not (match["under"] and (match["exponent"] or int(match["under"]) == 0))
+    if match["under"]:
+        over, under = int(match["over"]), int(match["under"])
+        return not match["exponent"] and under > 0 and max(over, under) <= _LARGEST_FRACTION_PART
+    return True
 
 
 def _format(match: re.Match[str], has_point: bool) -> str | None:

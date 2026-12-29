@@ -8,16 +8,17 @@ from pathlib import Path
 import pytest
 
 from shipmill import cli_command
-from shipmill.cli import main
-from shipmill.config import CONFIG_PATH
-from shipmill.doctor import DOWNSTREAM_CALLER, doctor, downstream_lacks
-from shipmill.errors import ReleaseError
+from shipmill.commands._doctor.texts import downstream_lacks
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.release.caller import DOWNSTREAM_CALLER
+from shipmill.domain.release.downstream import SECRET, Found, UnreadableDownstream
 from shipmill.forge.downstream_app import app_on_host
-from shipmill.forge.downstream_setup import SECRET, Found, Unreadable
-from shipmill.init import downstream_caller_text
+from shipmill.policy.callers import downstream_caller_text
 from shipmill.policy.downstream import Downstream
+from shipmill.policy.table import CONFIG_PATH
 
 from .conftest import POLICY, Repo
+from .doctoring import doctor, main
 from .test_app import FakeSigner, key_file
 from .test_downstream_start import APP, REPORT_ONLY, REQUIRED, SECTION, DownstreamApi
 
@@ -57,13 +58,13 @@ class FakeReader:
     def secrets(self) -> frozenset[str]:
         self.reads.append("secrets")
         if self.names is None:
-            raise ReleaseError("gh secret list --app actions failed: HTTP 403: Resource not accessible")
+            raise ShipmillError("gh secret list --app actions failed: HTTP 403: Resource not accessible")
         return self.names
 
     def workflow(self, downstream: Downstream) -> Found:
         self.reads.append(downstream.repo)
         if downstream.repo not in self.files:
-            raise Unreadable(f"your gh login can't read {downstream.repo}")
+            raise UnreadableDownstream(f"your gh login can't read {downstream.repo}")
         ref = downstream.ref if downstream.ref is not None else "trunk"
         return Found(ref, self.files[downstream.repo].get(downstream.workflow))
 

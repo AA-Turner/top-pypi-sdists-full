@@ -1,27 +1,46 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: URLObject
-Version: 3.0.0
+Version: 3.1.0
 Summary: A utility class for manipulating URLs.
+Keywords: URLObject,url,uri,iri
 Author-email: Zachary Voase <zack@meat.io>
-Project-URL: Homepage, http://github.com/zacharyvoase/urlobject
-Keywords: URLObject
-Classifier: Development Status :: 5 - Production/Stable
+Requires-Python: >=3.8
+Description-Content-Type: text/x-rst
+License-Expression: Unlicense
+Classifier: Development Status :: 7 - Inactive
 Classifier: Intended Audience :: Developers
-Classifier: License :: Public Domain
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Programming Language :: Python :: 3.8
 Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
-Description-Content-Type: text/x-rst
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
+Classifier: Programming Language :: Python :: Free Threading :: 3 - Stable
+Classifier: Topic :: Internet :: WWW/HTTP
+License-File: UNLICENSE
+Project-URL: Documentation, https://urlobject.readthedocs.io/
+Project-URL: Homepage, https://github.com/zacharyvoase/urlobject
+Import-Name: urlobject
 
 URLObject 3
 ===========
 
-|PyPI| |Build Status| |Coverage Report| |Python Versions|
+|PyPI| |Build Status| |Python Versions|
+
+.. note::
+
+    **This project is no longer maintained, and the repository has been
+    archived.** 3.1.0 is the final release. It works on Python 3.8 to 3.15
+    (including free-threaded builds) and has no dependencies, so it should
+    keep working for a long while. If you need a maintained alternative,
+    `yarl <https://github.com/aio-libs/yarl>`__ and
+    `hyperlink <https://github.com/python-hyper/hyperlink>`__ cover similar
+    ground. You are welcome to fork it: it's in the public domain.
 
 ``URLObject`` is a utility class for manipulating URLs. The latest
 incarnation of this library builds upon the ideas of its predecessor,
@@ -42,8 +61,61 @@ Quickstart
 ----------
 
 Check out the
-`quickstart <https://urlobject.readthedocs.org/en/latest/quickstart.html>`__
+`quickstart <https://urlobject.readthedocs.io/en/latest/quickstart.html>`__
 on ReadTheDocs to get started.
+
+Standards compliance
+--------------------
+
+URLObject is a thin layer over Python's ``urllib.parse``, and inherits its
+parsing behaviour, which broadly follows `RFC 3986
+<https://www.rfc-editor.org/rfc/rfc3986>`__. Relative URL resolution
+(``URLObject.relative()``) matches all the normal and abnormal examples in
+section 5.4 of RFC 3986. ``URLObject.from_iri()`` approximates section 3.1 of
+`RFC 3987 <https://www.rfc-editor.org/rfc/rfc3987>`__, using Python's built-in
+IDNA 2003 codec for hostnames. URLObject does not validate URLs, and query
+strings are handled using the ``application/x-www-form-urlencoded``
+conventions (``+`` for space; ``&`` or ``;`` as separators) rather than any
+formal standard.
+
+Changes in 3.1.0
+----------------
+
+- Support Python 3.8 to 3.15, including free-threaded builds. Python 2
+  support and the bundled copy of ``six`` have been removed.
+- Fix netloc-modifying methods (``with_port()``, ``without_port()``,
+  ``with_auth()`` and so on) on URLs with IPv6 hosts, which previously
+  raised ``ValueError`` or produced a broken URL (#48).
+- ``from_iri()`` now IDNA-encodes only the host, so credentials are no
+  longer mangled into the hostname (#49), and percent-encodes non-ASCII
+  credentials as UTF-8.
+- ``from_iri()`` no longer escapes reserved characters such as ``+``, ``/``,
+  ``:`` and ``?``, which changed the meaning of URLs (e.g. ``q=a+b`` became
+  ``q=a%2Bb``). Characters which are not allowed in URLs, such as spaces,
+  are still escaped.
+- ``with_fragment()`` no longer escapes ``/`` and ``?``.
+- ``with_username()``, ``with_password()`` and ``with_auth()`` escape
+  ``@``, ``:``, ``\`` and the other netloc delimiters (and control
+  characters), so they can no longer change the hostname of a URL.
+- **Input validation.** Methods which take raw URL components
+  (``with_scheme()``, ``with_netloc()``, ``with_hostname()``, ``with_path()``,
+  ``with_query()``) now raise ``ValueError`` if given ASCII control
+  characters such as CR and LF, which previously allowed header injection.
+  ``with_hostname()`` and ``with_netloc()`` reject values which would change
+  the structure of the URL (such as ``evil.com#`` or ``evil.com/@good.com``),
+  ``with_scheme()`` rejects invalid schemes, and ``with_port()`` rejects
+  ports outside 0-65535. See ``SECURITY.md``.
+- ``from_iri()`` raises ``ValueError`` consistently when a hostname can't be
+  IDNA-encoded (previously the exception type varied by Python version), or
+  when Python's IDNA codec would produce an invalid hostname (some Unicode
+  characters are normalized to a space, for example).
+- ``URLPath.relative()`` no longer doubles a leading ``//`` in its result.
+- Property-based tests (using Hypothesis) check that every ``with_*()``
+  method round-trips and never changes any other part of the URL.
+- Fix crashes when modifying a netloc with no hostname, and when inspecting
+  an empty path.
+- Passing ``None`` inside a list value to ``add_query_param()`` adds a
+  bare parameter, as a plain ``None`` value does.
 
 (Un)license
 -----------
@@ -74,31 +146,6 @@ For more information, please refer to http://unlicense.org/
 Credits
 ~~~~~~~
 
-This library bundles `six <http://packages.python.org/six/>`__, which is
-licensed as follows:
-
-    Copyright (c) 2010-2012 Benjamin Peterson
-
-    Permission is hereby granted, free of charge, to any person
-    obtaining a copy of this software and associated documentation files
-    (the "Software"), to deal in the Software without restriction,
-    including without limitation the rights to use, copy, modify, merge,
-    publish, distribute, sublicense, and/or sell copies of the Software,
-    and to permit persons to whom the Software is furnished to do so,
-    subject to the following conditions:
-
-    The above copyright notice and this permission notice shall be
-    included in all copies or substantial portions of the Software.
-
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-    EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-    NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
-    BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
-    ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
-    CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-    SOFTWARE.
-
 Many thanks go to `Aron Griffis <http://arongriffis.com/>`__ for porting
 this library to Python 3, and to
 `vmalloc <https://github.com/vmalloc>`__ for work on the comprehensive
@@ -107,17 +154,11 @@ API documentation and Sphinx setup.
 .. |PyPI| image:: https://img.shields.io/pypi/v/URLObject.svg?style=plastic
    :target: PyPI_
 
-.. |Build Status| image:: https://img.shields.io/travis/zacharyvoase/urlobject/master.svg?style=plastic
-   :target: Travis_
-
-.. |Coverage Report| image:: https://img.shields.io/codecov/c/github/zacharyvoase/urlobject/master.svg?style=plastic
-   :target: CodeCov_
+.. |Build Status| image:: https://github.com/zacharyvoase/urlobject/actions/workflows/test.yml/badge.svg
+   :target: https://github.com/zacharyvoase/urlobject/actions/workflows/test.yml
 
 .. |Python Versions| image:: https://img.shields.io/pypi/pyversions/urlobject.svg?style=plastic
    :target: PyPI_
 
-.. _PyPI: https://pypi.python.org/pypi/URLObject
+.. _PyPI: https://pypi.org/project/URLObject/
 
-.. _Travis: http://travis-ci.org/zacharyvoase/urlobject?branch=master
-
-.. _CodeCov: https://codecov.io/gh/zacharyvoase/urlobject/branch/master

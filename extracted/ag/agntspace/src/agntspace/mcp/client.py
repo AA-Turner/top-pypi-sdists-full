@@ -3,7 +3,10 @@
 Allows AgntSpace to use tools from external MCP servers
 (databases, APIs, file systems, custom tools).
 External tools appear in the agent's tool list alongside
-built-in tools, all contract-enforced.
+built-in tools. Every call is checked as the contract action
+``call_mcp_tool`` in the agent's tool paths (SEC-01, 2026-12-27 —
+before that the paths skipped ``mcp_*`` names; see
+``mcp/contract_action.py``).
 
 §9.4 review-before-connect (shipped 2026-04-24)
 ----------------------------------------------
@@ -1237,14 +1240,30 @@ class MCPClientManager:
         log.debug("Disconnected MCP server: %s", name)
         return True
 
-    async def call_tool(self, tool_name: str, arguments: dict) -> dict:
-        """Call a tool on an external MCP server.
+    def server_for_tool(self, tool_name: str) -> str:
+        """The server a visible or pending tool belongs to; ``""`` if unknown.
 
-        Defense-in-depth check: `_external_tools` should already only contain
-        reviewed-server tools, but we also verify the server's `trust_state`
-        is `reviewed` at call time. A race (tool listed, then user rejected
-        the server before the LLM's tool_call arrived) is impossible in
-        practice but caught here anyway.
+        The agent's gates key the contract's per-server overrides on this
+        (``mcp:<server>``, see ``mcp/contract_action.py``)."""
+        tool_def = self._external_tools.get(tool_name) or self._pending_tools.get(tool_name)
+        return str(tool_def.get("_mcp_server") or "") if tool_def else ""
+
+    def tool_identity(self, tool_name: str) -> tuple[str, str] | None:
+        """``(server, tool name on that server)`` for a visible tool, else None.
+        Read by the confirmation card, which names both."""
+        tool_def = self._external_tools.get(tool_name)
+        if not tool_def:
+            return None
+        return str(tool_def.get("_mcp_server") or ""), str(tool_def.get("_mcp_tool") or "")
+
+    def call_refusal(self, tool_name: str) -> dict | None:
+        """The refusal ``call_tool`` would return before reaching the server,
+        or None when the call can go out.
+
+        The agent asks this BEFORE recording a confirmation, so the user is
+        never shown an Approve button for a call this client will refuse
+        anyway (an unknown or pending tool, a server no longer reviewed, a
+        server not connected).
         """
         tool_def = self._external_tools.get(tool_name)
         if not tool_def:
@@ -1257,9 +1276,6 @@ class MCPClientManager:
             return {"error": f"Unknown MCP tool: {tool_name}"}
 
         server_name = tool_def["_mcp_server"]
-        real_tool_name = tool_def["_mcp_tool"]
-        session = self._sessions.get(server_name)
-
         # §9.4 runtime re-check: server must still be `reviewed`
         server = self._servers.get(server_name)
         if not server or server.trust_state != TRUST_REVIEWED:
@@ -1268,8 +1284,32 @@ class MCPClientManager:
                 f"(trust_state={server.trust_state if server else 'missing'})."
             )}
 
-        if not session:
+        if not self._sessions.get(server_name):
             return {"error": f"MCP server '{server_name}' not connected"}
+        return None
+
+    async def call_tool(self, tool_name: str, arguments: dict) -> dict:
+        """Call a tool on an external MCP server.
+
+        Defense-in-depth check: `_external_tools` should already only contain
+        reviewed-server tools, but we also verify the server's `trust_state`
+        is `reviewed` at call time. A race (tool listed, then user rejected
+        the server before the LLM's tool_call arrived) is impossible in
+        practice but caught here anyway.
+
+        This is the transport only. The contract check, the confirmation
+        gate, the untrusted-content escalation and the trust check run in
+        the agent's tool paths before a call reaches here (contract action
+        ``call_mcp_tool``, SEC-01).
+        """
+        refusal = self.call_refusal(tool_name)
+        if refusal is not None:
+            return refusal
+
+        tool_def = self._external_tools[tool_name]
+        server_name = tool_def["_mcp_server"]
+        real_tool_name = tool_def["_mcp_tool"]
+        session = self._sessions[server_name]
 
         try:
             result = await session.call_tool(real_tool_name, arguments)

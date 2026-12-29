@@ -190,6 +190,9 @@ def _splice(line, start, end, replacement):
     return ''.join(before) + replacement + kept + ''.join(after)
 
 
+_LINE_BREAKS = re.compile('\r\n|[\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]')
+
+
 def _one_line(text):
     """
     A label that must fit on one line: tabs expanded, line breaks as spaces.
@@ -198,8 +201,10 @@ def _one_line(text):
     and a tab (which measures nothing) would push the corner out of place.
     """
     text = expand_tabs(str(text))
-    if '\n' in text or '\r' in text:
-        text = ' '.join(part for part in re.split(r'\r\n|\r|\n', text))
+    # Every break str.splitlines() honours, not only '\n' and '\r': a
+    # U+2028 or U+2029 left in a border title breaks the frame line.
+    if '\u2028' in text or '\u2029' in text or not text.isprintable():
+        text = ' '.join(_LINE_BREAKS.split(text))
     return text
 
 
@@ -396,7 +401,10 @@ def _render_child(child, width):
             return str(render())
     text = str(child)
     lines = []
-    for line in text.split('\n'):
+    # Line breaks other than '\n' ('\r\n', a lone '\r', '\v', '\f',
+    # U+2028...) start a new line too: left in place, a '\r' sends the
+    # terminal cursor back over the cell's border or the next column.
+    for line in _LINE_BREAKS.split(text):
         lines.extend(wrap_to_width(line, width) if line else [''])
     return '\n'.join(lines)
 

@@ -12,15 +12,25 @@ from typing import Any
 
 from probe.generated.samples import FinishReason, SampleErrorReason, TurnsSource
 from probe.sdk.catalog.environments import EnvironmentRef, RunEnvironments
+from probe.sdk.run.samples.dataset_row import PROMPT_KEY_PREFIX
 from probe.sdk.run.samples.rollout import Decode, RolloutCapture, build_decoded_turns
 
-from ..task_label import TASK_DESCRIPTION_FIELD, TASK_ID_FIELD, TASK_NAME_FIELD, get_task_label
+from ..task_label import (
+    DATASET_NAME_FIELD,
+    TASK_DESCRIPTION_FIELD,
+    TASK_ID_FIELD,
+    TASK_NAME_FIELD,
+    get_dataset_name,
+    get_task_label,
+)
 from .tool_loop import FINISH_FIELD
 
 #: Dataset `extra_info` keys (`utils/dataset/rl_dataset.py:400-410`) naming the task and its scenario; the task's
 #: label (name, description) rides beside them (`task_label/task_label.py`).
 TASK_KEY_FIELD = TASK_ID_FIELD
 SCENARIO_FIELD = "scenario"
+#: What verl's validation calls a row with no `data_source` column (`ray_trainer.py:691`, `v1/trainer_base.py:1054`).
+NO_DATA_SOURCE = "unknown"
 #: A part's environment name cap (`records/samples/samples.py`, `MAX_NAME_CHARS`).
 _MAX_ENVIRONMENT_CHARS = 256
 #: A scenario text value's cap (`records/samples/task.py`, `MAX_SCENARIO_TEXT_CHARS`).
@@ -97,6 +107,8 @@ class VerlRow:
     passed: bool | None = None
     extra_info: Mapping[str, Any] | None = None
     data_source: str | None = None
+    #: The dataset's own `dataset_name` column, as the row holds it (`extra_info["dataset_name"]` counts too).
+    dataset_name: Any = None
     ground_truth: Any = None
     turn_count: int | None = None
     min_version: int | None = None
@@ -133,7 +145,8 @@ class RowMapper:
     `skip_special_tokens=True`, `ray_trainer.py:525-526`), ``tokens_to_text`` into one string per token; either may
     be None. ``decode_turns`` decodes for decoded turns, special tokens kept (their reader needs the template's role
     markers); without it ``decode`` serves. ``max_response_length`` tells a cut-off response (`length`) from a
-    finished one. ``environments`` registers each `data_source` once per run; without it the label is the bare name."""
+    finished one; ``max_context_tokens`` is the engine's limit on prompt and response together. ``environments``
+    registers each `data_source` once per run; without it the label is the bare name."""
 
     def __init__(
         self,
@@ -141,6 +154,7 @@ class RowMapper:
         decode: Callable[[list[int]], str] | None = None,
         tokens_to_text: Callable[[list[int]], list[str]] | None = None,
         max_response_length: int | None = None,
+        max_context_tokens: int | None = None,
         host: str | None = None,
         worker: str | None = None,
         decode_turns: Decode | None = None,
@@ -153,6 +167,7 @@ class RowMapper:
         self._decode_turns = decode_turns
         self._tokens_to_text = tokens_to_text
         self._max_response_length = max_response_length
+        self._sampling = {"max_context_tokens": max_context_tokens} if max_context_tokens else None
         self._where = {name: value for name, value in (("host", host), ("worker", worker)) if value}
 
     def map_train(self, rows: Sequence[VerlRow], step: int, *, data_epoch: int | None = None) -> list[dict]:
@@ -238,6 +253,11 @@ class RowMapper:
             "generated_by": make_policy_pieces(row.min_version, row.max_version, fallback=fallback_version),
             **self._where,
         }
+        dataset_name = get_row_dataset_name(row, extra)
+        if dataset_name is not None:
+            part["dataset_name"] = dataset_name
+        if self._sampling is not None:
+            part["sampling"] = dict(self._sampling)
         if row.ground_truth is not None:
             part["label"] = row.ground_truth
         if row.response_ids:
@@ -325,6 +345,12 @@ def make_sample_key(split: str, step: int, row: VerlRow) -> str:
     return f"{split}:{step}:{row.uid}:{row.index}"
 
 
+def get_row_dataset_name(row: VerlRow, extra: Mapping[str, Any]) -> str | None:
+    """The row's own `dataset_name` column, else `extra_info`'s, else its `data_source` (verl's name for the set)."""
+    data_source = None if row.data_source == NO_DATA_SOURCE else row.data_source
+    return get_dataset_name({DATASET_NAME_FIELD: row.dataset_name}, get_dataset_name(extra, data_source))
+
+
 def get_finish(stop_reason: str | None) -> tuple[str | None, str | None, str | None]:
     """(finish reason, error reason, the text of a reason not in `STOP_REASONS`) for an engine stop reason."""
     if not stop_reason:
@@ -349,7 +375,7 @@ def _link_live_sample(part: dict, row: VerlRow, step: int, *, split: str = Split
 
 def make_prompt_key(prompt: str) -> str:
     """A task key from the decoded prompt when `extra_info` names none: the same prompt, the same key."""
-    return "prompt:" + hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16]
+    return PROMPT_KEY_PREFIX + hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16]
 
 
 def make_policy_pieces(first: int | None, last: int | None, *, fallback: int) -> list[dict]:
@@ -369,7 +395,8 @@ def get_scenario(extra: Mapping[str, Any]) -> dict:
 
 
 def get_extras(extra: Mapping[str, Any], data_source: str | None) -> dict:
-    """Small dataset facts kept on the sample: the data source and short `extra_info` values (row index, split)."""
+    """Small dataset facts kept on the sample: the data source and short `extra_info` values (row index, split; its
+    `dataset_name` too, the only copy a server that does not store the field keeps)."""
     extras: dict[str, Any] = {}
     if data_source:
         extras["data_source"] = str(data_source)

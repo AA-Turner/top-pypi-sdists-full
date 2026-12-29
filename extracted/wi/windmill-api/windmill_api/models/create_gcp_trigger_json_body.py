@@ -37,7 +37,8 @@ class CreateGcpTriggerJsonBody:
             Topics and subscriptions given as fully qualified names are reached whatever it is.
         subscription_id (Union[Unset, str]): Google Cloud Pub/Sub subscription ID. Accepts a bare ID or a fully
             qualified name (projects/<project>/subscriptions/<id>).
-        base_endpoint (Union[Unset, str]): Base URL for push delivery endpoint.
+        base_endpoint (Union[Unset, str]): Base URL for push delivery endpoint. Omitted, a new trigger uses the
+            instance's API base URL and an existing one keeps the URL its subscription has.
         delivery_type (Union[Unset, CreateGcpTriggerJsonBodyDeliveryType]): Delivery mode for messages. 'push' for HTTP
             push delivery where messages are sent to a webhook endpoint, 'pull' for polling where the trigger actively
             fetches messages.

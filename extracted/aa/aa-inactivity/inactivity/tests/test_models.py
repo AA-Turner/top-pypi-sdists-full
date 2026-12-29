@@ -3,14 +3,13 @@ from unittest.mock import patch
 
 from django.utils.timezone import now
 
+from app_utils.testdata_factories import GroupFactory, StateFactory
 from app_utils.testing import NoSocketsTestCase
 
 from inactivity.tests.factories import (
-    GroupFactory,
     InactivityPingConfigFactory,
     InactivityPingFactory,
     LeaveOfAbsenceFactory,
-    StateFactory,
     UserMainRequestorFactory,
     WebhookFactory,
 )

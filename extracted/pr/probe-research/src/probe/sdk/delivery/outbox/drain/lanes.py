@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 import time
 from typing import Any
@@ -45,11 +46,16 @@ def _has_started(op: Any) -> bool:
     return isinstance(op, dict) and bool((op.get("multipart") or {}).get("upload_id"))
 
 
-def _pick_multipart_turn(journal_dir: Path, multipart_queue: list[tuple[Path, dict]]) -> Path | None:
+def _pick_multipart_turn(
+    journal_dir: Path, multipart_queue: list[tuple[Path, dict]],
+    is_behind_its_row: Callable[[dict], bool] = lambda op: False,
+) -> Path | None:
     """The one multipart upload that may send this pass, of those not waiting on the server: an upload already under
     way first (one open at a time, plan (g): a deferred op whose run just bound never takes the turn from it, #6897
-    F2), then the oldest whose run can be named now. An unbound deferred run's op still gets the turn when nothing
-    else can use it, so a rank that binds by asking Probe (E8) is still visited."""
+    F2), then the oldest whose run can be named now. A big captured output (`is_sent_after_close`), which nothing waits
+    for, goes last, begun or not, and last of those one that still waits for its row (``is_behind_its_row``): a run set
+    aside after a failure may hold it for good, and every other run's file with it. An unbound deferred run's op still
+    gets the turn when nothing else can use it, so a rank that binds by asking Probe (E8) is still visited."""
     ready = [(path, op) for path, op in multipart_queue if not _multipart_waiting(op)]
     if not ready:
         return None
@@ -58,7 +64,9 @@ def _pick_multipart_turn(journal_dir: Path, multipart_queue: list[tuple[Path, di
         from probe.sdk.delivery.offline.queue import read_mapping  # call time: the offline package imports the client
 
         mapping = read_mapping(journal_dir)
-    ranked = sorted(ready, key=lambda item: (not _has_started(item[1]), _is_run_unbound(item[1], mapping)))  # stable
+    ranked = sorted(ready, key=lambda item: (
+        is_sent_after_close(item[1]), is_sent_after_close(item[1]) and is_behind_its_row(item[1]),
+        not _has_started(item[1]), _is_run_unbound(item[1], mapping)))  # stable
     return ranked[0][0]
 
 
@@ -245,7 +253,7 @@ class DrainLanesMixin:
         }
         # Among those this pass may send: the turn given to another's would leave every one of them for later.
         self.multipart_turn = _pick_multipart_turn(
-            journal.dir, [item for item in multipart_queue if self._is_asked_for(item[1])])
+            journal.dir, [item for item in multipart_queue if self._is_asked_for(item[1])], self._is_behind_its_row)
         self.skip = set(options.skip_runs or ())
         self.stalled = self.report.stalled_runs
         # Runs parked for the pass behind an op this drainer must not send.
@@ -442,8 +450,41 @@ class DrainLanesMixin:
             self.report.held_reasons.append(reason)
         return True
 
+    def _is_behind_a_close(self, op: dict, lane: Any) -> bool:
+        """A big captured output (`is_sent_after_close`) sends no part while a `finish()` waits, which a part under way
+        would hold up, nor before the row it replaces is on the run. One the closing run's own upload waits for (the same
+        bytes, which Probe takes from one upload at a time) goes on."""
+        if not is_sent_after_close(op) or _multipart_waiting(op):
+            return False
+        if self.options.priority_runs and not self._is_holding_up_a_close(op):
+            reason = "a big output file waits for a run that is closing"
+        elif self._is_behind_its_row(op):
+            reason = "a big output file waits for the row that says where it is"
+        else:
+            return False
+        self.stalled[lane] = LaneStall(reason, held=True, wake_by=_CLOSE_RECHECK_SECONDS, is_behind_a_close=True)
+        return True
+
+    def _is_holding_up_a_close(self, op: dict) -> bool:
+        """Whether a run a `finish()` waits on has an upload of the same bytes, which Probe takes once ``op`` is done: in
+        any queue of the outbox, since each credential has its own."""
+        blob = (op.get("upload") or {}).get("blob")
+        return blob is not None and any(
+            _is_waited_for(other, self.options.priority_runs) and (other.get("multipart") or {}).get("state") == "busy"
+            and not is_sent_after_close(other) and (other.get("upload") or {}).get("blob") == blob
+            for queue in self.journal.outbox_queues() if not queue.receipt_enabled
+            for _path, other in Journal._read_dir(queue.dir / "multipart" / "ops"))
+
+    def _is_behind_its_row(self, op: dict) -> bool:
+        """Whether the row that stands for ``op``'s file is still in this queue, in line or set aside."""
+        op_id = op["multipart"][POINTER_KEY].get("op_id")
+        for path, op in self.queued:
+            if op.get("op_id") == op_id and path.exists():
+                return True
+        return any(op.get("op_id") == op_id for _path, op in held_ops(self.journal.dir))
+
     def count_uploads_of(self, run: str) -> int:
-        """Multipart uploads of ``run`` still queued (not set aside) in any queue of the outbox.
+        """Multipart uploads of ``run`` its close waits for, still queued (not set aside) in any queue of the outbox.
         Read once per pass, only when the pass meets a close."""
         if getattr(self, "uploads", None) is None:
             self.uploads = {}
@@ -452,7 +493,7 @@ class DrainLanesMixin:
                     continue
                 for _path, upload in Journal._read_dir(queue.dir / "multipart" / "ops"):
                     ref = upload.get("run_ref") if isinstance(upload, dict) else None
-                    if isinstance(ref, str):
+                    if isinstance(ref, str) and not is_sent_after_close(upload):
                         self.uploads[ref] = self.uploads.get(ref, 0) + 1
         return self.uploads.get(run, 0)
 
@@ -520,10 +561,12 @@ class DrainLanesMixin:
 
 #: How soon a close held behind its run's upload looks again (an upload sends a slice per pass).
 _UPLOAD_RECHECK_SECONDS = 5.0
+#: How soon a big captured output looks again whether the close it lets go first is over.
+_CLOSE_RECHECK_SECONDS = 1.0
 
 from probe.sdk.delivery.journal.journal import Journal  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.row_log.row_log import get_landed_check, list_unlanded_ops  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.ops import _lane_of  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import POINTER_KEY, _lane_of, is_sent_after_close  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import DrainReport  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import LaneStall  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import OP_KINDS  # noqa: E402 -- pieces need each other; the front door loads this one first
@@ -538,4 +581,4 @@ from probe.sdk.delivery.ops.op_handler import multipart_storage  # noqa: E402 --
 from probe.sdk.delivery.ops.ops import op_meta  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.credentials import stamp_identity  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.window import is_short_of_disk  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.outbox.held import held_lanes  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.outbox.held import held_lanes, held_ops  # noqa: E402 -- pieces need each other; the front door loads this one first

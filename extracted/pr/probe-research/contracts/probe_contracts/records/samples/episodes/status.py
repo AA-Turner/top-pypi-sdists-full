@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ....compat import StrEnum
 from ..live.attempt import AttemptOutcome, AttemptPhase
-from ..outcome import DropReason, SampleOutcome
+from ..outcome import FAULT_DROPS, DropReason, SampleOutcome
 from ..result import SampleErrorReason
 from ..samples import FinishReason
 
@@ -59,8 +59,7 @@ SETTLING_ENDINGS = frozenset(_ENDED_OUTCOMES)
 FAILED_ENDINGS = frozenset(ending for ending, state in _ENDED_OUTCOMES.items() if state is not EpisodeState.COMPLETED)
 _ERROR_STATES = {SampleErrorReason.CANCELED: EpisodeState.CANCELLED, SampleErrorReason.TIMEOUT: EpisodeState.TIMED_OUT,
                  SampleErrorReason.GROUP_HAS_ABORTED: EpisodeState.CANCELLED}  # fmt: skip
-_DROP_STATES = {DropReason.ABORTED: EpisodeState.CANCELLED, DropReason.ERROR: EpisodeState.ERROR,
-                DropReason.INVALID_REWARD: EpisodeState.ERROR}  # fmt: skip
+_DROP_STATES = {reason: EpisodeState.CANCELLED if reason is DropReason.ABORTED else EpisodeState.ERROR for reason in FAULT_DROPS}
 
 
 def to_episode_status(state: EpisodeState) -> EpisodeStatus:

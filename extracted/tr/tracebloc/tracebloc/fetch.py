@@ -429,7 +429,7 @@ def fetch_model(
         what=repr(model_name),
         missing=(
             f"No uploaded model named {model_name!r} for this account. "
-            "Upload it from the Run tab and let its checks pass; an "
+            "Upload it from the Run drawer and let its checks pass; an "
             "upload can be fetched for 24 hours after that."
         ),
     )
@@ -473,7 +473,7 @@ def fetch_zoo_template(
     stem = zoo_template_stem(template_id)
     if stem is None:
         raise ValueError(
-            "template_id must be a model zoo template id from the Run tab's "
+            "template_id must be a ready-made model's id from the Run drawer's "
             "list, like 'image_classification/pytorch/resnet_18', got "
             f"{template_id!r}."
         )
@@ -489,10 +489,10 @@ def fetch_zoo_template(
             "tokenizer": ("model-zoo/templates/tokenizer/", params),
         },
         directory,
-        what=f"zoo template {template_id!r}",
+        what=f"ready-made model {template_id!r}",
         missing=(
-            f"The model zoo has no template {template_id!r} for dataset "
+            f"There is no ready-made model {template_id!r} for dataset "
             f"{dataset!r} that this account can read. Pick one from the Run "
-            "tab's list for this dataset."
+            "drawer's list for this dataset."
         ),
     )

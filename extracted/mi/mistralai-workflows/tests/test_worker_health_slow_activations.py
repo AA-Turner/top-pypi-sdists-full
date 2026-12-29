@@ -160,7 +160,9 @@ async def worker(env: WorkflowEnvironment, queue: str, workflow_class: type) -> 
 
 
 async def run(env: WorkflowEnvironment, workflow_class: type, seconds: float) -> list[MutableMapping[str, Any]]:
-    """Run one workflow on a real worker, and the slow-activation lines it logged."""
+    """Run one workflow on a real worker, and the slow-activation lines of the workflow task attempt that completed it.
+    On a loaded machine an activation can outlast temporalio's 2 s deadlock deadline: the server then retries the
+    workflow task, each attempt logs its own line, and each retry's history is longer."""
     queue = f"slow-{uuid.uuid4()}"
     with capture_logs() as logs:
         async with worker(env, queue, workflow_class):
@@ -170,7 +172,9 @@ async def run(env: WorkflowEnvironment, workflow_class: type, seconds: float) ->
                 id=f"slow-{uuid.uuid4()}",
                 task_queue=queue,
             )
-    return [log for log in logs if log["event"] == "Slow workflow activation"]
+    lines = [log for log in logs if log["event"] == "Slow workflow activation"]
+    last_attempt = max((line["history_length"] for line in lines), default=0)
+    return [line for line in lines if line["history_length"] == last_attempt]
 
 
 async def test_a_slow_activation_that_ran_says_so(env: WorkflowEnvironment) -> None:
@@ -222,10 +226,12 @@ async def test_without_the_lines_activations_are_still_counted(
     *Assert*: No line, and the activation was counted.
     """
     monkeypatch.setattr(slow_activations, "_logs_slow", [False])
-    before = slow_activations.activations()
+    # As if an executor already existed: the process's first one restarts the idle clock, after `started`.
+    monkeypatch.setattr(slow_activations, "_observed", [True])
+    started = time.monotonic()
 
     assert await run(env, Busy, 0.4) == []
-    assert slow_activations.activations().idle_seconds < before.idle_seconds
+    assert slow_activations.activations().idle_seconds < time.monotonic() - started
 
 
 def test_logging_twice_registers_once() -> None:
@@ -327,9 +333,11 @@ async def test_the_activations_in_flight_are_counted(env: WorkflowEnvironment) -
                 seen_running.append(now.running)
             await asyncio.sleep(0.01)
         await handle.result()
-        after = slow_activations.activations()
-        await asyncio.sleep(0.05)
-        later = slow_activations.activations()
+    # Once the worker stopped: right after the workflow completes, temporalio evicts it from its cache with one more
+    # activation on the same executor, which can still be in flight when `handle.result()` returns.
+    after = slow_activations.activations()
+    await asyncio.sleep(0.05)
+    later = slow_activations.activations()
 
     # Assert
     assert after.observed

@@ -8,13 +8,14 @@ from typing import Any
 
 import pytest
 
+from shipmill.domain.errors import ShipmillError
 from shipmill.domain.gate.pull_change import FileChange, PullChange
 from shipmill.domain.release.branch_rules import Classic
-from shipmill.errors import ReleaseError
-from shipmill.github import GhCli
+from shipmill.forge.pull_gh import PullGh
 
 from .conftest import POLICY, Repo
 from .moved_commands import answer, text
+from .script_gh import script_read
 from .test_area_record import LINE, FakeReads, history, later
 from .test_decide_cli import BASE, HEAD, FakePulls, classified, commit
 from .test_merge_checks import FakeRules, checks_rule
@@ -67,7 +68,7 @@ class Pull(FakePulls):
 class Rules(FakeRules):
     """The default branch's ruleset requires `check`, whose job runs pytest"""
 
-    rules: list[dict[str, Any]] | ReleaseError = field(default_factory=lambda: [checks_rule(1, "check")])
+    rules: list[dict[str, Any]] | ShipmillError = field(default_factory=lambda: [checks_rule(1, "check")])
     sets: dict[int, dict[str, Any]] = field(default_factory=lambda: {1: {"name": "main"}})
 
 
@@ -172,11 +173,11 @@ def test_s083_9_201_lines_over_max_lines_200_keeps_ask(repo: Repo) -> None:
         (Rules(rules=[], classic=Classic(True, None)), "main requires no status check"),
         (Rules(rules=[checks_rule(1, "build")]), "no check main requires proves (`build` build only)"),
         (
-            Rules(rules=ReleaseError("gh api rules failed: HTTP 502")),
+            Rules(rules=ShipmillError("gh api rules failed: HTTP 502")),
             "the required checks can't be read: can't read main's rulesets: gh api rules failed: HTTP 502",
         ),
         (
-            Rules(classic=ReleaseError("GET protection answered 403")),
+            Rules(classic=ShipmillError("GET protection answered 403")),
             "the required checks can't be read: can't read main's classic protection: GET protection answered 403",
         ),
     ],
@@ -217,7 +218,7 @@ def test_s083_9_a_ceiling_path_keeps_ask_naming_the_path_and_its_kind(repo: Repo
 
 
 def test_s083_9_gh_reads_each_files_lines_and_the_pull_requests_file_count(tmp_path: Path) -> None:
-    """GhCli.pull_change: a file's additions plus deletions, None for a count GitHub doesn't
+    """PullGh.pull_change: a file's additions plus deletions, None for a count GitHub doesn't
     give, and the pull request's changed_files"""
     base = {"sha": "t" * 40, "repo": {"full_name": "o/demo"}}
     pull = json.dumps({"head": {"sha": HEAD}, "base": base, "labels": [], "body": "", "changed_files": 3})
@@ -237,7 +238,7 @@ def test_s083_9_gh_reads_each_files_lines_and_the_pull_requests_file_count(tmp_p
         encoding="utf-8",
     )
     script.chmod(0o755)
-    change = GhCli(tmp_path, gh=str(script), ledger=tmp_path / "host-ledger").pull_change(5)
+    change = PullGh(script_read(tmp_path, script)).pull_change(5)
     assert [f.lines for f in change.files] == [40, None]
     assert change.changed == 3
 

@@ -37,7 +37,6 @@ from tomlrt._container import (
     _is_section,
     _reorder_dict_storage,
     _unrepresentable_message,
-    _validate_input,
 )
 from tomlrt._errors import TOMLError
 from tomlrt._kind import _Kind
@@ -50,7 +49,7 @@ from tomlrt._layout_ops import (
     has_owned_headers,
     split_subtree_slots,
 )
-from tomlrt._scalar import coerce_scalar, is_scalar
+from tomlrt._scalar import SCALAR_TYPES, scalar_node
 from tomlrt._slots import (
     KVSlot,
     ensure_terminator,
@@ -64,12 +63,13 @@ from tomlrt._values import (
     EmptyAoTValue,
     InlineTableEntry,
     InlineTableValue,
-    is_shareable_scalar,
     make_keyparts,
     retarget_value_newlines,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from tomlrt._slots import Slot
     from tomlrt._values import Value
 
@@ -101,12 +101,13 @@ def _graft_regions(v: object) -> tuple[bool, bool] | None:
 def _wants_section(v: object) -> bool:
     """Whether ``v`` becomes a ``[section]`` where a section may go.
 
-    Any mapping does, except a `Table` that says it is inline.
+    Any mapping does, except a `Table` that says it is inline, or one
+    that is also a scalar and is written as that.
     """
     # `dict` covers every `Table` and nearly every plain mapping; the
     # ABC is three times dearer to ask, and only an exotic one needs it.
     if not isinstance(v, dict):
-        return isinstance(v, Mapping)
+        return isinstance(v, Mapping) and not isinstance(v, SCALAR_TYPES)
     return not _is_inline_table(v)
 
 
@@ -145,7 +146,7 @@ class _Graft:
     def __init__(self, key: str, source: Container | AoT) -> None:
         self.key = key
         self.source = source
-        self.body: list[Slot] = []
+        self.body: Sequence[Slot] = ()
         self.blocks: list[Slot] = []
 
 
@@ -166,8 +167,7 @@ class _AoTPlan:
 class _Plan:
     """A section's prepared slots, then its subsections.
 
-    Own KV slots are private and unlinked; emission completes their key
-    spelling after every input has been validated.
+    Own KV slots are complete, but private and unlinked until emission.
     """
 
     __slots__ = (
@@ -237,7 +237,6 @@ class _Plan:
 def _plan(
     mapping: Mapping[_KeyT, object],
     nl: str,
-    scalar_memo: dict[int, object] | None,
     path: tuple[str, ...],
 ) -> _Plan:
     """Check and classify ``mapping``, keeping its own order.
@@ -249,74 +248,71 @@ def _plan(
     for raw_key, raw in _mapping_items(mapping):
         key = _validate_key(raw_key)
         plan.keys.append(key)
-        # Dispatch on the value's shape, so each arm is asked only
-        # what it alone can answer. A list is a list, whatever else it
-        # may also claim to be.
-        if isinstance(raw, list):
-            entries = _aot_entries(raw)
-            if entries is None:
-                value = _inline_value(raw, nl, scalar_memo, key=key)
-            elif not entries:
-                value = EmptyAoTValue()
-            elif (regions := _graft_regions(raw)) is not None:
-                assert isinstance(raw, AoT)
-                plan.add_graft(key, raw, regions)
-                continue
-            else:
-                entry_path = (*path, key)
-                entry_plans: list[_Plan | Container] = [
-                    entry
-                    if _is_section(entry) and entry._layout_root is not None  # noqa: SLF001
-                    else _plan(entry, nl, scalar_memo, entry_path)
-                    for entry in entries
-                ]
-                plan.any_grafts |= any(
-                    isinstance(entry, Container) or entry.any_grafts
-                    for entry in entry_plans
+        # Scalars, the commonest values, are asked about first.
+        value: Value | None = scalar_node(raw)
+        if value is None:
+            value = _plan_compound(plan, key, raw, nl)
+        if value is not None:
+            key_path = (key,)
+            plan.add_value(
+                KVSlot(
+                    "", nl, path, make_keyparts(key_path), (), key_path, " ", " ", value
                 )
-                plan.structural.append(_AoTPlan(entry_path, entry_plans))
-                continue
-        elif _wants_section(raw):
-            if (regions := _graft_regions(raw)) is not None:
-                assert isinstance(raw, Container)
-                plan.add_graft(key, raw, regions)
-            else:
-                assert isinstance(raw, Mapping)
-                child = _plan(raw, nl, scalar_memo, (*path, key))
-                plan.any_grafts |= child.any_grafts
-                plan.structural.append(child)
-            continue
-        else:
-            value = _inline_value(raw, nl, scalar_memo, key=key)
-        plan.add_value(KVSlot("", nl, path, (), (), (key,), " ", " ", value))
+            )
     return plan
 
 
-def _inline_value(
-    v: object,
-    nl: str,
-    scalar_memo: dict[int, object] | None,
-    *,
-    key: str | None = None,
-) -> Value:
+def _plan_compound(plan: _Plan, key: str, raw: object, nl: str) -> Value | None:
+    """File a non-scalar ``raw`` under ``plan``, or return its inline value.
+
+    Dispatches on the value's shape, so each arm is asked only what it
+    alone can answer. A list is a list, whatever else it may also claim
+    to be.
+    """
+    if isinstance(raw, list):
+        entries = _aot_entries(raw)
+        if entries is None:
+            return _inline_value(raw, nl, key)
+        if not entries:
+            return EmptyAoTValue()
+        if (regions := _graft_regions(raw)) is not None:
+            assert isinstance(raw, AoT)
+            plan.add_graft(key, raw, regions)
+            return None
+        entry_path = (*plan.path, key)
+        entry_plans: list[_Plan | Container] = [
+            entry
+            if _is_section(entry) and entry._layout_root is not None  # noqa: SLF001
+            else _plan(entry, nl, entry_path)
+            for entry in entries
+        ]
+        plan.any_grafts |= any(
+            isinstance(entry, Container) or entry.any_grafts for entry in entry_plans
+        )
+        plan.structural.append(_AoTPlan(entry_path, entry_plans))
+        return None
+    if not _wants_section(raw):
+        return _inline_value(raw, nl, key)
+    if (regions := _graft_regions(raw)) is not None:
+        assert isinstance(raw, Container)
+        plan.add_graft(key, raw, regions)
+    else:
+        assert isinstance(raw, Mapping)
+        child = _plan(raw, nl, (*plan.path, key))
+        plan.any_grafts |= child.any_grafts
+        plan.structural.append(child)
+    return None
+
+
+def _inline_value(v: object, nl: str, key: str | None = None) -> Value:
     """Validate and build the TOML value for ``v``, laid out on one line.
 
-    Mirrors the spacing `_fill_inline_array` and `_populate_inline_table`
-    give a synthesised value: items separated by ``", "``, brackets
-    padded only when there is something between them.
-
-    Construction supplies ``scalar_memo`` to isolate user payloads while
-    retaining scalar aliases. Serialization supplies ``None``: rendering
-    plain data must not invoke its scalar deepcopy hooks. Views already
-    clone their own CST once per occurrence, independently of this memo.
+    Laid out as `_fill_inline_array` and `_populate_inline_table` lay
+    out a synthesised value.
     """
-    if is_shareable_scalar(v):
-        return coerce_scalar(v)
-    if is_scalar(v):
-        value = coerce_scalar(v)
-        if scalar_memo is not None:
-            value._copy_payloads(scalar_memo)  # noqa: SLF001
-        return value
+    node = scalar_node(v)
+    if node is not None:
+        return node
     if isinstance(v, AoT):
         msg = "cannot store an array-of-tables inside an inline table"
         raise TOMLError(msg)
@@ -328,40 +324,33 @@ def _inline_value(
         # An `Array` or inline `Table` already holds the value it wants
         # written, including any shape it was given or parsed with; copy
         # that rather than rebuild it from the items alone.
-        _validate_input(v, inline_only=True, key=key)
         retarget_value_newlines(own, nl)
         return own
     if isinstance(v, list):
-        array = ArrayValue()
-        last = len(v) - 1
-        for i, sub in enumerate(v):
-            array.items.append(
-                ArrayItem(
-                    _inline_value(sub, nl, scalar_memo),
-                    ", " if i != last else "",
-                )
-            )
-        return array
-    if isinstance(v, Mapping):
+        value: ArrayValue | InlineTableValue = ArrayValue(
+            [ArrayItem(_inline_value(sub, nl), ", ") for sub in v]
+        )
+    elif isinstance(v, Mapping):
         items = [(_validate_key(raw_key), sub) for raw_key, sub in _mapping_items(v)]
         entries: list[InlineTableEntry] = []
-        last = len(items) - 1
-        for i, (child_key, sub) in enumerate(items):
+        for child_key, sub in items:
             key_path = (child_key,)
             entries.append(
                 InlineTableEntry(
-                    _inline_value(sub, nl, scalar_memo, key=child_key),
+                    _inline_value(sub, nl, child_key),
                     make_keyparts(key_path),
                     (),
                     key_path,
                     " ",
                     " ",
-                    ", " if i != last else " ",
+                    ", ",
                 )
             )
-        pad = InlineTableValue._single_line_pad if items else ""  # noqa: SLF001
-        return InlineTableValue(entries, pad)
-    raise TypeError(_unrepresentable_message(v, key))
+        value = InlineTableValue(entries)
+    else:
+        raise TypeError(_unrepresentable_message(v, key))
+    value.end_single_line()
+    return value
 
 
 # ---------------------------------------------------------------------------
@@ -388,8 +377,6 @@ def _emit(
         if isinstance(value, _Graft):
             out.extend(value.body)
         else:
-            assert not value.key_parts, "a planned key is spelled only once"
-            value.key_parts = make_keyparts(value.key_path)
             out.append(value)
 
     for node in plan.structural:
@@ -405,23 +392,26 @@ def _emit(
         sub = node.path
         for entry in node.entries:
             entry_header = None
-            body = None
+            body: Sequence[Slot] = ()
+            blocks: Sequence[Slot] = ()
             if isinstance(entry, Container):
-                entry_header, body = clone_aot_entry_layout(entry, path=sub, nl=nl)
+                entry_header, body, blocks = clone_aot_entry_layout(
+                    entry, path=sub, nl=nl
+                )
             if entry_header is None:
                 entry_header = synthetic_header(sub, "", nl, opens_entry=True)
             _retarget_separator(entry_header, "" if not out else nl)
             out.append(entry_header)
-            if body is None:
-                assert isinstance(entry, _Plan)
+            if isinstance(entry, _Plan):
                 _emit(entry, out, nl, header=False)
             else:
                 out.extend(body)
+                out.extend(blocks)
 
 
 def _graft_segments(
     node: _Graft, path: tuple[str, ...], nl: str
-) -> tuple[list[Slot], list[Slot]]:
+) -> tuple[Sequence[Slot], list[Slot]]:
     """``node``'s block, cloned under its key and split into its regions.
 
     A whole document has no header of its own, and takes one
@@ -476,14 +466,13 @@ def _reorder(container: Container, plan: _Plan) -> None:
 def _slot_run(
     data: Mapping[str, object],
     nl: str,
-    scalar_memo: dict[int, object] | None = None,
 ) -> tuple[_Plan, list[Slot]]:
     """Validate ``data`` and emit its layout as an ordered list of slots.
 
     Callers can link the slots into a document or render them directly.
     """
     _require_mapping(data, label="Document data argument")
-    plan = _plan(data, nl, scalar_memo, ())
+    plan = _plan(data, nl, ())
     slots: list[Slot] = []
     _emit(plan, slots, nl, header=False)
     if plan.any_grafts:
@@ -498,7 +487,7 @@ def _slot_run(
 def populate(doc: Document, data: Mapping[str, object]) -> None:
     """Populate ``doc`` from ``data``."""
     nl = doc._newline  # noqa: SLF001
-    plan, slots = _slot_run(data, nl, {})
+    plan, slots = _slot_run(data, nl)
     stitch_run(None, slots, None)
     _assemble_document(
         doc,
@@ -521,7 +510,10 @@ def render_mapping(data: Mapping[str, object]) -> str:
     else:
         _unused, slots = _slot_run(data, DEFAULT_NEWLINE)
         preamble = ""
-    return preamble + "".join(slot.render() for slot in slots)
+    out = [preamble]
+    for slot in slots:
+        slot.render_into(out)
+    return "".join(out)
 
 
 __all__ = ["populate", "render_mapping"]

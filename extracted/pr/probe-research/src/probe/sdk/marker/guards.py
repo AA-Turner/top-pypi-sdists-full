@@ -401,9 +401,9 @@ _COMMAND_SETS = {
         "metrics export", "metrics grouped", "metrics list", "metrics plot", "metrics points", "metrics table",
         "run bundle", "run commands", "run compare", "run config", "run edits", "run events", "run get", "run inputs",
         "run logs", "run reproduce", "run upstream",
-        "samples capture", "samples compare", "samples failures", "samples hardware", "samples list", "samples logs",
-        "samples points", "samples show", "samples stats", "samples task", "samples task-history", "samples tasks",
-        "samples tokens", "samples verdict",
+        "samples capture", "samples compare", "samples dataset-scores", "samples failures", "samples hardware",
+        "samples list", "samples logs", "samples points", "samples show", "samples stats", "samples task",
+        "samples task-history", "samples tasks", "samples tokens", "samples verdict",
         "span get", "span list",
     }),
     "pane_reads": frozenset({

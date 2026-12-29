@@ -161,6 +161,13 @@ def buffer(
         [       buffer()        ]
         ---1-----2,3---4,5------|
 
+    Values received while a boundary closes a buffer go into the next buffer.
+
+    Values and boundaries are delivered one at a time, in arrival order. Those
+    that arrive during a delivery are queued without a size limit. They may be
+    delivered on the thread that is already delivering, so an exception from a
+    subscriber can be raised there too.
+
     Examples:
         >>> res = buffer(reactivex.interval(1.0))
 
@@ -192,6 +199,14 @@ def buffer_when(
         ---1--2--3--4--5--6-------|
         [      buffer_when()      ]
         +-------1,2-----3,4,5---6-|
+
+    Values and closings are delivered one at a time, in arrival order. Those
+    that arrive during a delivery are queued without a size limit. They may be
+    delivered on the thread that is already delivering, so an exception from a
+    subscriber can be raised there too.
+
+    The next closing observable is subscribed to on the thread that closed the
+    buffer. What it emits while that buffer is still closing may be missed.
 
     Examples:
         >>> res = buffer_when(lambda: reactivex.timer(0.5))
@@ -334,6 +349,11 @@ def buffer_with_time_or_count(
         --1-2-3-4-5-6------|
         [     buffer()     ]
         ------1,2,3-4,5,6--|
+
+    Values and closings are delivered one at a time, in arrival order. Those
+    that arrive during a delivery are queued without a size limit. They may be
+    delivered on the thread that is already delivering, so an exception from a
+    subscriber can be raised there too.
 
     Examples:
         >>> # 5s or 50 items in an array
@@ -986,6 +1006,160 @@ def do_action(
     return do_action_(on_next, on_error, on_completed)
 
 
+def do_after_next(
+    after_next: typing.OnNext[_T],
+) -> Callable[[Observable[_T]], Observable[_T]]:
+    """Invokes an action with each element after it has been emitted
+    downstream.
+
+    .. marble::
+        :alt: do_after_next
+
+        ----1---2---3---4---|
+        [do_after_next(i: foo())]
+        ----1---2---3---4---|
+
+    Example:
+        >>> res = source.pipe(do_after_next(print))
+
+    Args:
+        after_next: Action to invoke with each element after it has been
+            emitted. If it raises, the exception is emitted as an error.
+
+    Returns:
+        An operator function that takes the source observable and
+        returns the source sequence with the side-effecting behavior
+        applied.
+    """
+    from ._do import do_after_next_
+
+    return do_after_next_(after_next)
+
+
+def do_after_terminate(
+    after_terminate: typing.Action,
+) -> Callable[[Observable[_T]], Observable[_T]]:
+    """Invokes an action when the source completes or fails, after the
+    notification has been emitted downstream.
+
+    .. marble::
+        :alt: do_after_terminate
+
+        ----1---2---3---4---|
+        [do_after_terminate(foo)]
+        ----1---2---3---4---|
+
+    Example:
+        >>> res = source.pipe(do_after_terminate(lambda: print("terminated")))
+
+    Args:
+        after_terminate: Action to invoke after the source's completion or
+            error has been emitted. The sequence is over by then, so an
+            exception it raises is not sent to the observer.
+
+    Returns:
+        An operator function that takes the source observable and
+        returns the source sequence with the side-effecting behavior
+        applied.
+    """
+    from ._do import do_after_terminate_
+
+    return do_after_terminate_(after_terminate)
+
+
+def do_on_dispose(
+    on_dispose: typing.Action,
+) -> Callable[[Observable[_T]], Observable[_T]]:
+    """Invokes an action when the subscription is disposed before the
+    source has terminated.
+
+    The action does not run when the source completes or fails. Use
+    :func:`finally_action` to cover those cases too.
+
+    .. marble::
+        :alt: do_on_dispose
+
+        ----1---2---3---4---|
+        [   do_on_dispose(foo)  ]
+        ----1---2---3---4---|
+
+    Example:
+        >>> res = source.pipe(do_on_dispose(lambda: print("disposed")))
+
+    Args:
+        on_dispose: Action to invoke on disposal.
+
+    Returns:
+        An operator function that takes the source observable and
+        returns the source sequence with the side-effecting behavior
+        applied.
+    """
+    from ._do import do_on_dispose_
+
+    return do_on_dispose_(on_dispose)
+
+
+def do_on_subscribe(
+    on_subscribe: typing.Action,
+) -> Callable[[Observable[_T]], Observable[_T]]:
+    """Invokes an action on each subscription, before subscribing to the
+    source.
+
+    .. marble::
+        :alt: do_on_subscribe
+
+        ----1---2---3---4---|
+        [  do_on_subscribe(foo) ]
+        ----1---2---3---4---|
+
+    Example:
+        >>> res = source.pipe(do_on_subscribe(lambda: print("subscribed")))
+
+    Args:
+        on_subscribe: Action to invoke on subscription. If it raises, the
+            exception is emitted as an error.
+
+    Returns:
+        An operator function that takes the source observable and
+        returns the source sequence with the side-effecting behavior
+        applied.
+    """
+    from ._do import do_on_subscribe_
+
+    return do_on_subscribe_(on_subscribe)
+
+
+def do_on_terminate(
+    on_terminate: typing.Action,
+) -> Callable[[Observable[_T]], Observable[_T]]:
+    """Invokes an action when the source completes or fails, before the
+    notification is emitted downstream.
+
+    .. marble::
+        :alt: do_on_terminate
+
+        ----1---2---3---4---|
+        [  do_on_terminate(foo) ]
+        ----1---2---3---4---|
+
+    Example:
+        >>> res = source.pipe(do_on_terminate(lambda: print("terminating")))
+
+    Args:
+        on_terminate: Action to invoke before the source's completion or
+            error is emitted. If it raises, its exception is emitted
+            instead.
+
+    Returns:
+        An operator function that takes the source observable and
+        returns the source sequence with the side-effecting behavior
+        applied.
+    """
+    from ._do import do_on_terminate_
+
+    return do_on_terminate_(on_terminate)
+
+
 def do_while(
     condition: Predicate[Observable[_T]],
 ) -> Callable[[Observable[_T]], Observable[_T]]:
@@ -1177,7 +1351,11 @@ def filter_indexed(
 
 def finally_action(action: typing.Action) -> Callable[[Observable[_T]], Observable[_T]]:
     """Invokes a specified action after the source observable sequence
-    terminates gracefully or exceptionally.
+    terminates gracefully or exceptionally, or when the subscription is
+    disposed.
+
+    The action runs once per subscription. This is the counterpart of
+    ``doFinally`` in RxJava.
 
     .. marble::
         :alt: finally_action
@@ -1192,7 +1370,7 @@ def finally_action(action: typing.Action) -> Callable[[Observable[_T]], Observab
 
     Args:
         action: Action to invoke after the source observable sequence
-            terminates.
+            terminates or the subscription is disposed.
 
     Returns:
         An operator function that takes an observable source and
@@ -4195,6 +4373,14 @@ def window(
            +1--2-|
         +--|
 
+    A boundary closes the current window and opens the next one before
+    values received during that transition are delivered.
+
+    Values and boundaries are delivered one at a time, in arrival order. Those
+    that arrive during a delivery are queued without a size limit. They may be
+    delivered on the thread that is already delivering, so an exception from a
+    subscriber can be raised there too.
+
     Examples:
         >>> res = window(reactivex.interval(1.0))
 
@@ -4230,6 +4416,14 @@ def window_when(
                     +4--5-|
               +2--3-|
         +----1|
+
+    Values and closings are delivered one at a time, in arrival order. Those
+    that arrive during a delivery are queued without a size limit. They may be
+    delivered on the thread that is already delivering, so an exception from a
+    subscriber can be raised there too.
+
+    The next closing observable is subscribed to on the thread that closed the
+    window. What it emits while that window is still closing may be missed.
 
     Examples:
         >>> res = window(lambda: reactivex.timer(0.5))
@@ -4346,6 +4540,11 @@ def window_with_time_or_count(
     scheduler: abc.SchedulerBase | None = None,
 ) -> Callable[[Observable[_T]], Observable[Observable[_T]]]:
     """Close each window when its time or item count limit is reached.
+
+    Values and closings are delivered one at a time, in arrival order. Those
+    that arrive during a delivery are queued without a size limit. They may be
+    delivered on the thread that is already delivering, so an exception from a
+    subscriber can be raised there too.
 
     Args:
         timespan: Maximum duration of each window.
@@ -4534,6 +4733,11 @@ __all__ = [
     "distinct_until_changed",
     "do",
     "do_action",
+    "do_after_next",
+    "do_after_terminate",
+    "do_on_dispose",
+    "do_on_subscribe",
+    "do_on_terminate",
     "do_while",
     "element_at",
     "element_at_or_default",

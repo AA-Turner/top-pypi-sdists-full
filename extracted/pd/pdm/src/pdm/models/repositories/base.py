@@ -5,14 +5,14 @@ import re
 import sys
 import warnings
 from collections.abc import Generator
-from functools import wraps
+from functools import cached_property, wraps
 from typing import TYPE_CHECKING, NamedTuple, TypeVar, cast
 
 from pdm import termui
 from pdm.exceptions import CandidateInfoNotFound, PackageWarning
 from pdm.models.candidates import Candidate
 from pdm.models.markers import EnvSpec
-from pdm.models.requirements import Requirement, parse_line
+from pdm.models.requirements import FileRequirement, Requirement, check_dependency_url, parse_line
 from pdm.models.specifiers import PySpecSet
 from pdm.utils import filtered_sources, normalize_name
 
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
     from pdm._types import FileHash, RepositoryConfig, SearchResults
     from pdm.environments import BaseEnvironment
+    from pdm.models.caches import CandidateInfoCache, HashCache
 
 
 T = TypeVar("T", bound="BaseRepository")
@@ -66,11 +67,17 @@ class BaseRepository:
 
         self.sources = sources
         self.environment = environment
-        self._candidate_info_cache = environment.project.make_candidate_info_cache()
-        self._hash_cache = environment.project.make_hash_cache()
         self.has_warnings = False
         self.env_spec = environment.allow_all_spec if env_spec is None else env_spec
         self.reporter = LockReporter()
+
+    @cached_property
+    def _candidate_info_cache(self) -> CandidateInfoCache:
+        return self.environment.project.make_candidate_info_cache(self.sources)
+
+    @cached_property
+    def _hash_cache(self) -> HashCache:
+        return self.environment.project.make_hash_cache()
 
     def get_filtered_sources(self, req: Requirement) -> list[RepositoryConfig]:
         """Get matching sources based on the index attribute."""
@@ -92,6 +99,10 @@ class BaseRepository:
             if last_ext_info is not None:
                 raise last_ext_info[1].with_traceback(last_ext_info[2])  # type: ignore[union-attr]
 
+        # JSON, cached and locked metadata can bypass PreparedCandidate.
+        for req in requirements:
+            if isinstance(req, FileRequirement):
+                check_dependency_url(req.get_full_url(), self.environment.project)
         candidate.requires_python = requires_python
         candidate.summary = summary
         return requirements, PySpecSet(requires_python), summary
@@ -293,10 +304,12 @@ class BaseRepository:
             if not logged:
                 termui.logger.info("Fetching hashes for %s", candidate)
                 logged = True
+            # Only the download needs credentials. Keep the original URL template in the lock file.
+            locked_link = candidate.link if req.is_file_or_url and candidate.link else link
             result.append(
                 {
-                    "url": link.url_without_fragment,
-                    "file": link.filename,
+                    "url": locked_link.url_without_fragment,
+                    "file": locked_link.filename,
                     "hash": self._hash_cache.get_hash(link, self.environment.session),
                 }
             )

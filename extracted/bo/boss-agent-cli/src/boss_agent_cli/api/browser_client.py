@@ -48,7 +48,9 @@ from boss_agent_cli.api.request_budget import (
 	retry_after_seconds,
 )
 from boss_agent_cli.api.zhipin_errors import platform_risk_page_response, raise_platform_risk_response
+from boss_agent_cli.output import redact_sensitive_text
 from boss_agent_cli.services.json_files import path_mode
+from boss_agent_cli.services.text_files import strip_control
 
 HOME_URL = "https://www.zhipin.com/"
 
@@ -224,6 +226,32 @@ _FETCH_SCRIPT = r"""
 
 					started = true;
 					const resp = await fetch(fetchUrl, options);
+					// Validate the final URL before classifying HTTP status codes. A redirect
+					// to an external origin must never turn its 403/429 into a BOSS risk or
+					// rate-limit signal (the response may be attacker-controlled).
+					let secureFinalUrl = false;
+					try {
+						const finalUrl = new URL(String(resp.url || ''));
+						const rawHost = finalUrl.hostname.toLowerCase();
+						const host = rawHost.replace(/\.$/, '');
+						secureFinalUrl = finalUrl.protocol === 'https:'
+							&& !finalUrl.username && !finalUrl.password
+							&& (!finalUrl.port || finalUrl.port === '443')
+							&& !rawHost.endsWith('..')
+							&& (host === 'zhipin.com' || host.endsWith('.zhipin.com'));
+					} catch (_) {
+						secureFinalUrl = false;
+					}
+					if (!secureFinalUrl) {
+						const body = await resp.text();
+						const title = (body.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '';
+						const contentType = resp.headers.get('Content-Type') || '';
+						const isHtml = /html/i.test(contentType) || /^\s*(?:<!doctype html|<html)/i.test(body);
+						return {code: -1, message: 'browser response ended at an unsafe URL', zpData: {},
+							__cli_security_response__: {url: resp.url, content_type: isHtml ? 'text/html' : contentType,
+								title, restricted: /访问受限|安全验证|安全校验|风险验证/.test(body)},
+							__cli_unsafe_final_url__: true};
+					}
 					if (resp.status === 403) {
 						controller.abort();
 						return {code: 36, message: 'HTTP 403 forbidden; workflow stopped', zpData: {}, __cli_platform_code__: null,
@@ -235,27 +263,6 @@ _FETCH_SCRIPT = r"""
 							__cli_rate_limit__: {retry_after: resp.headers.get('Retry-After') || ''}};
 					}
 					const body = await resp.text();
-					// Keep following redirects so the existing risk-page classification can
-					// inspect the final response, but never accept ordinary JSON from an
-					// HTTP or non-BOSS final URL.
-					let secureFinalUrl = false;
-					try {
-						const finalUrl = new URL(resp.url || '');
-						const host = finalUrl.hostname.toLowerCase().replace(/\.$/, '');
-						secureFinalUrl = finalUrl.protocol === 'https:'
-							&& (host === 'zhipin.com' || host.endsWith('.zhipin.com'));
-					} catch (_) {
-						secureFinalUrl = false;
-					}
-					if (!secureFinalUrl) {
-						const title = (body.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '';
-						const contentType = resp.headers.get('Content-Type') || '';
-						const isHtml = /html/i.test(contentType) || /^\s*(?:<!doctype html|<html)/i.test(body);
-						return {code: -1, message: 'browser response ended at an unsafe URL', zpData: {},
-							__cli_security_response__: {url: resp.url, content_type: isHtml ? 'text/html' : contentType,
-								title, restricted: /访问受限|安全验证|安全校验|风险验证/.test(body)},
-							__cli_unsafe_final_url__: true};
-					}
 					try {
 						const result = JSON.parse(body);
 						// __cli_* 是页面脚本与 CLI 之间的传输标记，不是平台字段。
@@ -559,6 +566,7 @@ class BrowserSession:
 
 	def _log(self, message: str) -> None:
 		"""Diagnostic channel logs: debug by default so TTY wizard stays clean."""
+		message = redact_sensitive_text(strip_control(message))
 		if self._logger is not None:
 			debug = getattr(self._logger, "debug", None)
 			if callable(debug):
@@ -572,7 +580,7 @@ class BrowserSession:
 		import os
 
 		if os.environ.get("BOSS_BROWSER_VERBOSE", "").strip() in {"1", "true", "yes", "on"}:
-			print(message, file=sys.stderr)
+			print("[browser] diagnostic emitted; configure a logger for details", file=sys.stderr)
 
 	def _ensure_started(self) -> None:
 		"""按 policy 声明的通道白名单依次尝试；耗尽即按 policy fail-closed。
@@ -780,7 +788,7 @@ class BrowserSession:
 				if self._cookies:
 					self._context.add_cookies(
 						[
-							{"name": name, "value": value, "domain": ".zhipin.com", "path": "/"}
+							{"name": name, "value": value, "domain": ".zhipin.com", "path": "/", "secure": True}
 							for name, value in self._cookies.items()
 						]
 					)
@@ -917,7 +925,7 @@ class BrowserSession:
 		self._own_page = True
 		self._context.add_cookies(
 			[
-				{"name": name, "value": value, "domain": ".zhipin.com", "path": "/"}
+				{"name": name, "value": value, "domain": ".zhipin.com", "path": "/", "secure": True}
 				for name, value in self._cookies.items()
 			]
 		)

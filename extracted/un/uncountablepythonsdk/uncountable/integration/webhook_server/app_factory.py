@@ -134,13 +134,6 @@ def register_route(
                     severity=e.severity,
                 )
                 return e.make_error_response()
-            except Exception as e:
-                server_logger.log_exception(
-                    e,
-                    message=f"Unexpected error on {method} {url}",
-                    attributes=request_attributes,
-                )
-                return HttpException.unknown_error().make_error_response()
 
     app.add_url_rule(
         route,

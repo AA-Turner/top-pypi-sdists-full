@@ -13,12 +13,14 @@ from pathlib import Path
 import pytest
 
 from shipmill import cli_command
-from shipmill.agents import AgentsConfig, WriteAs, gh_identity_of
-from shipmill.doctor import Check, doctor, identity_on_host
-from shipmill.errors import ReleaseError
+from shipmill.commands._doctor.row import Row
+from shipmill.domain.errors import ShipmillError
 from shipmill.forge.app_api import Answer
+from shipmill.host.checkout import gh_identity
+from shipmill.policy.agents import AgentsConfig, WriteAs
 
 from .conftest import POLICY, guarded_home
+from .doctoring import a_row, doctor, identity_on_host
 from .test_app import APP_ID, REPO, FakeSigner, key_file
 from .test_app_gh import WITH_APP, Host, checkout, outside
 from .test_app_install import CHECK_APP, CHECK_PAGE
@@ -57,14 +59,14 @@ def config(root: Path, text: str) -> Path:
 def test_s082_1_agents_config_reads_the_three_values(tmp_path: Path, extra: str, want: WriteAs) -> None:
     root = checkout(tmp_path, AGENTS + extra)
     assert AgentsConfig.load(root).identity is want
-    assert gh_identity_of(root).identity is want
+    assert gh_identity(root).identity is want
 
 
 @pytest.mark.parametrize("value", BAD)
 def test_s082_1_any_other_identity_exits_2_naming_the_key_and_the_three_values(tmp_path: Path, value: str) -> None:
     root = checkout(tmp_path, f"{AGENTS}identity = {value}\n")
-    for load in (lambda: AgentsConfig.load(root), lambda: gh_identity_of(root)):
-        with pytest.raises(ReleaseError) as raised:
+    for load in (lambda: AgentsConfig.load(root), lambda: gh_identity(root)):
+        with pytest.raises(ShipmillError) as raised:
             load()
         assert f"[agents] identity must be {VALUES}" in str(raised.value)
 
@@ -72,8 +74,8 @@ def test_s082_1_any_other_identity_exits_2_naming_the_key_and_the_three_values(t
 @pytest.mark.parametrize("value", ["none", "host"])
 def test_s082_1_none_or_host_with_app_id_exits_2_naming_both_keys(tmp_path: Path, value: str) -> None:
     root = checkout(tmp_path, f'{WITH_APP}identity = "{value}"\n')
-    for load in (lambda: AgentsConfig.load(root), lambda: gh_identity_of(root)):
-        with pytest.raises(ReleaseError, match=rf'\[agents\] identity = "{value}" and \[agents\] app_id'):
+    for load in (lambda: AgentsConfig.load(root), lambda: gh_identity(root)):
+        with pytest.raises(ShipmillError, match=rf'\[agents\] identity = "{value}" and \[agents\] app_id'):
             load()
 
 
@@ -126,7 +128,7 @@ def test_s082_9_the_options_come_in_order_the_app_the_owners_login_nobody() -> N
 def test_s082_9_app_id_is_written_only_after_the_check_exits_0() -> None:
     step = folded("skills", "shipmill-setup", "SKILL.md").split(QUESTION, 1)[1]
     check_at = step.index("Before you write `app_id`, run `$CR app-install <owner/repo> --app-id <id> --check`")
-    assert check_at < step.index("On exit 0 (`App <id> (<slug>[bot]) can read <owner/repo>`), write `app_id = <id>`")
+    assert check_at < step.index("On exit 0 (its JSON has `reads: true`), write `app_id = <id>`")
     assert "On any other exit write no `app_id`" in step
     assert "Write the answer to `[agents]` of `.github/shipmill.toml`" in step
     assert "With `host` or `none` chosen, install no gate (D-19)" in step
@@ -306,7 +308,7 @@ def test_s082_6_check_with_identity_none_exits_2_with_the_owners_choice(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = checkout(tmp_path, NONE)
-    with pytest.raises(ReleaseError) as raised:  # NoNetwork and NoSigner fail on any call
+    with pytest.raises(ShipmillError) as raised:  # NoNetwork and NoSigner fail on any call
         check(root, {"SHIPMILL_APP_KEY": "/k.pem"}, tmp_path / "home")
     assert str(raised.value).split("\n") == owners_choice(REPO)
     assert capsys.readouterr() == ("", "")
@@ -317,7 +319,7 @@ def test_s082_6_check_not_chosen_exits_2_naming_the_choices_and_setup(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str | None
 ) -> None:
     root = checkout(tmp_path, text)
-    with pytest.raises(ReleaseError) as raised:
+    with pytest.raises(ShipmillError) as raised:
         check(root, {"SHIPMILL_APP_KEY": "/k.pem"}, tmp_path / "home")
     first, *rest = str(raised.value).split("\n")
     assert first == f"the App isn't available here: no [agents] app_id in {root / '.github' / 'shipmill.toml'}"
@@ -329,7 +331,7 @@ def test_s082_6_check_with_app_id_answers_as_s033_16(tmp_path: Path, capsys: pyt
     root = checkout(tmp_path, WITH_APP)
     assert check(root, {"SHIPMILL_APP_KEY": "/nowhere/app.pem"}, tmp_path / "home") == 0
     assert capsys.readouterr() == (f"the App {APP_ID} is available here: SHIPMILL_APP_KEY is set\n", "")
-    with pytest.raises(ReleaseError, match=f"the App {APP_ID} isn't available here: no key at"):
+    with pytest.raises(ShipmillError, match=f"the App {APP_ID} isn't available here: no key at"):
         check(root, {}, tmp_path / "home")
     assert not (root / ".git" / "shipmill").exists()
 
@@ -341,7 +343,7 @@ def files(top: Path) -> dict[str, bytes]:
     return {str(p.relative_to(top)): p.read_bytes() for p in sorted(top.rglob("*")) if p.is_file()}
 
 
-def identity_rows(tmp_path: Path, text: str, api: ReachApi | None = None, key: bool = True) -> list[Check]:
+def identity_rows(tmp_path: Path, text: str, api: ReachApi | None = None, key: bool = True) -> list[Row]:
     """doctor's identity rows for a repo whose config adds text to POLICY, the App's key at its
     default path in the home when key; the probe reads through the fake API and signer, and
     doctor writes nothing, the token included"""
@@ -362,7 +364,7 @@ def identity_rows(tmp_path: Path, text: str, api: ReachApi | None = None, key: b
 def test_s082_10_the_app_reading_the_repo_passes_naming_its_id_bot_and_the_repo(tmp_path: Path) -> None:
     api = ReachApi(app=CHECK_APP)
     rows = identity_rows(tmp_path, WITH_APP, api)
-    assert rows == [Check("PASS", "identity", f"the App {APP_ID} (demo-agent[bot]) can read {REPO}")]
+    assert rows == [a_row("PASS", "identity", f"the App {APP_ID} (demo-agent[bot]) can read {REPO}")]
     assert (REPO_PATH, SECRET) in api.calls  # the token minted for the repo read it
     assert [e for e in api.events if e.startswith("POST")] == [f"POST {ACCESS}"]  # the mint, and no write
 
@@ -386,27 +388,27 @@ def test_s082_10_the_app_that_cant_read_the_repo_fails_naming_the_page_and_app_i
 def test_s082_10_the_app_without_its_key_on_the_host_warns(tmp_path: Path) -> None:
     api = ReachApi(app=CHECK_APP)
     rows = identity_rows(tmp_path, WITH_APP, api, key=False)
-    assert rows == [Check("WARN", "identity", f"the App {APP_ID}, unchecked: its key isn't on this host")]
+    assert rows == [a_row("WARN", "identity", f"the App {APP_ID}, unchecked: its key isn't on this host")]
     assert api.events == []  # nothing asked of GitHub
 
 
 def test_s082_10_identity_host_passes(tmp_path: Path) -> None:
     rows = identity_rows(tmp_path, HOST)
-    assert rows == [Check("PASS", "identity", "host: writes through shipmill gh go as the host's gh login")]
+    assert rows == [a_row("PASS", "identity", "host: writes through shipmill gh go as the host's gh login")]
 
 
 def test_s082_10_identity_none_passes(tmp_path: Path) -> None:
     rows = identity_rows(tmp_path, NONE)
-    assert rows == [Check("PASS", "identity", "none: agents don't write to GitHub here")]
+    assert rows == [a_row("PASS", "identity", "none: agents don't write to GitHub here")]
 
 
 @pytest.mark.parametrize("text", [AGENTS, AGENTS + 'identity = "app"\n'])
 def test_s082_10_not_chosen_with_an_agents_section_warns_naming_the_three_choices(tmp_path: Path, text: str) -> None:
     rows = identity_rows(tmp_path, text)
     detail = "; ".join(["not chosen: a write through shipmill gh is refused", *choices(REPO)])
-    assert rows == [Check("WARN", "identity", detail)]
+    assert rows == [a_row("WARN", "identity", detail)]
 
 
 def test_s082_10_not_chosen_without_an_agents_section_passes(tmp_path: Path) -> None:
     rows = identity_rows(tmp_path, "")
-    assert rows == [Check("PASS", "identity", "; ".join(["not chosen (no [agents] section)", *choices(REPO)]))]
+    assert rows == [a_row("PASS", "identity", "; ".join(["not chosen (no [agents] section)", *choices(REPO)]))]

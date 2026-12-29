@@ -316,6 +316,19 @@ def wait_for_akamai(solver, page, timeout_ms: int, documents=None) -> bool:
         ):
             # The behavioral page's sensor ran and Akamai answered with a
             # refusal (shoppersdrugmart.ca from a Linux container, 2026-12-12).
+            if (
+                is_behavioral
+                and refuser == "Akamai"
+                and getattr(page, "_wafer_may_restart", False) is True
+                and deadline - time.monotonic() >= _FRESH_CONTEXT_SECONDS
+            ):
+                logger.info(
+                    "Akamai refused this browser context after its check page "
+                    "(HTTP %s); starting over in a fresh one",
+                    status,
+                )
+                page._wafer_restart = True
+                return False
             is_behavioral = False
             behavioral_deadline = None
             refused = True

@@ -16,6 +16,7 @@ from .condition_injection import condition_row_args
 from .final_parts import _final_dedup_targets
 from .grain_contract import _dedup_to_targets
 from .models import FinalAssemblyContract, GroupAttrs
+from .planned_key_sides import _group_region_reads
 from .strategy_common import _concepts_at, _gate_grain_keys
 
 
@@ -44,12 +45,21 @@ def _filter_arg_producer(
     spans: frozenset[str],
 ) -> str | None:
     """The most derived of `candidates` outputting `addr`; beside a region's
-    rows, one carrying every span first, and an aggregate group only for what
-    it computes. A one-row value comes from a group
+    rows, one carrying every span first, one reading those rows before a scan
+    that lacks them, and an aggregate group only for what it computes. A one-row value comes from a group
     computing it at its own grain, never off rows that merely carry it (a
     `count(tree_id) by *` beside every tree joins on nothing)."""
     return max(
-        (gid for gid in candidates if addr in attrs[gid].output_concepts),
+        (
+            gid
+            for gid in candidates
+            if addr in attrs[gid].output_concepts
+            # an unnest makes its rows, and carries nothing onto them
+            and (
+                attrs[gid].derivation != Derivation.UNNEST
+                or addr in attrs[gid].primary_members
+            )
+        ),
         key=lambda gid: (
             spans <= set(attrs[gid].output_concepts),
             attrs[gid].grain_components == {ALL_ROWS_ADDRESS},
@@ -58,6 +68,7 @@ def _filter_arg_producer(
             # species` on the `city, species` group)
             attrs[gid].derivation != Derivation.AGGREGATE
             or addr in attrs[gid].primary_members,
+            spans <= _group_region_reads(group_graph, attrs, gid),
             sum(1 for a in nx.ancestors(group_graph, gid) if a in candidates),
         ),
         default=None,

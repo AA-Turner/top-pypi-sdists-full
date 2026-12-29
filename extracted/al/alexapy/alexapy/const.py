@@ -12,7 +12,7 @@ EXCEPTION_TEMPLATE = "An exception of type {0} occurred. Arguments:\n{1!r}"
 
 LOGIN_APP_VERSION = "2.2.556530.0"
 CALL_VERSION = LOGIN_APP_VERSION  # Compatibility alias
-APP_NAME = "Alexa Media Player"
+APP_NAME = "AlexaPy API Library"
 
 # Alexa Android ElementsWHA bundle: MRM_GROUP_TYPE, DRAFT_GROUP_ID and
 # MAX_SELECTABLE_SPEAKERS (Hermes functions 41026 and 40920).

@@ -1,6 +1,6 @@
 import warnings
 from base64 import standard_b64encode
-from datetime import datetime, date, time, timedelta
+from datetime import datetime, date, time, timedelta, timezone
 from decimal import Decimal
 from fractions import Fraction
 from functools import wraps
@@ -82,6 +82,20 @@ class TricksEncoder(JSONEncoder):
 		return obj
 
 
+def _timezone_name(obj):
+	tzinfo = obj.tzinfo
+	# Named zones need their IANA identifier; tzname(None) may return None.
+	name = getattr(tzinfo, 'zone', None) or getattr(tzinfo, 'key', None)
+	if name:
+		return name
+	if not isinstance(tzinfo, timezone):
+		name = tzinfo.tzname(None)
+	if name is None and obj.utcoffset() is not None:
+		# There is no zone to look up by name, so store the offset, e.g. `UTC+03:00`.
+		name = str(timezone(obj.utcoffset()))
+	return name
+
+
 def json_date_time_encode(obj, primitives=False):
 	"""
 	Encode a date, time, datetime or timedelta to a string of a json dictionary, including optional timezone.
@@ -96,10 +110,7 @@ def json_date_time_encode(obj, primitives=False):
 			('day', obj.day), ('hour', obj.hour), ('minute', obj.minute),
 			('second', obj.second), ('microsecond', obj.microsecond)])
 		if obj.tzinfo:
-			if hasattr(obj.tzinfo, 'zone'):
-				dct['tzinfo'] = obj.tzinfo.zone
-			else:
-				dct['tzinfo'] = obj.tzinfo.tzname(None)
+			dct['tzinfo'] = _timezone_name(obj)
 			dct['is_dst'] = bool(obj.dst())
 	elif isinstance(obj, date):
 		dct = hashodict([('__date__', None), ('year', obj.year), ('month', obj.month), ('day', obj.day)])
@@ -107,10 +118,7 @@ def json_date_time_encode(obj, primitives=False):
 		dct = hashodict([('__time__', None), ('hour', obj.hour), ('minute', obj.minute),
 			('second', obj.second), ('microsecond', obj.microsecond)])
 		if obj.tzinfo:
-			if hasattr(obj.tzinfo, 'zone'):
-				dct['tzinfo'] = obj.tzinfo.zone
-			else:
-				dct['tzinfo'] = obj.tzinfo.tzname(None)
+			dct['tzinfo'] = _timezone_name(obj)
 	elif isinstance(obj, timedelta):
 		if primitives:
 			return obj.total_seconds()
@@ -154,6 +162,26 @@ def noenum_instance_encode(obj, primitives=False):
 	return obj
 
 
+def _slot_names(obj):
+	shadowed = set()
+	for cls in type(obj).__mro__:
+		slots = vars(cls).get('__slots__', ())
+		if isinstance(slots, str):
+			slots = [slots]
+		for slot in slots:
+			if slot in ('__dict__', '__weakref__'):
+				continue
+			# Private slot names are mangled using the declaring class.
+			if slot.startswith('__') and not slot.endswith('__'):
+				prefix = cls.__name__.lstrip('_')
+				if prefix:
+					slot = '_' + prefix + slot
+			if slot not in shadowed:
+				yield slot
+		# A subclass may have replaced an inherited slot with a property.
+		shadowed.update(vars(cls))
+
+
 def class_instance_encode(obj, primitives=False):
 	"""
 	Encodes a class instance to json. Note that it can only be recovered if the environment allows the class to be
@@ -187,16 +215,12 @@ def class_instance_encode(obj, primitives=False):
 				return hashodict((('__instance_type__', (mod, name)), ('attributes', attrs)))
 		dct = hashodict([('__instance_type__',(mod, name))])
 		if hasattr(obj, '__slots__'):
-			slots = obj.__slots__
-			if isinstance(slots, str):
-				slots = [slots]
 			dct['slots'] = hashodict([])
-			for s in slots:
-				if s == '__dict__':
-					continue
-				if s == '__weakref__':
-					continue
-				dct['slots'][s] = getattr(obj, s)
+			for slot in _slot_names(obj):
+				try:
+					dct['slots'][slot] = getattr(obj, slot)
+				except AttributeError:
+					pass  # A slot may be declared but not initialized.
 		if hasattr(obj, '__dict__'):
 			dct['attributes'] = hashodict(obj.__dict__)
 		if primitives:

@@ -4,7 +4,7 @@ Pydantic DTOs for geographic data.
 Data transfer objects for type-safe geographic data handling.
 """
 
-from typing import Any, List, Optional
+from typing import Any, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, computed_field
 
@@ -106,6 +106,92 @@ class CityDTO(BaseModel):
     def coordinates(self) -> tuple[float, float]:
         """Return (latitude, longitude) tuple."""
         return (self.latitude, self.longitude)
+
+
+class PlaceDTO(BaseModel):
+    """A place that an address names.
+
+    The middle of a province, of an island and of an "area" (a place of the project's own) says where it is, and is no point to draw a home at.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    table: str  # "city", "state", "country" or "place": together with `id` it says which row this is; `kind` is for people
+    id: int
+    name: str
+    kind: str  # "town", "province", "country", and of the table Place also "village", "island", "beach" and the rest of its kinds
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    radius_km: Optional[float] = None  # the circle that holds all of it: only of the project's own places
+    parents: tuple["PlaceDTO", ...] = ()  # from narrow to wide, the country last
+
+
+class Resolution(BaseModel):
+    """What ``resolve`` read in an address.
+
+    When the place is a province although a town has its name too ("Unknown village, Puntarenas"), that town stands first in
+    ``candidates``, with ``status`` "exact" and ``reason`` "province_only". It is a town to name, not a point to draw a home
+    at: the home can be far from it. Neither is the point of the province, which is its middle.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    status: Literal["exact", "one_of_several", "none"]
+    reason: Literal["named", "province_only", "namesakes_far_apart", "several_names", "country_only", "nothing_named", "unknown_country"]
+    place: Optional[PlaceDTO] = None  # only when exact
+    candidates: tuple[PlaceDTO, ...] = ()  # when one of several, and for "province_only" as above
+    part: Optional[str] = None  # the words of the address that named it
+    rest: tuple[str, ...] = ()  # the parts that name neither the place nor what it lies in: a street, a village or a regency that is no answer
+
+
+class PointCheck(BaseModel):
+    """What ``check`` says of a point and an address.
+
+    ``far`` says that the two contradict each other, not which of them is wrong. ``near_wider`` says that the point is far from
+    ``place`` and near a wider place that the address names too, ``near``: often a village that is not known, with a known namesake.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    verdict: Literal["fits", "near_wider", "far", "unknown", "invalid"]
+    reason: Literal[
+        "near_place", "in_province", "on_island", "in_country",  # fits
+        "far_from_place", "far_from_province", "off_island", "far_from_country",  # far, and near_wider
+        "nothing_named", "unknown_country", "no_town_known",  # unknown
+        "no_number", "out_of_range", "null_island",  # invalid
+    ]
+    km: Optional[float] = None  # from the point to `place`: of a country to its nearest town, of a province and of an island whose places are known to the nearest of them; of a place with a circle to its rim, 0 inside
+    place: Optional[PlaceDTO] = None  # what the point was measured against
+    near: Optional[PlaceDTO] = None  # only for "near_wider"
+    other_country: Optional[str] = None  # ISO code, when the nearest town of all, at most 150 km off, lies in another country
+
+
+class Located(BaseModel):
+    """What ``locate`` and ``answers`` say of an address.
+
+    ``failed``, ``later`` and ``off`` say nothing about the address: whoever keeps misses keeps only ``not_found``. Look at ``precision``
+    and ``verdict`` before a point is used: a ``place`` is the middle of a town, a province or an area and no point to draw a home at, and
+    ``far`` says that the point contradicts the address.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    status: Literal[
+        "found",
+        "not_found",  # the map was asked and knows nothing; of a `wanted` precision: nothing so narrow
+        "failed",  # the map was down or shut us out; the queue asks again by itself
+        "later",  # it waits in the queue
+        "off",  # nobody asks: no map in GeoConfig, switched off in the admin, or no cache that all processes share
+        "unknown",  # only from `answers`: nobody has put this key into the queue
+    ]
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    precision: Optional[Literal["building", "street", "place"]] = None  # what the map found, not what was asked
+    source: Optional[str] = None  # "local", "nominatim", "photon"
+    display_name: Optional[str] = None
+    verdict: Optional[Literal["fits", "near_wider", "far", "unknown", "invalid"]] = None  # as in PointCheck, with its reason and km
+    reason: Optional[str] = None
+    km: Optional[float] = None
 
 
 class LocationDTO(BaseModel):
@@ -238,6 +324,7 @@ __all__ = [
     "CityDTO",
     "LocationDTO",
     "NearbyResult",
+    "Located",
     # Geocoding
     "AddressComponents",
     "GeocodingResult",

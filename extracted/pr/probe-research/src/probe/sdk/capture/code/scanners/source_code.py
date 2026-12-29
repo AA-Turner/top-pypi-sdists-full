@@ -10,6 +10,7 @@ from collections import Counter
 from typing import Any
 
 from ..scanner import ScanDepth, count_character_classes, decode_escapes, get_scanner, is_token_shaped
+from .python_tokens import PythonFile
 
 #: Source files, where `name = <expression>` is ordinary code. The scanner's
 #: key-name tier (``anchored-secret``) exists for transcripts, where a false
@@ -370,7 +371,8 @@ def _placeholder_uri(text: str, f: Any) -> bool:
 
 
 def _counted_rules(
-    text: str, findings: list, source: bool, deadline: float | None = None, lines: set[int] | None = None
+    text: str, findings: list, source: bool, deadline: float | None = None, lines: set[int] | None = None,
+    *, reach: set[int] | None = None, python: PythonFile | None = None,
 ) -> set[str]:
     """The rules that keep a file out, after the false-positive rules below.
 
@@ -381,7 +383,8 @@ def _counted_rules(
       line (`add_argument("--token", help=...)`, `# noqa:`); its value is a slot
       (`{counter}`, `$2::uuid`); or, in source files, the value's FIRST word is
       code (see ``_code_shaped``). A quoted literal counts, but under a bare `token` key any value must
-      be able to be a key (``_can_hold_key``, B7).
+      be able to be a key (``_can_hold_key``, B7). ``python``, the whole `.py` file, drops one whose statement
+      holds no text (`mask[token] = token==gap_id`).
     - A dropped span is scanned again with the full rules and decoding, so a
       vendor token the scanner merged into it (it keeps one name for
       overlapping hits) still counts; and a dropped typed field
@@ -390,18 +393,22 @@ def _counted_rules(
 
     Each hit's work is bounded (`_VERDICT_REACH`), and past ``deadline`` (a
     `time.monotonic()` value) it raises `_ScanOutOfTime`. ``lines``, when
-    given, gets the 1-based line of each hit that counts (D4).
+    given, gets the 1-based line of each hit that counts (D4), and ``reach`` every line such a hit is on.
     """
     rules: set[str] = set()
     newlines: list[int] | None = None
 
-    def note_line(at: int) -> None:
+    def note_lines(hit: Any) -> None:
         nonlocal newlines
-        if lines is None:
+        if lines is None and reach is None:
             return
         if newlines is None:
             newlines = [m.start() for m in _NEWLINE.finditer(text)]
-        lines.add(bisect.bisect_left(newlines, at) + 1)  # newlines before `at`, plus one
+        first = bisect.bisect_left(newlines, hit.start) + 1  # newlines before it, plus one
+        if lines is not None:
+            lines.add(first)
+        if reach is not None:
+            reach.update(range(first, bisect.bisect_left(newlines, hit.end) + 2))
 
     counted: Counter[str] | None = None
     rescanned: dict[str, set[str]] = {}
@@ -423,16 +430,18 @@ def _counted_rules(
             vendor = {g.rule for g in _VENDOR_SCANNER.scan(text[f.start:f.end])}
             if vendor:
                 rules |= vendor
-                note_line(f.start)
+                note_lines(f)
             continue
         if f.rule != _KEY_NAME_RULE:
             rules.add(f.rule)
-            note_line(f.start)
+            note_lines(f)
             continue
         counts, key = _anchored_verdict(text, f, source, uses)
-        if counts:
+        is_code = counts and python is not None and python.is_code(text, f.start, f.end)
+        _check_deadline(deadline)  # the first such question parses the file
+        if counts and not is_code:
             rules.add(f.rule)
-            note_line(f.start)
+            note_lines(f)
             continue
         # The scanner's findings do not overlap, so a vendor token merged into
         # this one lies INSIDE its span: the span is what is read again, once
@@ -442,7 +451,7 @@ def _counted_rules(
             rescanned[span] = _vendor_rules(span)
         if rescanned[span]:
             rules |= rescanned[span]
-            note_line(f.start)
+            note_lines(f)
         if key:
             # From the VALUE's start: the password rule's span can swallow the
             # `=` (`password: str = "..."` -> `str =`).
@@ -460,7 +469,7 @@ def _counted_rules(
                 }
                 if typed:
                     rules |= typed
-                    note_line(f.start)
+                    note_lines(f)
     return rules
 
 
@@ -574,7 +583,8 @@ def _find_first_lines(text: str, starts: list[int]) -> set[int]:
 
 
 def credential_rules(
-    raw: bytes | bytearray, name: str, *, deadline: float | None = None, lines: set[int] | None = None
+    raw: bytes | bytearray, name: str, *, deadline: float | None = None, lines: set[int] | None = None,
+    reach: set[int] | None = None, python: PythonFile | None = None,
 ) -> tuple[str, ...]:
     """Rule names (never a matched value) of the credentials in ``raw``; empty
     when it looks clean. ``name`` is the file's basename. Past ``deadline`` (a
@@ -601,7 +611,8 @@ def credential_rules(
 
     A scanner failure is a finding: a file that could not be checked does not
     ship. ``lines``, when given, gets the 1-based line of each hit (never a
-    value); a notebook's code-cell hits add none (their lines are not the file's).
+    value); a notebook's code-cell hits add none (their lines are not the file's). ``reach`` gets every line a hit is
+    on. ``python``: the whole file ``raw`` is, or is a piece of; read only for a `.py` file, when a hit asks.
     """
     lowered = name.lower()
     code = lowered.endswith(_SOURCE_SUFFIXES)
@@ -613,7 +624,8 @@ def credential_rules(
             else:
                 findings = _QUICK_SCANNER.scan(text)
             _check_deadline(deadline)
-            rules |= _counted_rules(text, findings, is_text and code, deadline, lines)
+            whole = python if is_text and lowered.endswith(".py") else None
+            rules |= _counted_rules(text, findings, is_text and code, deadline, lines, reach=reach, python=whole)
         if lowered.endswith(".ipynb") and len(raw) <= NOTEBOOK_DECODE_MAX_BYTES:
             rules |= _notebook_rules(raw, deadline)
     except _ScanOutOfTime:

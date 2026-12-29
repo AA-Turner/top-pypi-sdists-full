@@ -1,3 +1,5 @@
+"""Alliance Auth hooks for Inactivity."""
+
 from django.utils.translation import gettext_lazy as _
 
 from allianceauth import hooks
@@ -8,7 +10,10 @@ from inactivity.models import LeaveOfAbsence
 
 
 class LeaveOfAbsenceMenuItem(MenuItemHook):
+    """Menu item with a count of open requests."""
+
     def __init__(self):
+        """Set the name, icon and URL of the menu item."""
         MenuItemHook.__init__(
             self,
             _("Leave of Absence"),
@@ -18,7 +23,8 @@ class LeaveOfAbsenceMenuItem(MenuItemHook):
         )
 
     def render(self, request):
-        if request.user.has_perm("inactivity:manage_requests"):
+        """Render the menu item for users with access."""
+        if request.user.has_perm("inactivity.manage_leave"):
             app_count = LeaveOfAbsence.objects.unapproved_count()
             self.count = app_count if app_count and app_count > 0 else None
         if request.user.has_perm("inactivity.basic_access"):
@@ -28,9 +34,11 @@ class LeaveOfAbsenceMenuItem(MenuItemHook):
 
 @hooks.register("menu_item_hook")
 def register_menu():
+    """Register the menu item."""
     return LeaveOfAbsenceMenuItem()
 
 
 @hooks.register("url_hook")
 def register_urls():
+    """Register the URLs of Inactivity."""
     return UrlHook(urls, "inactivity", r"^inactivity/")

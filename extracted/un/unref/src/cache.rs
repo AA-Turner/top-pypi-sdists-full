@@ -1,16 +1,18 @@
 //! Cache what the parser and the syntax tree walk find in each source file.
-//! Separate entries hold the resolved uses and the findings of the last check.
+//! Separate entries hold the symbols of the modules outside the project, the resolved uses and the
+//! findings of the last check.
 
 use std::fs;
-use std::hash::Hasher;
+use std::hash::{Hash, Hasher};
 use std::io::{self, BufWriter, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
-use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use tempfile::NamedTempFile;
 use twox_hash::XxHash3_64;
 
@@ -21,11 +23,28 @@ use crate::sync::lock;
 /// than parsing it, and one file for all of them would be rewritten on each edit.
 const SHARDS: usize = 64;
 
+/// Batch many small records into each write.
+const WRITE_BUFFER: usize = 128 * 1024;
+
+/// Let a worker write the cache while the check continues. With one thread, write it now to
+/// free the encoded records before the next phase of the check.
+pub(crate) fn schedule<'scope>(scope: &rayon::Scope<'scope>, write: impl FnOnce() + Send + 'scope) {
+    if rayon::current_num_threads() == 1 {
+        write();
+    } else {
+        scope.spawn(move |_| write());
+    }
+}
+
 /// The cache is optional. Any failure to read or write it leaves the check working as usual.
 pub(crate) struct Cache {
     directory: PathBuf,
     build: u64,
-    shards: Vec<Shard>,
+    shards: Vec<Table>,
+    /// The symbols of the modules outside the project, which seldom change and share one file.
+    pub(crate) externals: Arc<Table>,
+    pub(crate) contents: Arc<Contents>,
+    listings: Table,
 }
 
 impl Cache {
@@ -47,10 +66,27 @@ impl Cache {
         if let Ok(mut ignore) = fs::File::create_new(directory.join(".gitignore")) {
             let _ = ignore.write_all(b"*\n");
         }
+        let build = XxHash3_64::oneshot(version.as_bytes());
+        let shards = (0..SHARDS)
+            .map(|index| Table::new(directory.join(format!("sources-{index:02x}")), build))
+            .collect();
+        let externals = Arc::new(Table::new(directory.join("externals"), build));
+        // A file made now has the time of the file system, which the times of the sources are compared with.
+        let clock = NamedTempFile::new_in(&directory)
+            .ok()
+            .and_then(|file| change_of(&file.as_file().metadata().ok()?));
+        let listings = Table::new(directory.join("listings"), build);
+        let contents = Arc::new(Contents {
+            table: Table::new(directory.join("contents"), build),
+            clock,
+        });
         Some(Self {
             directory,
-            build: XxHash3_64::oneshot(version.as_bytes()),
-            shards: (0..SHARDS).map(|_| Shard::default()).collect(),
+            build,
+            shards,
+            externals,
+            contents,
+            listings,
         })
     }
 
@@ -63,95 +99,227 @@ impl Cache {
         }
     }
 
-    /// Even an edit that preserves both length and modification time can change a finding.
-    pub(crate) fn source_key(&self, path: &Path, source: &[u8]) -> u64 {
-        let name = XxHash3_64::oneshot(path.as_os_str().as_encoded_bytes());
-        XxHash3_64::oneshot_with_seed(self.build ^ name, source)
+    /// The key of a source, by the hash of its contents.
+    pub(crate) fn source_key(&self, path: &Path, contents: u64) -> u64 {
+        XxHash3_64::oneshot_with_seed(self.build ^ path_hash(path), &contents.to_le_bytes())
     }
 
     /// The facts of a source, encoded, if they were kept with this key.
     pub(crate) fn source(&self, path: &Path, key: u64) -> Option<Vec<u8>> {
-        let (index, name) = shard_of(path);
-        let shard = &self.shards[index];
-        if let Some(record) = lock(&shard.new).get(&name) {
-            return verified(record, key).map(<[u8]>::to_vec);
-        }
-        verified(self.stored(index).get(name)?, key).map(<[u8]>::to_vec)
+        let (shard, name) = self.shard_of(path);
+        shard.read(name, key, |data| Some(data.to_vec()))
     }
 
     /// Decode the facts of a source, if they were kept with this key.
     pub(crate) fn facts(&self, path: &Path, key: u64) -> Option<FileFacts> {
-        let (index, name) = shard_of(path);
-        if let Some(record) = lock(&self.shards[index].new).get(&name) {
-            return postcard::from_bytes(verified(record, key)?).ok();
-        }
-        postcard::from_bytes(verified(self.stored(index).get(name)?, key)?).ok()
+        let (shard, name) = self.shard_of(path);
+        shard.get(name, key)
     }
 
     /// Keep the facts of a source, in place of those that it had before. They are written by `save`.
     pub(crate) fn keep(&self, path: &Path, key: u64, facts: &FileFacts) {
-        if let Some(record) = record(facts, key) {
-            let (index, name) = shard_of(path);
-            lock(&self.shards[index].new).insert(name, record);
-        }
+        let (shard, name) = self.shard_of(path);
+        shard.keep(name, key, facts);
     }
 
     /// Write the shards that have new facts, with the facts that they had of other sources.
+    /// One worker writes them in turn so the rest can analyze the project.
     pub(crate) fn save(self) {
-        (0..SHARDS).into_par_iter().for_each(|index| {
-            let new = std::mem::take(&mut *lock(&self.shards[index].new));
-            if new.is_empty() {
-                return;
-            }
-            let stored = self.stored(index);
-            let mut records: Vec<(u64, &[u8])> = stored
-                .records
-                .iter()
-                .filter(|(name, _)| !new.contains_key(name))
-                .map(|(&name, range)| (name, &stored.bytes[range.clone()]))
-                .chain(new.iter().map(|(&name, record)| (name, record.as_slice())))
-                .collect();
-            records.sort_unstable_by_key(|&(name, _)| name);
-            let sizes: Vec<(u64, usize)> = records
-                .iter()
-                .map(|(name, record)| (*name, record.len()))
-                .collect();
-            let Some(header) = record(&sizes, self.build) else {
-                return;
-            };
-            persist(&self.shard_file(index), |temp| {
-                let mut file = BufWriter::new(temp);
-                file.write_all(&(header.len() as u64).to_le_bytes())?;
-                file.write_all(&header)?;
-                for (_, record) in records {
-                    file.write_all(record)?;
-                }
-                file.flush()
-            });
-        });
+        for shard in &self.shards {
+            shard.save();
+        }
+        self.contents.table.save();
+        self.listings.save();
     }
 
-    fn shard_file(&self, index: usize) -> PathBuf {
-        self.directory.join(format!("sources-{index:02x}"))
+    /// Get what some patterns select in a directory, from the last check if the directory did not change
+    /// since. `list` also tells whether what it finds depends on nothing outside the directory.
+    pub(crate) fn listing<T: Serialize + DeserializeOwned>(
+        &self,
+        directory: &Path,
+        patterns: u64,
+        list: impl FnOnce() -> (T, bool),
+    ) -> T {
+        let Some((stamp, is_settled)) = self.contents.stamp(directory) else {
+            return list().0;
+        };
+        let (name, key) = (path_hash(directory), stamp ^ patterns);
+        if let Some(listing) = self.listings.get(name, key) {
+            return listing;
+        }
+        let (listing, is_own) = list();
+        if is_settled && is_own {
+            self.listings.keep(name, key, &listing);
+        }
+        listing
     }
 
-    /// The facts that a shard had when it was first asked for.
-    fn stored(&self, index: usize) -> &Stored {
-        self.shards[index]
-            .stored
-            .get_or_init(|| Stored::read(&self.shard_file(index), self.build).unwrap_or_default())
+    /// The shard of a source, and its name in it.
+    fn shard_of(&self, path: &Path) -> (&Table, u64) {
+        let name = path_hash(path);
+        let index = usize::try_from(name % SHARDS as u64).unwrap_or(0);
+        (&self.shards[index], name)
     }
 }
 
-/// A part of the sources, by the hash of their paths.
-#[derive(Default)]
-struct Shard {
+fn path_hash(path: &Path) -> u64 {
+    XxHash3_64::oneshot(path.as_os_str().as_encoded_bytes())
+}
+
+/// The hash of the contents of each file that a check read, by a stamp of the file, so that a file with the
+/// same stamp is not read again.
+pub(crate) struct Contents {
+    table: Table,
+    /// The change of a file made when the check started.
+    clock: Option<Change>,
+}
+
+/// The last change of a file, and its stamp.
+#[cfg_attr(not(unix), allow(dead_code, reason = "only made on Unix"))]
+struct Change {
+    device: u64,
+    time: Duration,
+    stamp: u64,
+}
+
+/// An edit can preserve the size and the modification time of a file, but not the time of its last change,
+/// which only the system sets.
+#[cfg(unix)]
+fn change_of(metadata: &fs::Metadata) -> Option<Change> {
+    use std::os::unix::fs::MetadataExt;
+    let time = Duration::new(
+        metadata.ctime().try_into().ok()?,
+        metadata.ctime_nsec().try_into().ok()?,
+    );
+    let mut hash = XxHash3_64::new();
+    (metadata.dev(), metadata.ino(), metadata.size(), time).hash(&mut hash);
+    (metadata.mtime(), metadata.mtime_nsec()).hash(&mut hash);
+    Some(Change {
+        device: metadata.dev(),
+        time,
+        stamp: hash.finish(),
+    })
+}
+
+/// Other systems do not give the time of the last change, so every file is read.
+#[cfg(not(unix))]
+fn change_of(_: &fs::Metadata) -> Option<Change> {
+    None
+}
+
+impl Contents {
+    /// Get the hash of the contents of a file, with the contents if they had to be read.
+    pub(crate) fn hash(&self, path: &Path) -> io::Result<(u64, Option<Vec<u8>>)> {
+        let name = path_hash(path);
+        // Taken before the read, as a change during the read gives the file another stamp.
+        let stamp = self.stamp(path);
+        if let Some((stamp, _)) = stamp
+            && let Some(hash) = self.table.get(name, stamp)
+        {
+            return Ok((hash, None));
+        }
+        let contents = fs::read(path)?;
+        let hash = XxHash3_64::oneshot(&contents);
+        if let Some((stamp, true)) = stamp {
+            self.table.keep(name, stamp, &hash);
+        }
+        Ok((hash, Some(contents)))
+    }
+
+    /// The stamp of a file or directory, and whether it can be kept. One that changed in the same tick of the
+    /// clock of the file system as the start of the check could change again with the same stamp, the problem
+    /// that git calls "racy", so only one that changed in an earlier tick is kept. One on another file system
+    /// can have ticks of another length, so it is not kept.
+    fn stamp(&self, path: &Path) -> Option<(u64, bool)> {
+        let change = change_of(&fs::metadata(path).ok()?)?;
+        let is_settled = self
+            .clock
+            .as_ref()
+            .is_some_and(|clock| clock.device == change.device && change.time < clock.time);
+        Some((change.stamp, is_settled))
+    }
+}
+
+/// A file of records, each kept by a name with the key that it is valid for.
+pub(crate) struct Table {
+    file: PathBuf,
+    build: u64,
+    /// The records that the file had when it was first asked for one.
     stored: OnceLock<Stored>,
-    /// The facts to write, by the hash of the path of their source.
+    /// The records to write, by their names.
     new: Mutex<FxHashMap<u64, Vec<u8>>>,
 }
 
-/// The contents of the file of a shard: the size of its header, the header, which has the name and the
+impl Table {
+    fn new(file: PathBuf, build: u64) -> Self {
+        Self {
+            file,
+            build,
+            stored: OnceLock::new(),
+            new: Mutex::default(),
+        }
+    }
+
+    /// Decode a record, if it was kept with this key.
+    pub(crate) fn get<T: DeserializeOwned>(&self, name: u64, key: u64) -> Option<T> {
+        self.read(name, key, |data| postcard::from_bytes(data).ok())
+    }
+
+    fn read<T>(&self, name: u64, key: u64, decode: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
+        let stored = self.stored().get(name);
+        if let Some(data) = stored.and_then(|record| verified(record, key)) {
+            return decode(data);
+        }
+        decode(verified(lock(&self.new).get(&name)?, key)?)
+    }
+
+    /// Keep a record in place of the one that the name had before. It is written by `save`.
+    pub(crate) fn keep(&self, name: u64, key: u64, value: &impl Serialize) {
+        if let Some(record) = record(value, key) {
+            lock(&self.new).insert(name, record);
+        }
+    }
+
+    /// Write the new records, if there are any, with those that the file had by other names.
+    pub(crate) fn save(&self) {
+        let new = std::mem::take(&mut *lock(&self.new));
+        if new.is_empty() {
+            return;
+        }
+        let stored = self.stored();
+        let mut records: Vec<(u64, &[u8])> = stored
+            .records
+            .iter()
+            .filter(|(name, _)| !new.contains_key(name))
+            .map(|(&name, range)| (name, &stored.bytes[range.clone()]))
+            .chain(new.iter().map(|(&name, record)| (name, record.as_slice())))
+            .collect();
+        records.sort_unstable_by_key(|&(name, _)| name);
+        let sizes: Vec<(u64, usize)> = records
+            .iter()
+            .map(|(name, record)| (*name, record.len()))
+            .collect();
+        let Some(header) = record(&sizes, self.build) else {
+            return;
+        };
+        persist(&self.file, |temp| {
+            let mut file = BufWriter::with_capacity(WRITE_BUFFER, temp);
+            file.write_all(&(header.len() as u64).to_le_bytes())?;
+            file.write_all(&header)?;
+            for (_, record) in records {
+                file.write_all(record)?;
+            }
+            file.flush()
+        });
+    }
+
+    fn stored(&self) -> &Stored {
+        self.stored
+            .get_or_init(|| Stored::read(&self.file, self.build).unwrap_or_default())
+    }
+}
+
+/// The contents of the file of a table: the size of its header, the header, which has the name and the
 /// size of each record, and the records.
 #[derive(Default)]
 struct Stored {
@@ -160,7 +328,7 @@ struct Stored {
 }
 
 impl Stored {
-    /// Read a shard, or None if it is not there, is damaged or is of another build. Each record is
+    /// Read a table, or None if it is not there, is damaged or is of another build. Each record is
     /// verified when it is asked for.
     fn read(file: &Path, build: u64) -> Option<Self> {
         let bytes = fs::read(file).ok()?;
@@ -184,12 +352,6 @@ impl Stored {
     fn get(&self, name: u64) -> Option<&[u8]> {
         Some(&self.bytes[self.records.get(&name)?.clone()])
     }
-}
-
-/// The shard of a source, and its name in it.
-fn shard_of(path: &Path) -> (usize, u64) {
-    let name = XxHash3_64::oneshot(path.as_os_str().as_encoded_bytes());
-    (usize::try_from(name % SHARDS as u64).unwrap_or(0), name)
 }
 
 /// Encode a value, followed by a checksum of it and of its key.
@@ -250,7 +412,7 @@ impl Entry {
             return;
         };
         persist(&self.file, |temp| {
-            let mut file = BufWriter::new(temp);
+            let mut file = BufWriter::with_capacity(WRITE_BUFFER, temp);
             let mut hash = XxHash3_64::with_seed(self.key);
             for part in std::iter::once(&header).chain(parts) {
                 hash.write(part);

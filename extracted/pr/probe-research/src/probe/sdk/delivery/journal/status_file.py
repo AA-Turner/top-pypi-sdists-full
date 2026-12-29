@@ -10,6 +10,7 @@ from typing import Any
 import uuid
 
 from probe.foundation.durable.durable import SYNC_FULL, file_lock, now_iso, write_text_atomic
+from probe.sdk.delivery.journal.failures.failed_runs import fold_failed_runs
 from probe.sdk.delivery.status_fields import QueueStatus, StatusField, WrittenStatus, get_oldest_awaited
 
 
@@ -187,6 +188,14 @@ def _add_logged_rows(status: QueueStatus | None, rows: list, unreadable: list) -
     return status
 
 
+def _fold_failed_runs(status: QueueStatus, child: QueueStatus) -> None:
+    """The runs of both queues' failed writes on `status`, before its counts take the child's."""
+    failed_runs = fold_failed_runs((status, child))
+    status.pop(StatusField.FAILED_RUNS, None)
+    if failed_runs is not None:
+        status[StatusField.FAILED_RUNS] = failed_runs
+
+
 class StatusFileMixin:
     """Part of Journal: its methods run with `self` the Journal; fold_parts() copies them into Journal."""
 
@@ -287,6 +296,11 @@ class StatusFileMixin:
             discarded_at=now_iso() if discarded_delta > 0 else previous.get(StatusField.DISCARDED_AT),
             generation=uuid.uuid4().hex[:16],
         )
+        if failed_count:
+            before = previous.get(StatusField.FAILED_RUNS)
+            failed_runs = self.failed_run_finder.find(before) if recount else before
+            if failed_runs is not None:
+                status[StatusField.FAILED_RUNS] = failed_runs
         if awaited != oldest:
             status[StatusField.OLDEST_AWAITED] = awaited
         if previous.get(StatusField.SCOPE_REFUSED_FINGERPRINTS):
@@ -350,6 +364,7 @@ class StatusFileMixin:
         if known is None and extra.get("recount", True):
             known = {}
             self._count_queue(known)
+            self.failed_run_finder.read_new_letters(self.status_file)
 
         def write() -> None:
             with file_lock(self.append_lock):
@@ -394,6 +409,7 @@ class StatusFileMixin:
             child = Journal.read_status(root / DELIVERY_NAMESPACE, include_receipts=False, _pause=False)
             if child:
                 status = dict(status or {})
+                _fold_failed_runs(status, child)
                 for field in _SUMMED_FROM_DELIVERY:
                     status[field] = int(status.get(field) or 0) + int(child.get(field) or 0)
                 status.update(_older_block(status, child))
@@ -428,6 +444,7 @@ class StatusFileMixin:
                 status = dict(status or {})
                 # `held`: writes a drain set aside for a credential nothing here can send; a held
                 # queue under an empty root is still a backlog.
+                _fold_failed_runs(status, child)
                 for field in _SUMMED_FROM_CREDENTIAL_QUEUES:
                     status[field] = int(status.get(field) or 0) + int(child.get(field) or 0)
                 awaited = _get_older(get_oldest_awaited(status), get_oldest_awaited(child))

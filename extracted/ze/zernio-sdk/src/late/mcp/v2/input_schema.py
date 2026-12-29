@@ -21,6 +21,9 @@ _COMPONENT_REF = "#/components/schemas/"
 _DEFS_REF = "#/$defs/"
 _MAX_PROBLEMS = 10
 _MAX_PROBLEM_CHARS = 300
+_MAX_LISTED_CHOICES = 12
+_MAX_LISTED_FIELDS = 12
+_FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,63}")
 _DESTINATIONS_PROPERTY = "platforms"
 _SLIM_DESTINATION_DESCRIPTION = (
     "One destination: platform and accountId, plus that platform's own fields "
@@ -97,6 +100,47 @@ def top_level_arguments(schema: JsonObject) -> list[str]:
         f"{name} (required)" if name in required else name
         for name in schema.get("properties", {})
     ]
+
+
+def required_arguments(schema: JsonObject) -> list[str]:
+    """What a call cannot leave out, with the allowed values of a short enum:
+    `kind (comment | sequence)`, `body.content`, or `body (content, title)` when
+    no field of the body is required on its own."""
+    properties = schema.get("properties", {})
+    listed: list[str] = []
+    for name in schema.get("required", ()):
+        argument = _resolved(properties.get(name), schema)
+        if name != BODY_ARGUMENT:
+            listed.append(_with_choices(name, argument))
+            continue
+        fields = argument.get("properties", {})
+        needed = [
+            _with_choices(f"{name}.{field}", _resolved(fields.get(field), schema))
+            for field in argument.get("required", ())
+        ]
+        listed.extend(needed or [_with_field_names(name, list(fields))])
+    return listed
+
+
+def _resolved(node: object, schema: JsonObject) -> JsonObject:
+    ref = node.get("$ref") if isinstance(node, dict) else None
+    if isinstance(ref, str) and ref.startswith(_DEFS_REF):
+        node = schema.get("$defs", {}).get(ref[len(_DEFS_REF) :])
+    return node if isinstance(node, dict) else {}
+
+
+def _with_choices(name: str, value: JsonObject) -> str:
+    choices = value.get("enum")
+    if not isinstance(choices, list) or len(choices) > _MAX_LISTED_CHOICES:
+        return name
+    return f"{name} ({' | '.join(str(choice) for choice in choices)})"
+
+
+def _with_field_names(name: str, fields: list[str]) -> str:
+    if not fields:
+        return name
+    more = ", ..." if len(fields) > _MAX_LISTED_FIELDS else ""
+    return f"{name} ({', '.join(fields[:_MAX_LISTED_FIELDS])}{more})"
 
 
 def _input_properties(operation: Operation) -> tuple[JsonObject, list[str]]:
@@ -257,7 +301,9 @@ class InputSchemas:
     def listed_schema(self, operation_id: str) -> JsonObject:
         return build_listed_schema(self._spec.operations[operation_id], self._spec)
 
-    def problems(self, operation_id: str, arguments: JsonObject) -> list[JsonObject]:
+    def errors(
+        self, operation_id: str, arguments: JsonObject
+    ) -> list[ValidationError]:
         validator = self._validator_of(operation_id)
         leaves = [
             leaf
@@ -265,10 +311,7 @@ class InputSchemas:
             for leaf in _leaves(error)
         ]
         errors = sorted(leaves, key=lambda error: [str(p) for p in error.absolute_path])
-        return [
-            _problem(error.absolute_path, error.message)
-            for error in errors[:_MAX_PROBLEMS]
-        ]
+        return errors[:_MAX_PROBLEMS]
 
     def _build(self, operation_id: str) -> JsonObject:
         return build_input_schema(self._spec.operations[operation_id], self._spec)
@@ -296,6 +339,40 @@ def _leaves(error: ValidationError) -> list[ValidationError]:
     if len(matching) != 1:
         return [error]
     return [leaf for sub_error in matching[0] for leaf in _leaves(sub_error)]
+
+
+def problems_of(errors: Iterable[ValidationError]) -> list[JsonObject]:
+    return [_problem(error.absolute_path, error.message) for error in errors]
+
+
+def errors_without_input(errors: Iterable[ValidationError]) -> str:
+    """Which fields failed and how, for the logs: never a value, and no key
+    that does not look like a field name, since a caller can send any text."""
+    found: dict[str, None] = {}
+    for error in errors:
+        path = [
+            "*" if isinstance(part, int) else _loggable(part)
+            for part in error.absolute_path
+        ]
+        for name in _named_fields(error):
+            found[f"{'.'.join([*path, *name]) or '(arguments)'}: {error.validator}"] = (
+                None
+            )
+    return ", ".join(found)
+
+
+def _named_fields(error: ValidationError) -> list[list[str]]:
+    sent = error.instance if isinstance(error.instance, dict) else {}
+    if error.validator == "required":
+        return [[name] for name in error.validator_value if name not in sent]
+    if error.validator == "additionalProperties":
+        known = error.schema.get("properties", {})
+        return [[_loggable(name)] for name in sent if name not in known]
+    return [[]]
+
+
+def _loggable(name: str) -> str:
+    return name if _FIELD_NAME.fullmatch(name) else "(other)"
 
 
 def _problem(path: Iterable[str | int], message: str) -> JsonObject:

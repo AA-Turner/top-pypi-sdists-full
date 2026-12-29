@@ -101,7 +101,8 @@ def sync_detailed(
 ) -> Response[EmailMarketingColdSequence | Error]:
     """Resume a paused sequence.
 
-     Gated on `email_marketing.manage`. The same rules as launch; each lead continues from its own step.
+     Gated on `email_marketing.manage`. The same rules as launch, including the one for AI assistants and
+    text messages; each lead continues from its own step.
 
     Args:
         sequence_id (UUID):
@@ -136,7 +137,8 @@ def sync(
 ) -> EmailMarketingColdSequence | Error | None:
     """Resume a paused sequence.
 
-     Gated on `email_marketing.manage`. The same rules as launch; each lead continues from its own step.
+     Gated on `email_marketing.manage`. The same rules as launch, including the one for AI assistants and
+    text messages; each lead continues from its own step.
 
     Args:
         sequence_id (UUID):
@@ -166,7 +168,8 @@ async def asyncio_detailed(
 ) -> Response[EmailMarketingColdSequence | Error]:
     """Resume a paused sequence.
 
-     Gated on `email_marketing.manage`. The same rules as launch; each lead continues from its own step.
+     Gated on `email_marketing.manage`. The same rules as launch, including the one for AI assistants and
+    text messages; each lead continues from its own step.
 
     Args:
         sequence_id (UUID):
@@ -199,7 +202,8 @@ async def asyncio(
 ) -> EmailMarketingColdSequence | Error | None:
     """Resume a paused sequence.
 
-     Gated on `email_marketing.manage`. The same rules as launch; each lead continues from its own step.
+     Gated on `email_marketing.manage`. The same rules as launch, including the one for AI assistants and
+    text messages; each lead continues from its own step.
 
     Args:
         sequence_id (UUID):

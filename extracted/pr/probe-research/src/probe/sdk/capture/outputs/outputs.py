@@ -39,9 +39,10 @@ WHAT HAPPENS TO EACH FILE -- the storage decides (:mod:`probe.sdk.run.launch.eph
 file                           where it sits                      captured as
 =============================  =================================  =================
 up to 64 MB                    anywhere                           upload (redacted)
-64 MB - 5 GB, team switched    anywhere it can be hardlinked or   upload in parts
-on (`artifact_auto_multipart`) reflinked into the outbox          (not scanned past
-                                                                  64 MB)
+64 MB - 5 GB, server lists     anywhere it can be hardlinked or   pointer, then an
+`big_outputs_upload_after_     reflinked into the outbox          upload in parts
+close`                                                            that replaces it
+                                                                  (16 MB scanned)
 over 64 MB, or past the close  storage that lasts (a network      pointer: path,
 budget, or not inspectable     drive, a Modal Volume, a laptop)   size, no bytes
 the same                       a throwaway box's own disk         listed in the
@@ -55,11 +56,12 @@ upload carries: the client gate inspects in memory up to it, and the server's
 upload guard (`app/artifacts/upload_guard.py`) refuses anything bigger. Such a
 file is listed, with a warning, so its absence is visible.
 
-IN PARTS (2026-10-12, D4/D18/D19). For a team switched on server-side
-(`GET /v1/teams/features` lists `artifact_auto_multipart`), a file between 64 MB
+IN PARTS (2026-10-12, D4/D18/D19). Where `GET /v1/teams/features` lists
+`big_outputs_upload_after_close` (every team since 2026-12-28), a file between 64 MB
 and 5 GB goes to the multipart queue instead (:mod:`probe.sdk.artifact.storage_handlers.multipart`): staged
 by hardlink or reflink only -- never a byte copy on the closing thread -- hashed
-and sent by the detached outbox worker after the process exits. Only where that
+and sent by the detached outbox worker. `finish()` does not wait for it: the pointer goes
+first, and the stored bytes take its place (multipart/DESIGN.md "After the close"). Only where that
 worker exists on durable storage (`multipart.settle_reason` is None): on a
 throwaway box an op queued at the close would vanish with the disk, so the rows
 above stand there.
@@ -384,6 +386,7 @@ class OutputCapture(
                 capture.log_name = log_name
             if sweep:
                 capture._open_baseline()
+                capture._ask_older_worker_to_leave()
             capture._start_log()
             capture._register()
             # After `_register`: it can rename the log (a second process of

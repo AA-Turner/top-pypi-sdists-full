@@ -20,6 +20,7 @@ import math
 import random
 import time
 import uuid
+import warnings
 from collections.abc import Callable, Coroutine
 from typing import Any, cast
 
@@ -159,7 +160,9 @@ class Message:
 
 
 class WebsocketEchoClient:
-    """WebSocket Client Class for Echo Devices.
+    """Deprecated. Use HTTP2EchoClient for push updates.
+
+    The WebSocket connection no longer reliably delivers device updates.
 
     Based on code from openHAB:
     https://github.com/openhab/openhab2-addons/blob/master/addons/binding/org.openhab.binding.amazonechocontrol/src/main/java/org/openhab/binding/amazonechocontrol/internal/WebSocketConnection.java
@@ -176,6 +179,11 @@ class WebsocketEchoClient:
         error_callback: Callable[[str], Coroutine[Any, Any, None]],
     ) -> None:
         """Init for threading and WebSocket Connection."""
+        warnings.warn(
+            "WebsocketEchoClient is deprecated. Use HTTP2EchoClient instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         if login.url.lower() == "amazon.com":
             subdomain: str = "dp-gw-na-js"
         else:

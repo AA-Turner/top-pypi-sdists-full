@@ -12,20 +12,16 @@ from termcolor import colored
 from tqdm import tqdm
 
 from tracebloc.api.responses import with_session_hint
+from tracebloc.api.retry_after import busy_message, is_busy_503
 from tracebloc.client import TraceblocClient
 from tracebloc.console.logger import say
 from tracebloc.exceptions import APIError, ModelValidationError, UnsupportedModelTypeError
 from tracebloc.compat.frameworks import missing_extra_hint
 from tracebloc.convert.gate import ConversionOutcome, upload_file_for
 from tracebloc.raw_mode.frame_recording import raw_upload_failure
-from tracebloc.utils.errors import (
-    format_exception,
-    print_error,
-)
+from tracebloc.utils.errors import format_exception, print_error
 from tracebloc.utils.data_probes import validate_kwargs
-from tracebloc.utils.model_params import (
-    get_model_params_count,
-)
+from tracebloc.utils.model_params import get_model_params_count
 from tracebloc.utils.model_loading import (
     remove_tmp_file,
     load_model,
@@ -41,8 +37,6 @@ from tracebloc.utils.constants import (
     SKLEARN_FRAMEWORK,
     LIFELINES_FRAMEWORK,
     SCIKIT_SURVIVAL_FRAMEWORK,
-)
-from tracebloc.utils.constants import (
     MODEL_PARAMS_LIMIT,
     TRAINED_WEIGHTS_FILENAME,
 )
@@ -71,9 +65,10 @@ def _is_bare_gateway_error(response: Any) -> bool:
 
     The gateway had no upstream to forward to, so the request never reached the
     backend and re-sending cannot persist the model twice. Any application body (JSON, or
-    any text that is not an HTML page) means the backend answered: not retried.
+    any text that is not an HTML page) means the backend answered: not retried. Nor is a
+    503 with ``Retry-After``, which the client has already waited out.
     """
-    if response.status_code not in _GATEWAY_STATUSES:
+    if response.status_code not in _GATEWAY_STATUSES or is_busy_503(response):
         return False
     body = (response.content or b"").lstrip()
     return not body or body[:512].lower().startswith((b"<html", b"<!doctype html"))
@@ -82,7 +77,9 @@ def _is_bare_gateway_error(response: Any) -> bool:
 def _post_check_model(
     client: TraceblocClient, files: dict[str, Any], values: dict[str, Any]
 ) -> Any:
-    """POST ``check-model/``; re-send it on a bare gateway 503, rewinding every file."""
+    """POST ``check-model/``; re-send it on a bare gateway 503, rewinding every file.
+    The client re-sends it on a 503 with ``Retry-After``, which the backend answers
+    before it stores the model."""
     waits = iter(_GATEWAY_RETRY_WAITS)
     while True:
         response = client.post(
@@ -91,6 +88,7 @@ def _post_check_model(
             data=values,
             raise_on_error=False,
             timeout=_UPLOAD_MODEL_TIMEOUT_SECONDS,
+            retry_on_busy_503=True,
         )
         wait = next(waits, None)
         if wait is None or not _is_bare_gateway_error(response):
@@ -353,7 +351,8 @@ class Model(WeightsCheckMixin, WeightsAveragingMixin, LossConfigMixin):
                 # eventual ModelValidationError message readable.
                 body_snippet = r.content.decode("utf-8", errors="replace")[:500]
                 self.failure_reason = with_session_hint(
-                    f"server returned HTTP {r.status_code}: {body_snippet}",
+                    busy_message(r.status_code) if is_busy_503(r)
+                    else f"server returned HTTP {r.status_code}: {body_snippet}",
                     r.status_code,
                 )
             if not check_status:

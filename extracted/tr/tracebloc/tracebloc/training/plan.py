@@ -27,28 +27,20 @@ from tracebloc.utils.constants import (
     CONSTANT,
     CUSTOM,
     EMBEDDINGS,
-    LIFELINES_FRAMEWORK,
     MASKED_LANGUAGE_MODELING,
-    SCIKIT_SURVIVAL_FRAMEWORK,
     SENTENCE_PAIR_CLASSIFICATION,
     MULTI_LABEL_TEXT_CLASSIFICATION,
     TEXT_REGRESSION,
     SEQ2SEQ,
-    SKLEARN_FRAMEWORK,
     TEXT_CLASSIFICATION,
     TOKEN_CLASSIFICATION,
     TYPE,
     VALUE,
 )
+from tracebloc.training.schedule import SINGLE_PASS_FRAMEWORKS, default_schedule
 from tracebloc.training.subdataset import is_held
 from tracebloc.utils.errors import format_exception
 
-
-_SURVIVAL_FRAMEWORKS = (
-    SKLEARN_FRAMEWORK,
-    LIFELINES_FRAMEWORK,
-    SCIKIT_SURVIVAL_FRAMEWORK,
-)
 
 # Transformer text categories. Their models are (mostly pretrained) transformers,
 # which SGD at 1e-3 barely moves; AdamW at 5e-5 is the standard fine-tuning
@@ -164,14 +156,11 @@ class TrainingPlan:
         self._on_valid = on_valid
         self._on_invalid = on_invalid
 
-        # Plan state. Survival frameworks (sklearn, lifelines, scikit-survival)
-        # train in a single pass — epochs and cycles are both forced to 1,
-        # and the `epochs()` / `cycles()` setters below keep them there
-        # (`_print_one_pass`). Non-survival frameworks default to the historical
-        # epochs=10, cycles=1 and can be tuned freely.
-        is_survival = framework in _SURVIVAL_FRAMEWORKS
-        self._epochs: int = 1 if is_survival else 10
-        self._cycles: int = 1
+        # A single-pass framework starts at one cycle of one epoch, and the
+        # `epochs()` / `cycles()` setters keep it there (`_print_one_pass`).
+        self._cycles: int
+        self._epochs: int
+        self._cycles, self._epochs = default_schedule(framework, category)
         self._optimizer: str = self._default_optimizer()
         self._aggregation_strategy: str = "fedavg"
         self._aggregation_hyperparameters: Dict[str, Any] = {}
@@ -183,9 +172,7 @@ class TrainingPlan:
 
     def reset(self) -> None:
         """Reset every plan field to its post-``__init__`` default."""
-        is_survival = self._framework in _SURVIVAL_FRAMEWORKS
-        self._epochs = 1 if is_survival else 10
-        self._cycles = 1
+        self._cycles, self._epochs = default_schedule(self._framework, self._category)
         self._optimizer = self._default_optimizer()
         self._aggregation_strategy = "fedavg"
         self._aggregation_hyperparameters = {}
@@ -222,7 +209,7 @@ class TrainingPlan:
         return False
 
     def epochs(self, epochs: int) -> None:
-        if self._framework in _SURVIVAL_FRAMEWORKS:
+        if self._framework in SINGLE_PASS_FRAMEWORKS:
             _print_one_pass("epochs", epochs, self._framework)
             self._epochs = 1
             self._on_valid("epochs")
@@ -236,7 +223,7 @@ class TrainingPlan:
             )
 
     def cycles(self, cycles: int) -> None:
-        if self._framework in _SURVIVAL_FRAMEWORKS:
+        if self._framework in SINGLE_PASS_FRAMEWORKS:
             _print_one_pass("cycles", cycles, self._framework)
             self._cycles = 1
             self._on_valid("cycles")

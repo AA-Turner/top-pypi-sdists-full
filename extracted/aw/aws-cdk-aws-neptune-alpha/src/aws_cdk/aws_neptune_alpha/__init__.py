@@ -4228,7 +4228,6 @@ class DatabaseInstanceBase(
         :param visible: Whether this metric should be visible in dashboard graphs. Setting this to false is useful when you want to hide raw metrics that are used in math expressions, and show only the expression results. Default: true
 
         :stability: experimental
-        :inheritdoc: true
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cf246294029954100a4aee55bc98136f96834981dc14a509b3f7402250aa7fd7)
@@ -4257,7 +4256,6 @@ class DatabaseInstanceBase(
         '''(experimental) The instance endpoint address.
 
         :stability: experimental
-        :inheritdoc: true
         '''
         ...
 
@@ -4268,7 +4266,6 @@ class DatabaseInstanceBase(
         '''(experimental) The instance endpoint port.
 
         :stability: experimental
-        :inheritdoc: true
         '''
         ...
 
@@ -4279,7 +4276,6 @@ class DatabaseInstanceBase(
         '''(experimental) The instance endpoint.
 
         :stability: experimental
-        :inheritdoc: true
         '''
         ...
 
@@ -4290,7 +4286,6 @@ class DatabaseInstanceBase(
         '''(experimental) The instance identifier.
 
         :stability: experimental
-        :inheritdoc: true
         '''
         ...
 
@@ -4305,7 +4300,6 @@ class _DatabaseInstanceBaseProxy(
         '''(experimental) The instance endpoint address.
 
         :stability: experimental
-        :inheritdoc: true
         '''
         return typing.cast(builtins.str, jsii.get(self, "dbInstanceEndpointAddress"))
 
@@ -4315,7 +4309,6 @@ class _DatabaseInstanceBaseProxy(
         '''(experimental) The instance endpoint port.
 
         :stability: experimental
-        :inheritdoc: true
         '''
         return typing.cast(builtins.str, jsii.get(self, "dbInstanceEndpointPort"))
 
@@ -4325,7 +4318,6 @@ class _DatabaseInstanceBaseProxy(
         '''(experimental) The instance endpoint.
 
         :stability: experimental
-        :inheritdoc: true
         '''
         return typing.cast("Endpoint", jsii.get(self, "instanceEndpoint"))
 
@@ -4335,7 +4327,6 @@ class _DatabaseInstanceBaseProxy(
         '''(experimental) The instance identifier.
 
         :stability: experimental
-        :inheritdoc: true
         '''
         return typing.cast(builtins.str, jsii.get(self, "instanceIdentifier"))
 
@@ -4686,7 +4677,6 @@ class DatabaseInstance(
         '''(experimental) The instance endpoint address.
 
         :stability: experimental
-        :inheritdoc: true
         '''
         return typing.cast(builtins.str, jsii.get(self, "dbInstanceEndpointAddress"))
 
@@ -4696,7 +4686,6 @@ class DatabaseInstance(
         '''(experimental) The instance endpoint port.
 
         :stability: experimental
-        :inheritdoc: true
         '''
         return typing.cast(builtins.str, jsii.get(self, "dbInstanceEndpointPort"))
 
@@ -4706,7 +4695,6 @@ class DatabaseInstance(
         '''(experimental) The instance endpoint.
 
         :stability: experimental
-        :inheritdoc: true
         '''
         return typing.cast("Endpoint", jsii.get(self, "instanceEndpoint"))
 
@@ -4716,7 +4704,6 @@ class DatabaseInstance(
         '''(experimental) The instance identifier.
 
         :stability: experimental
-        :inheritdoc: true
         '''
         return typing.cast(builtins.str, jsii.get(self, "instanceIdentifier"))
 

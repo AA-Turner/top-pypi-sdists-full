@@ -36,15 +36,22 @@ class EmailMessageInfo(UniversalBaseModel):
     can report opens that never happened, and clients that block images report none.
     """
 
+    reply_to_emails: typing.Optional[typing.List[str]] = pydantic.Field(default=None)
+    """
+    The email addresses in the Reply-To header of the message, which can differ from from_email.
+    Empty when Pylon has no Reply-To recorded for the email.
+    """
+
     sender_authentication_status: str = pydantic.Field()
     """
     The SPF/DKIM sender authentication result recorded by Pylon's inbound mail provider.
     One of "pass", "fail", or "unknown".
-    "fail" means SPF failed outright, or the message carried a DKIM signature that did not validate.
+    "fail" means SPF failed outright with no valid DKIM signature from the From domain, or the message carried a DKIM signature that did not validate.
     "pass" means SPF passed, or a DKIM signature validated.
     "unknown" means nothing vouched for the sender and must not be read as a pass. It covers
     mail Pylon sent, mail synced from a personal email integration, submissions stored as email
-    messages, and senders whose domain published no SPF or DKIM records to check against.
+    messages, senders whose domain published no SPF or DKIM records to check against, and mail the
+    provider did not scan that has no valid DKIM signature from the From domain.
     """
 
     to_emails: typing.Optional[typing.List[str]] = pydantic.Field(default=None)

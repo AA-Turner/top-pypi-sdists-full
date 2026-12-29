@@ -18,6 +18,11 @@ class IssueThread(UniversalBaseModel):
     The ID of the channel that the thread belongs to, if the thread is being synced with a chat platform.
     """
 
+    channel_name: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    The name of the Slack channel the thread is synced with, without the leading #. Omitted for threads that aren't in Slack, or when Pylon doesn't know the name.
+    """
+
     delivery_mode: str = pydantic.Field()
     """
     The destination for messages in this thread, such as slack, email, or linear. None for Pylon-only threads.

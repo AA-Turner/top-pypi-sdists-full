@@ -1,7 +1,7 @@
 [project]
 name = "capt-hook"
 # Inert sentinel — the real version is stamped from the release tag (uv version --frozen).
-version = "12.122.36"
+version = "12.122.48"
 description = "Stop repeating yourself to Claude."
 readme = "README.md"
 license = "PolyForm-Noncommercial-1.0.0"
@@ -44,7 +44,7 @@ dependencies = [
     "filelock>=3.24.0",
     "pathspec>=0.12",
     "loguru>=0.7.3",
-    "spawnllm[sdk]>=0.18.1,<0.19",
+    "spawnllm[sdk]>=0.18.3,<0.19",
     "mcp>=2.0,<3",
 ]
 

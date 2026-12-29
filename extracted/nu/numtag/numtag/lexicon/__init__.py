@@ -34,7 +34,7 @@ from numtag.tokenize import COMPOUND_MARK, SUFFIX_MARK, CompoundWord, Script, To
 
 _HERE = Path(__file__).parent
 
-FORMAT_VERSION = 56
+FORMAT_VERSION = 63
 # The verdicts of a context cue.
 CUE_VERDICTS = ("number", "word", "homograph")
 # A word in the text of a writer rule.
@@ -115,6 +115,8 @@ class ScaleAbbreviation:
     named: str
     # It reads only with a currency sign beside it or beside its digits: "£3m", not "3m".
     beside_currency: bool = False
+    # It also reads before a word in lower case, where its period ends no sentence: "5 mil. lidí".
+    before_lower_case: bool = False
 
 
 @dataclass(frozen=True)
@@ -369,11 +371,14 @@ class Lexicon:
     # Words as written that are ordinals where they stand alone and counts
     # inside a longer number (he "השני").
     lone_ordinals: frozenset[str]
+    # Words that are ordinals at the end of a clause and counts before a word: he "פרק שני" is chapter two, "שני ספרים" is two books.
+    ordinals_before_stop: frozenset[str] = _words("ordinal_before_stop", _folded, default=[])
     articles: frozenset[str] = _words("article_one")
     of_words: frozenset[str] = _words("of")
     denominator_particles: frozenset[str]
     # nl "acht twee derde van de leerlingen": before this word a fraction takes no whole number without a joiner.
     fraction_alone_before: frozenset[str] = _words("fraction_alone_before", default=[])
+    whole_fraction_before: frozenset[str] = _words("whole_fraction_before", default=[])
     # "um terço de dúzia": the word between a fraction and a collective.
     fraction_of_words: frozenset[str] = _words("fraction_of")
     # "milhar" in "duas dezenas de milhar": a singular noun that names a class.
@@ -388,6 +393,8 @@ class Lexicon:
     and_a_half: tuple[tuple[str, ...], ...] = _words("and_a_half", _folded_phrases, default=[])
     # "kasoro robo" in "saa nne kasoro robo": words that take a quarter from the number before them.
     less_a_quarter: tuple[tuple[str, ...], ...] = _words("less_a_quarter", _folded_phrases, default=[])
+    # "i četvrt" in "dva i četvrt miliona": words that add a quarter to a count before a scale word.
+    and_a_quarter: tuple[tuple[str, ...], ...] = _words("and_a_quarter", _folded_phrases, default=[])
     range_cues: frozenset[str] = _words("range_cue")
     # "yüzde" in "yüzde yüz": a percent word before the number, which then is the amount, never a homograph.
     percent_before: frozenset[str] = _words("percent_before", default=[])
@@ -519,13 +526,20 @@ class Lexicon:
     bound_ordinal_values: frozenset[str] = frozenset()
     # A half after any scale word is half of that scale ("אלף וחצי" is 1500).
     half_of_scale: bool = _setting(default=False)
+    # The most digits of a whole number that takes the words of ``and_a_half``, or 0 for no limit. Two in Serbian:
+    # "451 и по збиркама" is 451 and a preposition.
+    and_a_half_digit_limit: int = _setting(default=0)
     # A half right before a number names the half hour before that hour:
     # German "halb drei" is 2:30, so the half is no number of its own.
     clock_half: bool = _setting(default=False)
     # "dois e meio": numbers_to_digits writes the counts of a fraction in digits and keeps its fraction words.
     fraction_words_kept: bool = _setting(default=False)
+    # The mark that numbers_to_digits writes between a clitic prefix and the digits ("ב-6"); with none, no prefix stays.
+    prefix_mark_before_digits: str = _setting(default="")
     # "Uhr" in "13.30 Uhr": a word after a time of day that numbers_to_digits writes with a colon.
     clock_colon_after: tuple[str, ...] = _words("clock_colon_after", tuple, default=[])
+    # vi "tháng" in "hai tháng rưỡi": a unit between a count and a bound half, so the half is 0.5 of its own.
+    units_before_half: frozenset[str] = _words("unit_before_half", default=[])
     # "e media" after "ás cinco": a word or phrase that names the half hour, which numbers_to_digits keeps.
     half_hour: tuple[str, ...] = _words("half_hour", tuple, default=[])
     script: Script = Script()
@@ -942,7 +956,7 @@ RULE_KEYS = frozenset(("value", "radix", "text", "round", "source"))
 FORM_KEYS = frozenset(("variants", "gender", "case", "minimum", "maximum", "scale"))
 VARIANT_KEYS = frozenset(("ruleset", "reason", "source", "names", "whole_only"))
 DECIMAL_CASE_KEYS = frozenset(("numerator", "one", "other", "whole"))
-DECIMAL_KEYS = frozenset(("word", "variant_word", "places", "read", "variant_read", "whole_ruleset", "by_case",
+DECIMAL_KEYS = frozenset(("word", "place_words", "variant_word", "places", "read", "variant_read", "whole_ruleset", "by_case",
                           "fraction_limit", "joined", "ruleset", "source"))
 SCIENTIFIC_KEYS = frozenset(("times", "source", "mantissa", "exponent", "after", "variants"))
 SCIENTIFIC_VARIANT_KEYS = frozenset(("names", "exponent", "after", "source"))
@@ -999,7 +1013,7 @@ ENTRY_KEYS = {
     "half": _FORM_KEYS | {"bound"},
     "ordinal_scale": _FORM_KEYS | {"value", "after_article"},
     "ordinal_suffix": frozenset(("word", "role", "source", "gender", "after", "cased")),
-    "scale_abbreviation": frozenset(("word", "role", "source", "value", "beside_currency")),
+    "scale_abbreviation": frozenset(("word", "role", "source", "value", "beside_currency", "before_lower_case")),
     "vague_quantifier": frozenset(("word", "role", "source", "ambiguous", "not_after", "silent")),
 }
 
@@ -1132,6 +1146,11 @@ def _check_writer(lang: str, writer: dict) -> None:
     for read in [writer["decimal"].get("read", "digits"), *writer["decimal"].get("variant_read", [])]:
         if read not in ("digits", "number", "fraction"):
             raise ValueError(f"{lang}: the decimal read {read!r} is not 'digits', 'number' or 'fraction'")
+    if "place_words" in writer["decimal"]:
+        if [writer["decimal"].get("read"), *writer["decimal"].get("variant_read", [])] != ["number"]:
+            raise ValueError(f"{lang}: the decimal 'place_words' need the decimal read 'number' and no other")
+        if len(writer["decimal"]["place_words"]) < writer["decimal"]["places"]:
+            raise ValueError(f"{lang}: the decimal 'place_words' are fewer than 'places'")
     if "fraction" in [writer["decimal"].get("read"), *writer["decimal"].get("variant_read", [])]:
         if "by_case" not in writer["decimal"]:
             raise ValueError(f"{lang}: the decimal read 'fraction' needs 'by_case'")
@@ -1399,7 +1418,8 @@ def load(lang: str, scale: Scale | None = None) -> Lexicon:
             if not any(e.role in ("scale_numeral", "scale_noun") for e in readings.get(fold(script.fold(spec["value"])), ())):
                 raise ValueError(f"{lang}: {spec['word']!r} names {spec['value']!r}, which is no scale word")
             abbreviations[fold(script.fold(spec["word"]))].append(ScaleAbbreviation(
-                spec["word"], fold(script.fold(spec["value"])), spec.get("beside_currency", False)))
+                spec["word"], fold(script.fold(spec["value"])), spec.get("beside_currency", False),
+                spec.get("before_lower_case", False)))
         elif role == "vague_quantifier":
             phrase = tuple(fold(w) for w in spec["word"].split())
             vague_quantifiers[phrase] = spec.get("ambiguous", False)

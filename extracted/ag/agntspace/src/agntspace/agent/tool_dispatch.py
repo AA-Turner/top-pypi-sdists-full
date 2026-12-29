@@ -84,8 +84,14 @@ async def _resolve_and_run(
     if withheld is not None:
         return withheld
 
+    # Transport only: every caller has already run the contract, confirmation,
+    # untrusted-content and trust gates for this name under the
+    # ``call_mcp_tool`` action (SEC-01). ``is_mcp_tool`` is the same predicate
+    # those gates use, so the two cannot disagree about which calls are MCP.
+    from agntspace.mcp.contract_action import is_mcp_tool  # noqa: PLC0415
+
     mcp_client = getattr(registry, "_mcp_client", None) if registry is not None else None
-    if tool_name.startswith("mcp_") and mcp_client is not None:
+    if is_mcp_tool(tool_name) and mcp_client is not None:
         try:
             return await mcp_client.call_tool(tool_name, tool_input)
         except Exception as exc:  # noqa: BLE001 — every crash becomes an error result

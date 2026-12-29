@@ -5,6 +5,46 @@ import numpy as np
 import numpy.typing as npt
 from numpy.typing import NDArray
 
+@final
+class StateFilterMargins(tuple[float, float, float, float]):
+    """StateFilter's margins: the loop gains it is stable between, times
+    nominal, the phase margin in degrees and the delay margin in updates.
+
+    Attributes
+    ----------
+    gain_low : float
+        The loop gain, times nominal, at or below which the loop is not stable; 0 if it has no lower edge.
+    gain_high : float
+        The loop gain, times nominal, at or above which it is not stable.
+    phase_deg : float
+        Phase margin, degrees: the least phase that, taken off where the open loop's gain is 1, puts a pole on the unit circle. Infinite if it is nowhere 1.
+    delay : float
+        Delay margin, updates: the transport delay, on top of the one asked about, that does the same.
+    """
+
+    @property
+    def gain_low(self) -> float:
+        """The loop gain, times nominal, at or below which the loop is not
+        stable; 0 if it has no lower edge.
+        """
+
+    @property
+    def gain_high(self) -> float:
+        """The loop gain, times nominal, at or above which it is not stable."""
+
+    @property
+    def phase_deg(self) -> float:
+        """Phase margin, degrees: the least phase that, taken off where the
+        open loop's gain is 1, puts a pole on the unit circle. Infinite if it
+        is nowhere 1.
+        """
+
+    @property
+    def delay(self) -> float:
+        """Delay margin, updates: the transport delay, on top of the one asked
+        about, that does the same.
+        """
+
 RATESYNC_LIFECYCLE: dict[int, str]
 """Names of the ratesync_lifecycle values, keyed by code (DP_RATESYNC_ACQUIRING
 .. DP_RATESYNC_COASTING).
@@ -502,8 +542,10 @@ class StateFilter:
         """Advance the loop one update with error x and return the control
         value the tracker should apply.
 
-        `rate += kr*x; integ += rate + ki*x; control = integ + kp*x`. Inline,
-        with no test of any kind: this is the hot step of a tracking loop.
+        `rate += kr*x; integ += rate + ki*x; control = integ + kp*x`. It also
+        averages the rate and advances the mark, neither of which the control
+        depends on. Inline, with no test of its input: this is the hot step of
+        a tracking loop.
 
         Parameters
         ----------
@@ -565,8 +607,10 @@ class StateFilter:
         outside the domain.
 
         As dp_loop_filter_configure() does for the second-order filter: widen
-        to acquire, narrow to track, holding the estimates. A `(bn, t)` outside
-        dp_state_filter_params_ok() is refused and changes nothing.
+        to acquire, narrow to track, holding the estimates, the mark and the
+        averaging time. A `(bn, t)` outside dp_state_filter_params_ok() is
+        refused and changes nothing. The rates are per update: after a change
+        of t the owner seeds them again.
 
         Parameters
         ----------
@@ -598,7 +642,8 @@ class StateFilter:
         """
 
     def reset(self) -> None:
-        """Zero the frequency and rate estimates; keep the configured gains.
+        """Zero the frequency and rate estimates and the mark; keep the
+        configured gains and averaging time.
 
         Examples
         --------
@@ -611,6 +656,250 @@ class StateFilter:
         >>> sf.reset()
         >>> sf.integ, sf.rate                  # cleared, gains kept
         (0.0, 0.0)
+
+        """
+
+    def seed(self, integ: float, rate: float) -> None:
+        """Start the filter on a known frequency and rate: sets the estimates
+        and the mark, and starts the rate's average over.
+
+        Sets the estimates, the rate's average and the mark, so a coast before
+        the first dp_state_filter_mark() runs on the seed. integ is the
+        frequency at the last update: the next step or coast adds rate to it.
+        Writing integ or rate directly moves the live estimate only.
+
+        The average starts over: rate is what a coast runs on until the first
+        step, and no part of the average after it.
+
+        Parameters
+        ----------
+        integ : float
+            Frequency, control units per update.
+        rate : float
+            Its slope, control units per update per update (R Hz/s at an update
+            period of T seconds is `R * T^2`).
+
+        Examples
+        --------
+        >>> from doppler.track import StateFilter
+        >>> sf = StateFilter(bn=0.01, t=1.0)
+        >>> sf.seed(0.5, 0.25)
+        >>> sf.coast(), sf.coast()             # it runs on the seed
+        (0.75, 1.0)
+
+        """
+
+    def set_rate_average(self, t_avg: float) -> None:
+        """Set the time, in samples, the rate a coast runs on is averaged over;
+        0 is no averaging. Raises ValueError, changing nothing, when it is
+        negative or not finite.
+
+        dp_state_filter_mark() holds a first-order average of rate with this
+        time constant. The loop's own output does not depend on it. A long
+        average lowers the noise of a coast (dp_state_filter_coast_noise()) and
+        follows a rate that changes later (dp_state_filter_coast_lag()). The
+        average itself is kept across the call; with 0 the mark holds rate as
+        it is.
+
+        The average starts at the first step after dp_state_filter_seed(),
+        dp_state_filter_reset(), dp_state_filter_init() or no averaging. At
+        first it is the plain mean of the rates since, each new one weighed 1,
+        1/2, 1/3 and so on, until that weight has fallen to the average's own;
+        from there it is the first-order average. So the seeded rate is in it
+        only through what the loop still holds of it. The price is paid by a
+        seed that was right: before the mean is as long as the average, a coast
+        has more noise than one on the seed would have.
+
+        Parameters
+        ----------
+        t_avg : float
+            Averaging time in samples, finite and >= 0; 0 is none.
+
+        Raises
+        ------
+        ValueError
+            If the C call returns a non-zero status. The exception message is
+            ``t_avg must be finite and >= 0; nothing changed``, with the return
+            code appended (gh-869).
+
+        Examples
+        --------
+        >>> from doppler.track import StateFilter
+        >>> sf = StateFilter(bn=0.01, t=1.0)
+        >>> sf.t_avg                           # none unless asked for
+        0.0
+        >>> sf.set_rate_average(900.0)
+        >>> sf.t_avg
+        900.0
+
+        """
+
+    def mark(self) -> None:
+        """Trust the present estimate: a later coast runs on it. Not an update.
+
+        Holds the frequency and the averaged rate, with the weight a new rate
+        has in that average. Call it after the step whose estimate is good. It
+        is not an update: it does not advance the filter.
+
+        Examples
+        --------
+        >>> from doppler.track import StateFilter
+        >>> sf = StateFilter(bn=0.05, t=1.0)
+        >>> _ = sf.step(1.0)
+        >>> sf.mark()
+        >>> (sf.held_integ, sf.held_rate) == (sf.integ, sf.rate)
+        True
+        >>> _ = sf.step(5.0)                   # noise: never marked
+        >>> sf.held_integ == sf.integ
+        False
+
+        """
+
+    def step_held(self, x: float, /) -> float:
+        """Advance one update with a measurement and the rate held: a
+        second-order loop on a known ramp, for pulling in after a coast.
+
+        `integ += rate + ki*x; control = integ + kp*x`: dp_state_filter_step()
+        with the rate and its average left as they are. It is a second-order
+        loop, of damping 0.707, on a ramp taken as known, so it has no lower
+        gain edge and an error it takes in while pulling in does not move the
+        rate. It follows a signal whose rate is the one held; on another it has
+        the second-order loop's steady error, `dr / ki` for a rate dr off, and
+        past the detector's range it does not pull in at all. So its caller
+        limits how long it runs.
+
+        Parameters
+        ----------
+        x : float
+            Loop error (discriminator output) for this update.
+
+        Returns
+        -------
+        float
+            Control value `integ + kp*x`.
+
+        Examples
+        --------
+        >>> from doppler.track import StateFilter
+        >>> sf = StateFilter(bn=0.05, t=1.0)
+        >>> sf.seed(0.0, 0.5)
+        >>> _ = sf.step_held(3.0)              # the error moves the frequency
+        >>> sf.integ > 0.5, sf.rate            # and not the rate
+        (True, 0.5)
+
+        """
+
+    def coast(self) -> float:
+        """Advance one update without a measurement, on the marked estimate,
+        and return the frequency.
+
+        It is dp_state_filter_step() with an error of zero, taken from the
+        marked estimate, so it follows a constant rate exactly. Whatever steps
+        ran since the mark are discarded, from the rate's average too, which
+        goes on from where the mark left it; and a second coast starts where an
+        unbroken one would be. Repeat it for as long as the signal is away; the
+        next step ends it and carries on from the frequency it reached.
+
+        Exactly one of step, step_held and coast belongs to each update. The
+        filter cannot see a broken count. An update with none leaves the live
+        and the marked frequency one rate and one held_rate short. An update
+        with both advances the mark twice, so it is one held_rate ahead, and
+        the live estimate is what the later of the two calls made of it.
+
+        Returns
+        -------
+        float
+            Control value: the marked frequency at this update.
+
+        Examples
+        --------
+        >>> from doppler.track import StateFilter
+        >>> sf = StateFilter(bn=0.05, t=1.0)
+        >>> sf.seed(0.0, 0.5)
+        >>> sf.coast(), sf.coast()
+        (0.5, 1.0)
+        >>> _ = sf.step(3.0)                   # an update on noise, not marked
+        >>> sf.coast()                         # as if it had coasted throughout
+        2.0
+
+        """
+
+    def coast_noise(
+        self,
+        s: float,
+        n: int,
+        s_d: float = 0.0,
+        d: int = 0,
+    ) -> float:
+        """Rms frequency error a coast ends with from detector noise: `s` on
+        the signal, `n` updates since the mark, and `d` updates at `s_d` on
+        noise alone before it. NaN for a frozen loop.
+
+        Exact for this filter in a loop of unit gain and no delay whose
+        detector error is white: the covariance of the settled discrete loop,
+        carried through the updates given. The loop has run on a signal long
+        enough for itself and the average to settle, then d updates on noise
+        alone before the mark (a lock flag falls after the signal does), then n
+        updates after it. It costs one Lyapunov solve and a loop over d: a
+        sizing call, not one for every update.
+
+        Parameters
+        ----------
+        s : float
+            Rms of the detector's error an update, on the signal.
+        n : int
+            Updates since the mark.
+        s_d : float, default 0.0
+            Rms of the detector's error an update, on noise alone.
+        d : int, default 0
+            Updates on noise alone before the mark; 0 for none.
+
+        Returns
+        -------
+        float
+            Rms error of the frequency, control units per update, or NaN where
+            the settled loop has none (a frozen loop).
+
+        Examples
+        --------
+        >>> from doppler.track import StateFilter
+        >>> sf = StateFilter(bn=0.01, t=1.0)
+        >>> raw = sf.coast_noise(0.1, 900)
+        >>> sf.set_rate_average(900.0)
+        >>> sf.coast_noise(0.1, 900) < raw / 4 # averaging the rate pays
+        True
+
+        """
+
+    def coast_lag(self, j: float, n: int) -> float:
+        """Frequency error a coast ends with, `n` updates since the mark, when
+        the rate itself changes by `j` every update.
+
+        A rate that changes by j every update leaves the settled estimate
+        behind by a fixed amount, and the coast adds what the held rate misses:
+        `j * (kp/kr + n*(ki/kr + (1-g)/g) + n*(n+1)/2)`, with `g` the average's
+        weight. It is exact, and 0 on a constant rate.
+
+        Parameters
+        ----------
+        j : float
+            Change of the rate per update.
+        n : int
+            Updates since the mark.
+
+        Returns
+        -------
+        float
+            The frequency the input has while the control is applied, less the
+            control, in control units per update; infinite, with the sign of j,
+            for a frozen loop.
+
+        Examples
+        --------
+        >>> from doppler.track import StateFilter
+        >>> sf = StateFilter(bn=0.01, t=1.0)
+        >>> sf.coast_lag(0.0, 900)             # a constant rate is followed
+        0.0
 
         """
 
@@ -678,6 +967,71 @@ class StateFilter:
         False
         >>> sf.stable(gain=0.05)               # ...and far too low
         False
+
+        """
+
+    def margins(self, delay: float = 0.0) -> StateFilterMargins:
+        """The loop gains, as multiples of nominal, between which this loop is
+        stable at a detector delay of `delay` updates, with its phase margin in
+        degrees and its delay margin in updates. NaN in every field when it is
+        not stable there.
+
+        Parameters
+        ----------
+        delay : float, default 0.0
+            Detector delay in updates, from 0 to DP_STATE_FILTER_DELAY_LIMIT.
+
+        Returns
+        -------
+        StateFilterMargins
+            The margins, or NaN in every field if the loop is not stable there.
+
+        See Also
+        --------
+        dp_state_filter_loop_margins()
+
+        Examples
+        --------
+        >>> from doppler.track import StateFilter
+        >>> sf = StateFilter(bn=0.01, t=1.0)
+        >>> m = sf.margins(delay=0.5)          # averaged over an update
+        >>> round(m.gain_low, 3), round(m.gain_high, 1)
+        (0.25, 83.7)
+        >>> round(m.phase_deg, 1), round(m.delay, 1)
+        (59.3, 43.2)
+
+        """
+
+    def settle_time(self, delay: float = 0.0, eps: float = 0.02) -> float:
+        """Samples until the phase error of a phase step stays at or under
+        `eps` of it, for a detector delay of `delay` updates. Infinity for a
+        loop that does not settle.
+
+        dp_state_filter_loop_settle_time() times the update period. `t_avg` is
+        not in it: the averaged rate is what a coast runs on and feeds no
+        detector while the loop tracks.
+
+        Parameters
+        ----------
+        delay : float, default 0.0
+            Detector delay in updates, >= 0.
+        eps : float, default 0.02
+            The error called settled, as a fraction of the step, > 0.
+
+        Returns
+        -------
+        float
+            The samples; infinity for a loop that does not settle.
+
+        Examples
+        --------
+        >>> from doppler.track import StateFilter
+        >>> StateFilter(bn=0.01, t=1.0).settle_time()
+        566.0
+        >>> StateFilter(bn=0.0001, t=100.0).settle_time(delay=2.25)
+        55800.0
+        >>> StateFilter(bn=0.0).settle_time()      # a frozen loop
+        inf
 
         """
 
@@ -770,6 +1124,22 @@ class StateFilter:
     @property
     def t(self) -> float:
         """update period in samples."""
+
+    @property
+    def t_avg(self) -> float:
+        """averaging time in samples; 0 is no averaging."""
+
+    @property
+    def rate_avg(self) -> float:
+        """running average of rate, what mark() holds."""
+
+    @property
+    def held_integ(self) -> float:
+        """the mark's frequency, brought up to this update."""
+
+    @property
+    def held_rate(self) -> float:
+        """the mark's rate."""
 
     def destroy(self) -> None:
         """Release the underlying C resources immediately.
@@ -1369,7 +1739,12 @@ class Costas:
         exactly 0 at order 2, which holds no rate: the order can change on a
         live, attached loop (dp_costas_set_order()), so a probe present only at
         order 3 would make the probe table depend on when the attach happened.
-        Passing NULL detaches. Setup path, never hot: call before the producer
+        Passing NULL detaches.
+
+        A record's `n` is the input sample whose arrival completed the symbol,
+        whatever blocks the input came in: the probes are on the enable
+        "<prefix>.symbol", numbered from the attach, and from a reset or a
+        restored state on. Setup path, never hot: call before the producer
         thread starts stepping; the context is borrowed and must outlive the
         attachment (SPSC rules in dp_tlm/dp_tlm_core.h).
 
@@ -2021,7 +2396,7 @@ class Dll:
         decim: int = 1,
     ) -> None:
         """Attach (or detach) a telemetry context and register the code loop's
-        probes on it. Registers seven probes, emitted once per code epoch
+        probes on it. Registers nine probes, emitted once per code epoch
         (period) and further thinned by decim: "<prefix>.e" (the
         early-minus-late envelope discriminator — the loop stress),
         "<prefix>.rate" (the tracked code rate, chips advanced per nominal
@@ -2044,10 +2419,26 @@ class Dll:
         terms -- the epoch's last look -- not the epoch's sum: with segments >
         1 an epoch holds several looks, and R sums |P|^2 over n_looks of them,
         so R = sqrt(2 sum |P|^2 / E|O|^2) is rebuilt from these only as their
-        moments (n_looks E|P|^2 over E|O|^2), never from one epoch's pair.
-        Passing NULL detaches. Setup path, never hot: call before the producer
-        thread starts stepping; the context is borrowed and must outlive the
-        attachment (SPSC rules in dp_tlm/dp_tlm_core.h).
+        moments (n_looks E|P|^2 over E|O|^2), never from one epoch's pair. The
+        last two are the correlation beside the prompt: "<prefix>.early" and
+        "<prefix>.late", the magnitudes of the early and the late tap over the
+        prompt's, all three summed over the window the last ".e" was formed on,
+        so that `e = (early^2 - late^2) / 2` where it is not clamped. On a
+        clean signal at lock both read `4 (1 + s) / (7 + s)` at a `spacing` of
+        half a chip, `s` the code's own correlation one chip apart: 0.57 for a
+        code that has none, 0.54 for the CCSDS 415.1-B-1 Gold code, whose is
+        -65 / 1023. The replica changes sign over half a chip, which rounds the
+        correlation's peak to 7/8. The loop holds the two equal, so an echo
+        within a chip shows as both above that, and as one against the other
+        while the loop is held. Noise adds to both. Passing NULL detaches.
+
+        A record's `n` is the input sample whose arrival closed the code
+        period, whatever blocks the input came in: the probes are on the enable
+        "<prefix>.epoch", numbered from the attach, and from a reset or a
+        restored state on. `decim` keeps the periods whose number it divides.
+        Setup path, never hot: call before the producer thread starts stepping;
+        the context is borrowed and must outlive the attachment (SPSC rules in
+        dp_tlm/dp_tlm_core.h).
 
         Parameters
         ----------
@@ -2074,11 +2465,11 @@ class Dll:
         >>> d = Dll(code=code, sps=2)
         >>> d.set_telemetry(tlm, "code")
         >>> sorted(tlm.probe_names)
-        ['code.e', 'code.lock', 'code.locked', 'code.nco', 'code.offset_pwr', 'code.prompt_amp', 'code.rate']
+        ['code.e', 'code.early', 'code.late', 'code.lock', 'code.locked', 'code.nco', 'code.offset_pwr', 'code.prompt_amp', 'code.rate']
         >>> x = np.ones(31 * 2 * 50 + 31, dtype=np.complex64)  # 50.5 periods
         >>> _ = d.steps(x)
-        >>> recs = tlm.read()   # seven records per code epoch
-        >>> len(recs) > 0 and len(recs) % 7 == 0
+        >>> recs = tlm.read()   # nine records per code epoch
+        >>> len(recs) > 0 and len(recs) % 9 == 0
         True
 
         """
@@ -2104,7 +2495,8 @@ class Dll:
         the aid off nothing is emitted: the steer is the epoch's, and the epoch
         set shows it. Its own context, so a composer that does not ask for it
         (the despreader) registers and emits nothing more. Observation only: no
-        decision reads it.
+        decision reads it. A record's `n` is the input sample whose arrival
+        closed the window the loop steered on (enable "<prefix>.steer").
 
         Parameters
         ----------
@@ -2937,8 +3329,13 @@ class SymbolSync:
         smoothed tracked samples/symbol), "<prefix>.lock" (the last
         block-averaged lock_signal, held between avgs-look updates) and
         "<prefix>.locked" (the verify-counted lockdet decision, 0/1). Passing
-        NULL detaches. Setup path, never hot: call before the producer thread
-        starts stepping; the context is borrowed and must outlive the
+        NULL detaches.
+
+        A record's `n` is the input sample whose arrival completed the symbol,
+        whatever blocks the input came in: the probes are on the enable
+        "<prefix>.symbol", numbered from the attach, and from a reset or a
+        restored state on. Setup path, never hot: call before the producer
+        thread starts stepping; the context is borrowed and must outlive the
         attachment (SPSC rules in dp_tlm/dp_tlm_core.h).
 
         Parameters
@@ -3505,14 +3902,23 @@ class RateSync:
     ) -> None:
         """Attach (or detach) a telemetry context and register the probes.
 
-        Registers six probes, emitted once per recovered symbol and further
+        Registers eight probes, emitted once per recovered symbol and further
         thinned by decim: "<prefix>.e" (normalised TED error), "<prefix>.ctrl"
         (the per-input control steering the strobe), "<prefix>.rate" (tracked
         samples/symbol), "<prefix>.lock" (last block-averaged lock_signal),
-        "<prefix>.locked" (0/1) and "<prefix>.mu" (the timing NCO's fractional
-        phase — see dp_resamp_get_ctrl_acc()). Passing NULL detaches. Setup
-        path, never hot: the context is borrowed and must outlive the
-        attachment (SPSC rules in dp_tlm/dp_tlm_core.h).
+        "<prefix>.locked" (0/1), "<prefix>.mu" (the timing NCO's fractional
+        phase — see dp_resamp_get_ctrl_acc()), "<prefix>.prop" (the loop
+        filter's proportional term, kp times `e`) and "<prefix>.integ" (its
+        integrator). Passing NULL detaches.
+
+        A record's `n` is the input sample whose push brought the symbol out,
+        whatever blocks the input came in: when it was observed. Behind a
+        decimation by D that is up to D - 1 inputs after the timing NCO
+        strobed; the symbol's center is dp_RateConverter_get_group_delay()
+        inputs before the strobe. The probes are on the enable
+        "<prefix>.symbol", numbered from the attach, and from a reset or a
+        restored state on. Setup path, never hot: the context is borrowed and
+        must outlive the attachment (SPSC rules in dp_tlm/dp_tlm_core.h).
 
         The three form one readable picture of the loop: `e` is what the
         detector saw, `ctrl` is what the filter did about it, and `mu` is where
@@ -3540,9 +3946,9 @@ class RateSync:
         >>> from doppler.telemetry import Telemetry
         >>> tlm = Telemetry(1 << 14)
         >>> rs = RateSync(sps=8.0, pulse="iandd", m=4, bn=0.01)
-        >>> rs.set_telemetry(tlm, "sync")   # register the six timing probes
+        >>> rs.set_telemetry(tlm, "sync")   # register the eight timing probes
         >>> tlm.probe_count
-        6
+        8
         >>> "sync.rate" in tlm.probe_names   # tracked samples/symbol
         True
 
@@ -4351,11 +4757,8 @@ class CarrierNda:
     Parameters
     ----------
     bn : float, default 0.01
-        Loop noise bandwidth (default 0.01), of the closed loop given a
-        unit-slope detector (see LoopFilter). The detector's slope is 2 per
-        radian at every M and level (doppler#3224), so the delivered bandwidth
-        is 5/3 of `bn` at damping 0.707 until that is fixed; it also falls with
-        the SNR per arm.
+        Loop noise bandwidth (default 0.01), of the closed loop at high SNR; it
+        falls with the SNR per arm as the discriminator's gain does.
     zeta : float, default 0.707
         Damping factor (default 0.707).
     init_norm_freq : float, default 0.0
@@ -4471,16 +4874,19 @@ class CarrierNda:
         decim: int = 1,
     ) -> None:
         """Attach (or detach) a telemetry context and register the carrier
-        loop's probes on it. Registers five probes, emitted once per input
-        sample (this is a sample-rate loop — use decim to thin the stream):
+        loop's probes on it. Registers seven probes, a record of each at every
+        update, which is every input sample (use decim to thin the stream):
         "<prefix>.lock" (the lock statistic: the EMA, ~1 when phase-locked, or
         the last block's R), "<prefix>.e" (the M-th-power phase discriminator —
         the loop stress), "<prefix>.freq" (the tracked carrier frequency,
         cycles/sample), "<prefix>.locked" (the verify-counted lockdet decision,
-        0/1) and "<prefix>.nco" (the full NCO command, cycles/sample). Passing
-        NULL detaches. Setup path, never hot: call before the producer thread
-        starts stepping; the context is borrowed and must outlive the
-        attachment (SPSC rules in dp_tlm/dp_tlm_core.h).
+        0/1), "<prefix>.nco" (the full NCO command, cycles/sample),
+        "<prefix>.freq_rate" (the rate in use, cycles/sample^2) and
+        "<prefix>.freq_rate_held" (the averaged one a mark would take, the same
+        unit); the last two are 0 at order 2. Passing NULL detaches. Setup
+        path, never hot: call before the producer thread starts stepping; the
+        context is borrowed and must outlive the attachment (SPSC rules in
+        dp_tlm/dp_tlm_core.h).
 
         Parameters
         ----------
@@ -4489,7 +4895,7 @@ class CarrierNda:
         prefix : str
             Probe-name prefix, e.g. "car" or "rx.car".
         decim : int, default 1
-            Emit every decim-th sample; >= 1.
+            Emit every decim-th update; >= 1.
 
         Raises
         ------
@@ -4506,7 +4912,7 @@ class CarrierNda:
         >>> c = CarrierNda(bn=0.01, sps=8, n=4, m=4)
         >>> c.set_telemetry(tlm, "car", decim=8)
         >>> sorted(tlm.probe_names)
-        ['car.e', 'car.freq', 'car.lock', 'car.locked', 'car.nco']
+        ['car.e', 'car.freq', 'car.freq_rate', 'car.freq_rate_held', 'car.lock', 'car.locked', 'car.nco']
         >>> x = np.exp(2j * np.pi * 0.005 * np.arange(4096)).astype(
         ...     np.complex64)
         >>> _ = c.steps(x)
@@ -4606,8 +5012,8 @@ class CarrierNda:
         ------
         ValueError
             If the C call returns a non-zero status. The exception message is
-            ``CarrierNda: the update period must be finite and >= 1``, with the
-            return code appended (gh-869).
+            ``CarrierNda: the update period must be finite and >= 1, and is set
+            before order 3``, with the return code appended (gh-869).
 
         Examples
         --------
@@ -4735,6 +5141,10 @@ class CarrierNda:
         them. A retune of the update period carries the mark with it. A new
         seed, a reset, or a new denominator or lock drops it.
 
+        At order 3 the mark is a frequency and a rate, and it moves on by that
+        rate every period, so a coast goes back to where the marked ramp is
+        now. Writing `norm_rate` is a new mark too, at the present frequency.
+
         Examples
         --------
         >>> import numpy as np
@@ -4758,8 +5168,18 @@ class CarrierNda:
         now: the phase at the mark is old, and going back to it would throw
         away the phase the signal returns on. While held the carrier is still
         wiped off, and no update is made, so the lock has no new evidence: it
-        is down, and needs its whole count to declare again. Setting the value
-        it already has changes nothing.
+        is down, and needs its whole count to declare again.
+
+        At order 3 the frequency goes on along the marked rate, one
+        dp_carrier_nda_hold() or dp_carrier_nda_update() a period. When the
+        coast ends the loop pulls in with that rate held, until lock is
+        declared or for DP_CARRIER_NDA_BACK_BN `/ bn` updates. A second coast
+        in the same dropout is the first one continued: what the loop did in
+        between is dropped. That holds without a hold_here() too: a coast then
+        marks where it starts, and the mark lasts until the loop is back, by
+        lock or by that many updates.
+
+        Setting the value it already has changes nothing.
 
         Parameters
         ----------
@@ -4787,6 +5207,97 @@ class CarrierNda:
         >>> loop.norm_freq == good, loop.locked
         (True, False)
         >>> loop.set_coast(False)               # it is back
+
+        """
+
+    def set_order(self, order: int, bn: float) -> None:
+        """Choose the loop's order: 2, the default, or 3.
+
+        On a live loop. The tracked frequency and the hold point's go with it;
+        the rate starts at 0 going to order 3 and is dropped going to 2. At the
+        order it already has it is a retune to bn. Order 3's bandwidth is bn
+        too, and `zeta` does not apply to it.
+
+        Order 3 is unstable when the detector's gain is under about a quarter
+        of its nominal one, and nothing refuses that. At `m` of 4 and 8 noise
+        alone lowers it so far: the arm sum's SNR has to be above 4.5 dB at 4
+        and 10.6 dB at 8, which at the CCSDS 415.1 point is an Es/N0 of 5.8 and
+        11.9 dB. At `m` of 2 with a known SNR it is stable at that point's 4
+        dB, with 10 dB to spare. `carrier_nda_fade.c need` prints the three.
+
+        The rate starts at 0, and on a steep ramp the loop does not find it by
+        itself: give it with dp_carrier_nda_set_norm_rate(), which has the
+        figures.
+
+        Parameters
+        ----------
+        order : int
+            2 or 3.
+        bn : float
+            Loop noise bandwidth, as dp_carrier_nda_set_bn().
+
+        Raises
+        ------
+        ValueError
+            If the C call returns a non-zero status. The exception message is
+            ``CarrierNda: the order must be 2 or 3 and bn one its filter takes
+            (order 3 has a largest bn, 0.12); nothing changed``, with the
+            return code appended (gh-869).
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.track import CarrierNda
+        >>> n = np.arange(20000)
+        >>> x = np.exp(2j * np.pi * (0.001 * n + 0.5 * 2e-7 * n**2))  # a ramp
+        >>> c = CarrierNda(bn=0.005, sps=8, n=4, m=2)
+        >>> _ = c.steps(x[:4000].astype(np.complex64))
+        >>> c.set_order(3, 0.005)
+        >>> _ = c.steps(x[4000:].astype(np.complex64))
+        >>> c.order, round(c.norm_rate, 9)     # it has found the ramp
+        (3, 2e-07)
+        >>> abs(c.last_error) < 1e-4           # and follows it with no error
+        True
+
+        """
+
+    def set_rate_average(self, t_avg: float) -> None:
+        """Average the rate a coast runs on, over t_avg updates.
+
+        dp_state_filter_set_rate_average() on the loop's filter; 0, which is
+        where set_order() starts it, averages nothing. A long average has less
+        noise and is later on a rate that changes.
+        dp_state_filter_coast_noise() and dp_state_filter_coast_lag() on `sf`
+        give both, in cycles an update.
+
+        Parameters
+        ----------
+        t_avg : float
+            Updates; finite and >= 0.
+
+        Raises
+        ------
+        ValueError
+            If the C call returns a non-zero status. The exception message is
+            ``CarrierNda: the rate average needs order 3 and a finite t_avg >=
+            0; nothing changed``, with the return code appended (gh-869).
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from doppler.track import CarrierNda
+        >>> rng = np.random.default_rng(3)
+        >>> n = np.arange(20000)
+        >>> x = np.exp(2j * np.pi * (0.001 * n + 0.5 * 2e-7 * n**2))  # a ramp
+        >>> x += 0.5 * (rng.normal(size=n.size) + 1j * rng.normal(size=n.size))
+        >>> c = CarrierNda(bn=0.005, sps=8, n=4, m=2)
+        >>> c.set_order(3, 0.005)
+        >>> c.set_rate_average(4000.0)
+        >>> _ = c.steps(x.astype(np.complex64))
+        >>> now = c.norm_rate                  # the rate in use, noise and all
+        >>> c.set_coast(True)                  # a coast runs on the average
+        >>> abs(c.norm_rate - 2e-7) < abs(now - 2e-7) / 2
+        True
 
         """
 
@@ -4913,10 +5424,29 @@ class CarrierNda:
             On assignment, if ``dp_carrier_nda_set_bn`` refuses the value by
             returning non-zero. The exception message is ``CarrierNda: bn is
             outside the loop filter's domain (need bn >= 0, finite, whose loop
-            gains come out finite)``, with the return code appended.
+            gains come out finite, and at order 3 at most 0.12)``, with the
+            return code appended.
         """
     @bn.setter
     def bn(self, value: float) -> None: ...
+    @property
+    def order(self) -> int:
+        """The loop's order."""
+
+    @property
+    def norm_rate(self) -> float:
+        """The rate the loop has found, cycles per sample per sample.
+
+        Raises
+        ------
+        ValueError
+            On assignment, if ``dp_carrier_nda_set_norm_rate`` refuses the
+            value by returning non-zero. The exception message is ``CarrierNda:
+            norm_rate needs order 3 (set_order); the second-order loop has no
+            rate``, with the return code appended.
+        """
+    @norm_rate.setter
+    def norm_rate(self, value: float) -> None: ...
     @property
     def block_thresh(self) -> float:
         """The block lock's threshold on R (0 when the EMA decides)."""
@@ -4924,6 +5454,10 @@ class CarrierNda:
     @property
     def lock_interval(self) -> float:
         """Samples between two decisions of the block lock."""
+
+    @property
+    def settle_time(self) -> float:
+        """Samples until the loop has settled from a phase step."""
 
     @property
     def m(self) -> int:
@@ -5034,10 +5568,14 @@ class MpskReceiver:
     rrc_span : int, default 8
         RRC one-sided span in symbols (default 8; RRC only).
     bn_carrier : float, default 0.01
-        Carrier loop noise bandwidth, **normalised to the symbol rate**
-        (default 0.01). A carrier loop here closes around the matched filter,
-        so its dead time is that filter's group delay — keep it a small
-        fraction of the symbol rate, as a real receiver does.
+        Carrier loop noise bandwidth, normalised to the SYMBOL rate. **0 turns
+        the loop off**, for a caller that removes the carrier ahead of this
+        receiver: the LO stays where `init_norm_freq` or a `norm_freq` write
+        put it, and timing, the AGC and the lock indicator run as before. The
+        input then has to arrive with a point on the positive real axis and the
+        others at multiples of `2*pi/m`, as `CarrierNda` leaves it. QPSK with
+        its points at 45 degrees reads `lock` near -1 and `locked` 0: multiply
+        it by `exp(-1j*pi/4)` first.
     zeta : float, default 0.0
         Damping factor for both loops. **0 (the default) derives it** as
         `1/sqrt(2)`, critically damped -- a constant, not a computation, and a
@@ -5085,16 +5623,17 @@ class MpskReceiver:
         **0 (the default) derives it** -- see docs/design/mpsk.md §8.1; pass a
         value only to pin one. The one AGC's noise bandwidth as a fraction of
         the SLOWEST loop it feeds -- min(bn_carrier, bn_timing), not the
-        carrier's alone, since the AGC feeds the timing loop directly. Must be
-        in (0, 1) and construction refuses otherwise, because an AGC at or
-        above the bandwidth of a loop it feeds corrects the excursions that
-        loop is itself producing and the two integrate against each other; the
-        signal LEVEL is a slow property of the channel, not a disturbance to
-        reject at loop speed. Exposed rather than fixed because the right
-        separation depends on how fast the channel's level moves against how
-        fast its phase and timing do, which is a property of the link. The cold
-        start is not the loop's job either way -- the AGC seeds its gain from a
-        direct measurement -- so slow is cheap here.
+        carrier's alone, since the AGC feeds the timing loop directly. A loop
+        that is off (a bandwidth of 0) is left out. Must be in (0, 1) and
+        construction refuses otherwise, because an AGC at or above the
+        bandwidth of a loop it feeds corrects the excursions that loop is
+        itself producing and the two integrate against each other; the signal
+        LEVEL is a slow property of the channel, not a disturbance to reject at
+        loop speed. Exposed rather than fixed because the right separation
+        depends on how fast the channel's level moves against how fast its
+        phase and timing do, which is a property of the link. The cold start is
+        not the loop's job either way -- the AGC seeds its gain from a direct
+        measurement -- so slow is cheap here.
 
     Raises
     ------
@@ -5154,10 +5693,10 @@ class MpskReceiver:
         EMA), the carrier loop's "<prefix>.car.e" / ".freq" / ".nco" /
         ".locked", the decided symbol's "<prefix>.sym.i" / ".sym.q", and the
         symbol-timing loop's "<prefix>.sync.e" / ".ctrl" / ".rate" / ".lock" /
-        ".locked" / ".mu" -- thirteen probes emitted once per recovered symbol
-        -- then the front end's AGC under "<prefix>.agc"
+        ".locked" / ".mu" / ".prop" / ".integ" -- fifteen probes emitted once
+        per recovered symbol -- then the front end's AGC under "<prefix>.agc"
         ("<prefix>.agc.gain_db" and "<prefix>.agc.level_db"; see
-        dp_agc_set_telemetry()). Fifteen probes total, all thinned by decim.
+        dp_agc_set_telemetry()). Seventeen probes total, all thinned by decim.
         Passing NULL detaches everything.
 
         Instrumenting it matters because it is FIRST in the chain, and a level
@@ -5175,8 +5714,17 @@ class MpskReceiver:
         that possible.
 
         With agc = 0 at construction there is no AGC to attach and the two
-        probes are simply absent (fourteen, not sixteen); this still returns
-        DP_OK.
+        probes are simply absent; this still returns DP_OK. With bn_carrier 0
+        the carrier loop is off and has no frequency to report, so ".car.freq"
+        and ".car.nco" are absent; ".car.e" and ".car.locked" still measure the
+        symbols' phase.
+
+        The other records' `n` is the input sample whose push brought the
+        symbol out, whatever blocks the input came in, on either face: they are
+        on the enable "<prefix>.symbol", numbered from the attach, and from a
+        reset or a restored state on. It is when the symbol was observed:
+        behind a decimation by D that is up to D - 1 inputs after the timing
+        NCO strobed, and the front end's group delay after the symbol's center.
 
         Setup path, never hot; the context is borrowed and must outlive the
         attachment (SPSC rules in dp_tlm/dp_tlm_core.h).
@@ -5199,27 +5747,29 @@ class MpskReceiver:
 
         Warnings
         --------
-        The two AGC probes are NOT at the symbol rate the other thirteen are.
+        The two AGC probes are NOT at the symbol rate the other fifteen are.
         That AGC sits pre-terminal in the cascade (RateConverter's tap, ahead
         of the stage the timing loop steers) and emits once per gain-update
         event, i.e. every DP_AGC_DECIM_DEFAULT samples of that fixed-rate
         stream -- so it reports on a grid that depends on the planned cascade,
         not on recovered symbols, and a run yields a different number of AGC
         records than carrier records. Compare the two by TIME, never by record
-        index. This is deliberate: the AGC's bandwidth is quoted in the
-        pre-terminal stream's units precisely so it is not coupled to the loop
-        that is stretching the symbol grid (see dp_RateConverter_enable_agc()).
+        index. Their time is the block's index (dp_tlm_set_now()), not the gain
+        update's own sample: that stream has no enable yet. The cadence is
+        deliberate: the AGC's bandwidth is quoted in the pre-terminal stream's
+        units precisely so it is not coupled to the loop that is stretching the
+        symbol grid (see dp_RateConverter_enable_agc()).
 
         Examples
         --------
         >>> import numpy as np
         >>> from doppler.track import MpskReceiver
         >>> from doppler.telemetry import Telemetry
-        >>> tlm = Telemetry(1 << 14)   # 15 probes x ~512 syms + headroom
+        >>> tlm = Telemetry(1 << 14)   # 17 probes x ~512 syms + headroom
         >>> rx = MpskReceiver(m=4, sps=4, m_out=2)
         >>> rx.set_telemetry(tlm, "rx")
         >>> len(tlm.probe_names)
-        15
+        17
         >>> rng = np.random.default_rng(7)
         >>> syms = (1 - 2 * rng.integers(0, 2, 512)).astype(np.complex64)
         >>> x = np.repeat(syms, 4)
@@ -5725,7 +6275,7 @@ class BpskReceiver:
     bn_carrier : float, default 0.01
         Carrier loop noise bandwidth, normalised to the SYMBOL rate. A design
         axis, and the one the acquisition bound `bn_carrier / m` is stated
-        against.
+        against. 0 turns the loop off.
     bn_timing : float, default 0.01
         Symbol-timing loop noise bandwidth, normalised to the symbol rate. A
         design axis.
@@ -5781,10 +6331,10 @@ class BpskReceiver:
         EMA), the carrier loop's "<prefix>.car.e" / ".freq" / ".nco" /
         ".locked", the decided symbol's "<prefix>.sym.i" / ".sym.q", and the
         symbol-timing loop's "<prefix>.sync.e" / ".ctrl" / ".rate" / ".lock" /
-        ".locked" / ".mu" -- thirteen probes emitted once per recovered symbol
-        -- then the front end's AGC under "<prefix>.agc"
+        ".locked" / ".mu" / ".prop" / ".integ" -- fifteen probes emitted once
+        per recovered symbol -- then the front end's AGC under "<prefix>.agc"
         ("<prefix>.agc.gain_db" and "<prefix>.agc.level_db"; see
-        dp_agc_set_telemetry()). Fifteen probes total, all thinned by decim.
+        dp_agc_set_telemetry()). Seventeen probes total, all thinned by decim.
         Passing NULL detaches everything.
 
         Instrumenting it matters because it is FIRST in the chain, and a level
@@ -5802,8 +6352,17 @@ class BpskReceiver:
         that possible.
 
         With agc = 0 at construction there is no AGC to attach and the two
-        probes are simply absent (fourteen, not sixteen); this still returns
-        DP_OK.
+        probes are simply absent; this still returns DP_OK. With bn_carrier 0
+        the carrier loop is off and has no frequency to report, so ".car.freq"
+        and ".car.nco" are absent; ".car.e" and ".car.locked" still measure the
+        symbols' phase.
+
+        The other records' `n` is the input sample whose push brought the
+        symbol out, whatever blocks the input came in, on either face: they are
+        on the enable "<prefix>.symbol", numbered from the attach, and from a
+        reset or a restored state on. It is when the symbol was observed:
+        behind a decimation by D that is up to D - 1 inputs after the timing
+        NCO strobed, and the front end's group delay after the symbol's center.
 
         Setup path, never hot; the context is borrowed and must outlive the
         attachment (SPSC rules in dp_tlm/dp_tlm_core.h).
@@ -5826,27 +6385,29 @@ class BpskReceiver:
 
         Warnings
         --------
-        The two AGC probes are NOT at the symbol rate the other thirteen are.
+        The two AGC probes are NOT at the symbol rate the other fifteen are.
         That AGC sits pre-terminal in the cascade (RateConverter's tap, ahead
         of the stage the timing loop steers) and emits once per gain-update
         event, i.e. every DP_AGC_DECIM_DEFAULT samples of that fixed-rate
         stream -- so it reports on a grid that depends on the planned cascade,
         not on recovered symbols, and a run yields a different number of AGC
         records than carrier records. Compare the two by TIME, never by record
-        index. This is deliberate: the AGC's bandwidth is quoted in the
-        pre-terminal stream's units precisely so it is not coupled to the loop
-        that is stretching the symbol grid (see dp_RateConverter_enable_agc()).
+        index. Their time is the block's index (dp_tlm_set_now()), not the gain
+        update's own sample: that stream has no enable yet. The cadence is
+        deliberate: the AGC's bandwidth is quoted in the pre-terminal stream's
+        units precisely so it is not coupled to the loop that is stretching the
+        symbol grid (see dp_RateConverter_enable_agc()).
 
         Examples
         --------
         >>> import numpy as np
         >>> from doppler.track import MpskReceiver
         >>> from doppler.telemetry import Telemetry
-        >>> tlm = Telemetry(1 << 14)   # 15 probes x ~512 syms + headroom
+        >>> tlm = Telemetry(1 << 14)   # 17 probes x ~512 syms + headroom
         >>> rx = MpskReceiver(m=4, sps=4, m_out=2)
         >>> rx.set_telemetry(tlm, "rx")
         >>> len(tlm.probe_names)
-        15
+        17
         >>> rng = np.random.default_rng(7)
         >>> syms = (1 - 2 * rng.integers(0, 2, 512)).astype(np.complex64)
         >>> x = np.repeat(syms, 4)
@@ -6360,7 +6921,14 @@ class MpskReceiverR:
         As dp_mpsk_receiver_create().
     bn_carrier : float, default 0.01
         As dp_mpsk_receiver_create(). Still normalised to the SYMBOL rate: the
-        halfband moves the LO's clock, not the loop's units.
+        halfband moves the LO's clock, not the loop's units. **With 0 the phase
+        differs from the complex face's.** A carrier at `init_norm_freq` that
+        starts at phase 0 comes out turned by the constant
+        `-2*pi*D*(init_norm_freq - 0.25)` radians, `D` the input halfband's
+        delay, 18 samples (dp_hbdecim_r2c_get_group_delay()), held from 0.1 to
+        0.4. So `locked` is 0 at most carriers although the carrier is removed.
+        To run without the loop, prefer dp_mpsk_receiver_create() on complex
+        input.
     zeta : float, default 0.0
         As dp_mpsk_receiver_create(); 0 derives.
     bn_timing : float, default 0.01
@@ -6409,15 +6977,16 @@ class MpskReceiverR:
         **0 (the default) derives it** as 0.05. The one AGC's noise bandwidth
         as a fraction of the SLOWEST loop it feeds -- min(bn_carrier,
         bn_timing), not the carrier's alone, since the AGC feeds the timing
-        loop directly. Must be in (0, 1) and construction refuses otherwise,
-        because an AGC at or above the bandwidth of a loop it feeds corrects
-        the excursions that loop is itself producing and the two integrate
-        against each other; the signal LEVEL is a slow property of the channel,
-        not a disturbance to reject at loop speed. Exposed rather than fixed
-        because the right separation depends on how fast the channel's level
-        moves against how fast its phase and timing do, which is a property of
-        the link. The cold start is not the loop's job either way -- the AGC
-        seeds its gain from a direct measurement -- so slow is cheap here.
+        loop directly. A loop that is off (a bandwidth of 0) is left out. Must
+        be in (0, 1) and construction refuses otherwise, because an AGC at or
+        above the bandwidth of a loop it feeds corrects the excursions that
+        loop is itself producing and the two integrate against each other; the
+        signal LEVEL is a slow property of the channel, not a disturbance to
+        reject at loop speed. Exposed rather than fixed because the right
+        separation depends on how fast the channel's level moves against how
+        fast its phase and timing do, which is a property of the link. The cold
+        start is not the loop's job either way -- the AGC seeds its gain from a
+        direct measurement -- so slow is cheap here.
 
     Raises
     ------
@@ -6466,10 +7035,10 @@ class MpskReceiverR:
         EMA), the carrier loop's "<prefix>.car.e" / ".freq" / ".nco" /
         ".locked", the decided symbol's "<prefix>.sym.i" / ".sym.q", and the
         symbol-timing loop's "<prefix>.sync.e" / ".ctrl" / ".rate" / ".lock" /
-        ".locked" / ".mu" -- thirteen probes emitted once per recovered symbol
-        -- then the front end's AGC under "<prefix>.agc"
+        ".locked" / ".mu" / ".prop" / ".integ" -- fifteen probes emitted once
+        per recovered symbol -- then the front end's AGC under "<prefix>.agc"
         ("<prefix>.agc.gain_db" and "<prefix>.agc.level_db"; see
-        dp_agc_set_telemetry()). Fifteen probes total, all thinned by decim.
+        dp_agc_set_telemetry()). Seventeen probes total, all thinned by decim.
         Passing NULL detaches everything.
 
         Instrumenting it matters because it is FIRST in the chain, and a level
@@ -6487,8 +7056,17 @@ class MpskReceiverR:
         that possible.
 
         With agc = 0 at construction there is no AGC to attach and the two
-        probes are simply absent (fourteen, not sixteen); this still returns
-        DP_OK.
+        probes are simply absent; this still returns DP_OK. With bn_carrier 0
+        the carrier loop is off and has no frequency to report, so ".car.freq"
+        and ".car.nco" are absent; ".car.e" and ".car.locked" still measure the
+        symbols' phase.
+
+        The other records' `n` is the input sample whose push brought the
+        symbol out, whatever blocks the input came in, on either face: they are
+        on the enable "<prefix>.symbol", numbered from the attach, and from a
+        reset or a restored state on. It is when the symbol was observed:
+        behind a decimation by D that is up to D - 1 inputs after the timing
+        NCO strobed, and the front end's group delay after the symbol's center.
 
         Setup path, never hot; the context is borrowed and must outlive the
         attachment (SPSC rules in dp_tlm/dp_tlm_core.h).
@@ -6511,27 +7089,29 @@ class MpskReceiverR:
 
         Warnings
         --------
-        The two AGC probes are NOT at the symbol rate the other thirteen are.
+        The two AGC probes are NOT at the symbol rate the other fifteen are.
         That AGC sits pre-terminal in the cascade (RateConverter's tap, ahead
         of the stage the timing loop steers) and emits once per gain-update
         event, i.e. every DP_AGC_DECIM_DEFAULT samples of that fixed-rate
         stream -- so it reports on a grid that depends on the planned cascade,
         not on recovered symbols, and a run yields a different number of AGC
         records than carrier records. Compare the two by TIME, never by record
-        index. This is deliberate: the AGC's bandwidth is quoted in the
-        pre-terminal stream's units precisely so it is not coupled to the loop
-        that is stretching the symbol grid (see dp_RateConverter_enable_agc()).
+        index. Their time is the block's index (dp_tlm_set_now()), not the gain
+        update's own sample: that stream has no enable yet. The cadence is
+        deliberate: the AGC's bandwidth is quoted in the pre-terminal stream's
+        units precisely so it is not coupled to the loop that is stretching the
+        symbol grid (see dp_RateConverter_enable_agc()).
 
         Examples
         --------
         >>> import numpy as np
         >>> from doppler.track import MpskReceiver
         >>> from doppler.telemetry import Telemetry
-        >>> tlm = Telemetry(1 << 14)   # 15 probes x ~512 syms + headroom
+        >>> tlm = Telemetry(1 << 14)   # 17 probes x ~512 syms + headroom
         >>> rx = MpskReceiver(m=4, sps=4, m_out=2)
         >>> rx.set_telemetry(tlm, "rx")
         >>> len(tlm.probe_names)
-        15
+        17
         >>> rng = np.random.default_rng(7)
         >>> syms = (1 - 2 * rng.integers(0, 2, 512)).astype(np.complex64)
         >>> x = np.repeat(syms, 4)

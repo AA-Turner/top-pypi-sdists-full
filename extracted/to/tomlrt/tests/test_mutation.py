@@ -26,12 +26,8 @@ else:
 # A value with no TOML representation, for rejection tests.
 _OPAQUE: Any = object()
 
-
-class _UnserializableInt(int):
-    @override
-    def __str__(self) -> str:
-        msg = "conversion failed"
-        raise ValueError(msg)
+# Accepted as a TOML integer, but too long for Python to write out.
+_UNPRINTABLE_INT = 10**5000
 
 
 # ---------------------------------------------------------------------------
@@ -66,11 +62,11 @@ class _UnserializableInt(int):
 def test_failed_inline_conversion_keeps_structural_binding(
     source: str, shape: str
 ) -> None:
-    bad = _UnserializableInt(2)
+    bad = _UNPRINTABLE_INT
     value = {"scalar": bad, "array": [bad], "table": {"x": bad}}[shape]
     doc = tomlrt.loads(source)
     held = doc["target"]
-    with pytest.raises(ValueError, match="conversion failed"):
+    with pytest.raises(ValueError, match="integer string conversion"):
         doc["target"] = value
     assert doc["target"] is held
     assert tomlrt.dumps(doc) == source
@@ -78,8 +74,8 @@ def test_failed_inline_conversion_keeps_structural_binding(
 
 def test_failed_extend_does_not_make_the_receiver_a_stored_ancestor() -> None:
     target, held = Array(), Array()
-    with pytest.raises(ValueError, match="conversion failed"):
-        target.extend([held, _UnserializableInt(2)])
+    with pytest.raises(ValueError, match="integer string conversion"):
+        target.extend([held, _UNPRINTABLE_INT])
     held.append(target)
     assert held.array(0) is target
     target.append(7)
@@ -239,10 +235,8 @@ def test_overwrite_non_last_key_with_section_keeps_following_kvs() -> None:
     """Replacing a non-last key with a section must place the new header
     *after* the table's remaining direct KVs, not at the old key's slot.
 
-    Regression: ``reposition_install`` always repositioned a
-    header-bearing replacement to the overwritten key's old position. If
-    that key was not last, the new ``[a]`` header landed ahead of the
-    sibling KVs (``b = 2``), which re-parse then attributed to ``a``.
+    At the old key's position the new ``[a]`` header would claim the
+    sibling KVs below it (``b = 2``) on a re-parse.
     """
     doc = tomlrt.loads("a = 1\nb = 2\n")
     doc["a"] = Table.section({"x": 1})
@@ -255,6 +249,30 @@ def test_overwrite_non_last_key_with_section_keeps_following_kvs() -> None:
         """)
     assert _reparses(out) == doc.to_dict()
     assert list(doc) == ["b", "a"]
+
+
+def test_overwrite_dotted_key_with_empty_aot_stays_dotted() -> None:
+    doc = tomlrt.loads("t.a = 1\nb = 2\n")
+    doc["t"]["a"] = AoT()
+    assert tomlrt.dumps(doc) == "t.a = []\nb = 2\n"
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [("  [b]\n  y = 1\n", "  [a.q]\n  y = 1\n"), ("# n\n[b]\n", "# n\n[a.q]\n")],
+    ids=["indented", "commented"],
+)
+def test_section_replaces_an_indented_header(source: str, expected: str) -> None:
+    doc = tomlrt.loads("  [a]\n")
+    doc["a"] = Table.section({"q": 1})
+    doc["a"]["q"] = tomlrt.loads(source)["b"]
+    assert tomlrt.dumps(doc) == expected
+
+
+def test_overwrite_section_keeps_absence_of_final_newline() -> None:
+    doc = tomlrt.loads("[a]\nx = 1\n[b]")
+    doc["a"] = Table.section({"y": 2})
+    assert tomlrt.dumps(doc) == "[a]\ny = 2\n[b]"
 
 
 def test_overwrite_non_last_key_with_aot_keeps_following_kvs() -> None:
@@ -1317,13 +1335,24 @@ def test_array_slice_normalizes_an_index_protocol_step_once() -> None:
 
         def __index__(self) -> int:
             self.calls += 1
-            return 1
+            return self.calls
 
     step = Step()
     doc = tomlrt.loads("xs = [1, 2, 3]\n")
     doc.array("xs")[slice(1, 2, step)] = [22, 33]
     assert tomlrt.dumps(doc) == "xs = [1, 22, 33, 3]\n"
     assert step.calls == 1
+    del doc.array("xs")[::step]
+    out = tomlrt.dumps(doc)
+    assert out == "xs = [22, 3]\n"
+    assert _reparses(out) == doc.to_dict()
+    assert step.calls == 2
+
+
+def test_array_slice_deletion_rejects_zero_step() -> None:
+    doc = tomlrt.loads("xs = [1, 2]\n")
+    with pytest.raises(ValueError, match="slice step cannot be zero"):
+        del doc.array("xs")[::0]
 
 
 def test_array_setitem_slice_matches_list_semantics() -> None:
@@ -2159,10 +2188,11 @@ def test_inline_prefix_removal_keeps_disjoint_survivor_runs() -> None:
     assert _reparses(expected) == doc.to_dict()
 
 
-def test_array_delete_strided_slice_keeps_every_seam_comment() -> None:
+@pytest.mark.parametrize("selection", [slice(1, None, 2), slice(-2, None, -2)])
+def test_array_delete_strided_slice_keeps_every_seam_comment(selection: slice) -> None:
     """Two interior seams in one removal: each survivor keeps its own block."""
     doc = tomlrt.loads(_SEAM_ARRAY)
-    del doc.array("arr")[1::2]
+    del doc.array("arr")[selection]
     out = tomlrt.dumps(doc)
     assert out == td("""
         arr = [
@@ -2925,7 +2955,8 @@ def test_aot_bulk_removal_preserves_held_entry_header_spacing() -> None:
         """)
 
 
-def test_aot_delitem_slice_with_step() -> None:
+@pytest.mark.parametrize("selection", [slice(None, None, 2), slice(-2, None, -2)])
+def test_aot_delitem_slice_with_step(selection: slice) -> None:
     doc = tomlrt.loads(
         td("""
             [[p]]
@@ -2939,7 +2970,7 @@ def test_aot_delitem_slice_with_step() -> None:
             """),
     )
     aot = doc.aot("p")
-    del aot[::2]
+    del aot[selection]
     out = tomlrt.dumps(doc)
     assert out == td("""
         [[p]]
@@ -3043,7 +3074,7 @@ def test_aot_setitem_negative_index() -> None:
     assert _reparses(rendered)["pkg"][-1] == {"replaced": True}
 
 
-def test_aot_extended_slice_captures_source_bodies() -> None:
+def test_aot_extended_slice_reorders_live_entries() -> None:
     src = td("""
         # first above
         [[items]] # first
@@ -3060,15 +3091,19 @@ def test_aot_extended_slice_captures_source_bodies() -> None:
     items[::-1] = items
     first["held"] = True
     second["held"] = False
+    assert items[0] is second
+    assert items[1] is first
     out = tomlrt.dumps(doc)
     assert out == td("""
         # second above
         [[items]] # second
         x = 0x02 # two
+        held = false
 
         # first above
         [[items]] # first
         x = 0x01 # one
+        held = true
         """)
     assert _reparses(out) == doc.to_dict()
 
@@ -3663,7 +3698,7 @@ def test_aot_integer_captures_section_factory_inputs() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
-def test_aot_integer_copies_parent_and_displaced_child() -> None:
+def test_aot_integer_can_nest_the_entry_it_replaces() -> None:
     doc = tomlrt.loads(
         td("""
         [[items]]
@@ -3674,9 +3709,10 @@ def test_aot_integer_copies_parent_and_displaced_child() -> None:
         """)
     )
     items = doc.aot("items")
-    child = items[0].table("child")
-    items[0] = {"nested": items[0], "kept": child}
+    entry, child = items[0], items[0].table("child")
+    items[0] = {"nested": entry, "kept": child}
     child["y"] = 9
+    assert items[0].table("nested") is entry
     out = tomlrt.dumps(doc)
     assert out == td("""
         [[items]]
@@ -3685,7 +3721,7 @@ def test_aot_integer_copies_parent_and_displaced_child() -> None:
         x = 0x01 # one
 
         [items.nested.child]
-        y = 0x02 # two
+        y = 9 # two
 
         [items.kept]
         y = 0x02 # two
@@ -3766,7 +3802,191 @@ def test_aot_integer_capture_keeps_owned_inline_values() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
-def test_aot_extended_slice_captures_nested_entry_blocks() -> None:
+def test_aot_slice_reordering_moves_each_comment_once() -> None:
+    doc = tomlrt.loads(
+        td("""
+        # about a
+        [[items]] # a
+        n = 1
+
+        [[items]]
+        n = 2
+
+        [[items]]
+        n = 3""")
+    )
+    items = doc.aot("items")
+    a, b, c = items
+    items[:] = [c, b, a]
+    assert [x is y for x, y in zip(items, (c, b, a), strict=True)] == [True] * 3
+    assert tomlrt.dumps(doc) == td("""
+        [[items]]
+        n = 3
+
+        [[items]]
+        n = 2
+
+        # about a
+        [[items]] # a
+        n = 1
+        """)
+    items[:] = [entry for entry in items if entry is not c]
+    assert items[0] is b
+    assert items[1] is a
+    assert tomlrt.dumps(doc) == td("""
+        [[items]]
+        n = 2
+
+        # about a
+        [[items]] # a
+        n = 1
+        """)
+
+
+def test_aot_slice_that_prepends_leaves_comments_with_the_entry_they_describe() -> None:
+    doc = tomlrt.loads(
+        td("""
+        v = 1
+
+        # about a
+          [['items']] # a
+          n = 1
+        """)
+    )
+    items = doc.aot("items")
+    a = items[0]
+    items[:] = [{"n": 0}, *items]
+    assert items[1] is a
+    assert tomlrt.dumps(doc) == td("""
+        v = 1
+
+          [['items']]
+          n = 0
+
+        # about a
+          [['items']] # a
+          n = 1
+        """)
+
+
+def test_aot_slice_moves_a_header_that_ends_the_file() -> None:
+    src = td("""
+        [[items]]
+        n = 1
+
+        [[items]] # last
+        """)
+    doc = tomlrt.loads(src.removesuffix("\n"))
+    items = doc.aot("items")
+    items[::-1] = items
+    assert tomlrt.dumps(doc) == td("""
+        [[items]] # last
+
+        [[items]]
+        n = 1
+        """)
+
+
+def test_emptied_table_keeps_the_comments_of_its_last_key() -> None:
+    doc = tomlrt.loads(
+        td("""
+        # about
+        [a.b] # c
+        k = 1
+
+        [[rows]]
+        v = 1
+        """)
+    )
+    del doc["a"]["b"]
+    doc["a"]["sub"] = Table.section({"x": 1})
+    del doc["a"]["sub"]
+    assert tomlrt.dumps(doc) == td("""
+        # about
+        [a] # c
+
+        [[rows]]
+        v = 1
+        """)
+    doc.aot("rows").append(doc.pop("a"))
+    assert tomlrt.dumps(doc) == td("""
+        [[rows]]
+        v = 1
+
+        # about
+        [[rows]] # c
+        """)
+
+
+def test_aot_repeated_body_takes_the_replaced_comments_once() -> None:
+    doc = tomlrt.loads(
+        td("""
+        # old
+        [[items]] # eol
+        n = 1
+        """)
+    )
+    entry = Table.section({"n": 2})
+    doc.aot("items")[0:1] = [entry, entry]
+    assert tomlrt.dumps(doc) == td("""
+        # old
+        [[items]] # eol
+        n = 2
+
+        [[items]]
+        n = 2
+        """)
+
+
+def test_aot_entry_copied_from_its_own_document_matches_its_siblings() -> None:
+    doc = tomlrt.loads(
+        td("""
+        v = 1
+
+          [[items]]
+            n = 1
+        """)
+    )
+    doc.aot("items").append(doc)
+    assert tomlrt.dumps(doc) == td("""
+        v = 1
+
+          [[items]]
+            n = 1
+
+          [[items]]
+        v = 1
+
+          [[items.items]]
+            n = 1
+        """)
+
+
+def test_failed_aot_slice_leaves_every_entry_attached() -> None:
+    doc = tomlrt.loads(
+        td("""
+        [[items]]
+        n = 1
+
+        [[items]]
+        n = 2
+        """)
+    )
+    items = doc.aot("items")
+    with pytest.raises(ValueError, match="integer string conversion"):
+        items[:] = [{"n": _UNPRINTABLE_INT}, {"n": 3}]
+    items[1]["n"] = 4
+    out = tomlrt.dumps(doc)
+    assert out == td("""
+        [[items]]
+
+        [[items]]
+        n = 4
+        """)
+    assert _reparses(out) == doc.to_dict()
+
+
+def test_aot_extended_slice_reorders_nested_entry_blocks() -> None:
     doc = tomlrt.loads(
         td("""
         [[items]] # first
@@ -3783,9 +4003,9 @@ def test_aot_extended_slice_captures_nested_entry_blocks() -> None:
         """)
     )
     items = doc.aot("items")
-    displaced = items[0].aot("sub")
+    nested = items[0].aot("sub")
     items[::-1] = items
-    displaced[0]["n"] = 99
+    nested[0]["n"] = 99
     out = tomlrt.dumps(doc)
     assert out == td("""
         [[items]] # second
@@ -3798,7 +4018,7 @@ def test_aot_extended_slice_captures_nested_entry_blocks() -> None:
         x = 0x01
 
         [[items.sub]]
-        n = 0x11 # one
+        n = 99 # one
         """)
     assert _reparses(out) == doc.to_dict()
 
@@ -7634,18 +7854,12 @@ def test_overwrite_scalar_anchors_past_forward_declared_nested_predecessor() -> 
     assert _reparses(out) == doc.to_dict()
 
 
-def test_overwrite_scalar_survives_reinstall_demoting_its_own_header() -> None:
-    """Overwriting the sole direct KV of a *synthetic* header with a
-    section-style value must not lose that value when the reinstall
-    itself empties and demotes the header the overwrite was anchored to.
+def test_overwrite_key_of_a_header_dropped_with_it() -> None:
+    """A section replacing the only key of a synthetic header takes its place.
 
-    ``t["k66"] = True`` on an implicit table synthesises a `[t]` header
-    to host it (its only body content). Overwriting `k66` with a section
-    deletes that KV, leaving `[t]` empty; the reinstall's clone install
-    then demotes that now-empty synthetic header as a matter of course.
-    ``reposition_install`` must detect that its saved anchor was
-    unlinked by this and leave the freshly-installed content where the
-    reinstall placed it, rather than anchoring it to a dead slot.
+    ``albums["k66"] = True`` creates an ``[albums]`` header to hold the key.
+    Nothing needs that header once ``k66`` is a section, so it goes, though
+    it was the line that the new section was placed after.
     """
     doc = tomlrt.loads(
         td("""
@@ -7672,15 +7886,15 @@ def test_overwrite_scalar_survives_reinstall_demoting_its_own_header() -> None:
     albums["k66"] = foreign["people"][1]
     out = tomlrt.dumps(doc)
     assert out == td("""
+        [albums.k66]
+        first_name = "Bob"
+        last_name = "Seger"
+
         [[albums.songs]]
         new = ""
 
         [[albums.songs]]
         name = "Glory Days"
-
-        [albums.k66]
-        first_name = "Bob"
-        last_name = "Seger"
         """)
     assert _reparses(out) == doc.to_dict()
 
@@ -7735,18 +7949,8 @@ def test_clone_section_from_no_final_newline_source_gets_separator() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
-def test_overwrite_with_no_final_newline_clone_moved_to_anchor_gets_separator() -> None:
-    """As above, but the overwrite's position-preserving move (not the
-    initial clone-install) is what relocates the no-final-newline
-    content away from the document's tail.
-
-    Overwriting `a.b.c` (the doc's very first binding) with a clone
-    from a no-final-newline source installs the clone at whatever
-    position is natural for a fresh key first, then
-    ``reposition_install`` moves it back to `a.b.c`'s original anchor
-    (doc head here) to preserve its physical position — that move must
-    also ensure a trailing newline if something now follows.
-    """
+def test_overwrite_first_key_with_no_final_newline_clone_gets_separator() -> None:
+    """A copied line that ended its file needs a newline when others follow it."""
     doc = tomlrt.loads('[a.b.c]\n[a."b.c"]\n')
     other = tomlrt.loads("[table]")
     doc["a"]["b"]["c"] = other["table"]
@@ -7759,8 +7963,8 @@ def test_overwrite_with_mixed_implicit_source_preserves_scope() -> None:
     """Overwriting an existing key with an implicit source that has both
     direct KVs and structural children must not crash.
 
-    Dotted KVs stay in the destination's body and the copied structural
-    children follow them without capturing any existing sibling keys.
+    Dotted KVs take the old key's place, and the copied structural
+    children follow the body without capturing any existing sibling keys.
     """
     doc = tomlrt.loads(
         td("""
@@ -7783,9 +7987,9 @@ def test_overwrite_with_mixed_implicit_source_preserves_scope() -> None:
     out = tomlrt.dumps(doc)
     assert out == td("""
         [name]
-        last = "Preston-Werner"
         first.name = "pug"
         first.k56 = 1
+        last = "Preston-Werner"
 
         [name.first.k20.personal]
         email = "a@b.com"
@@ -13125,17 +13329,7 @@ def test_dotted_kv_chain_ref_files_before_unrelated_descendant_header() -> None:
 
 
 def test_dotted_kv_chain_body_tail_propagation_ignores_unrelated_root_content() -> None:
-    """``install_dotted_kv_slot``'s ancestor-chain loop advanced each
-    ancestor's ``_body_tail`` only when it matched the *host*-level
-    anchor computed once at the top of the function. For an
-    intermediate ancestor whose own body_tail already diverged from
-    host's (e.g. host is the document root and some unrelated sibling
-    key's content is root's own latest, while this ancestor tracks only
-    its own subtree's latest), that condition never matched, so the
-    ancestor's ``_body_tail`` went stale after the very first KV filed
-    under it. A later structural overwrite of that ancestor's key,
-    which reads ``_body_tail`` to find its anchor, then silently
-    dropped the replacement content instead of installing it."""
+    """Unrelated root keys do not misplace a dotted table's replacement."""
     doc = tomlrt.loads(
         td("""
         physical.color = "orange"
@@ -13253,7 +13447,7 @@ def test_sort_mixed_headerless_keys_keeps_all_leaves_before_headers() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
-def test_reposition_install_leaf_kv_with_no_preceding_header_is_left_unmoved() -> None:
+def test_overwrite_root_key_with_dotted_keys_and_section() -> None:
     """Dotted keys replacing a root key stay above every header."""
     doc = tomlrt.loads(
         td("""
@@ -13267,8 +13461,8 @@ def test_reposition_install_leaf_kv_with_no_preceding_header_is_left_unmoved() -
     doc["top"] = doc["a"]
     out = tomlrt.dumps(doc)
     assert out == td("""
-        a.x = 1
         top.x = 1
+        a.x = 1
 
         [top.sub]
         y = 2
@@ -13280,7 +13474,7 @@ def test_reposition_install_leaf_kv_with_no_preceding_header_is_left_unmoved() -
 
 
 def test_adopt_private_implicit_splices_before_head_when_host_body_empty() -> None:
-    """``adopt_private_implicit`` anchors a headerless orphan's rebased
+    """Adoption anchors a headerless orphan's rebased
     dotted content at its host's own direct-KV extent — but when the
     host (here the document root) has no direct KVs of its own yet
     (only section headers), that anchor is ``None`` even though the
@@ -13375,8 +13569,8 @@ def test_implicit_clone_keeps_its_aot_block_with_its_body() -> None:
     doc["x"] = doc["a"]
     out = tomlrt.dumps(doc)
     assert out == td("""
-        a.p = 2
         x.p = 2
+        a.p = 2
 
         [[x.q]]
         r = 3
@@ -13471,7 +13665,7 @@ def test_factory_replacement_preserves_borrowed_parent(*, sibling: bool) -> None
     assert tomlrt.dumps(dest_doc) == ""
 
 
-def test_mixed_factory_replacement_does_not_move_a_foreign_section() -> None:
+def test_mixed_factory_replacement_stays_above_a_foreign_section() -> None:
     source = tomlrt.loads("dotted.x = 2\n")
     section = Table.section({"x": 1})
     factory = Table.section({"section": section, "dotted": source.table("dotted")})
@@ -13490,11 +13684,11 @@ def test_mixed_factory_replacement_does_not_move_a_foreign_section() -> None:
     expected = td("""
         target.dotted.x = 2
 
-        [keep]
-        y = 3
-
         [target.section]
         x = 1
+
+        [keep]
+        y = 3
         """)
     assert tomlrt.dumps(doc) == expected
     assert _reparses(expected) == doc.to_dict()
@@ -13505,11 +13699,11 @@ def test_mixed_factory_replacement_does_not_move_a_foreign_section() -> None:
     expected = td("""
         target.dotted.x = 2
 
-        [keep]
-        y = 5
-
         [target.section]
         x = 4
+
+        [keep]
+        y = 5
         """)
     assert tomlrt.dumps(doc) == expected
     assert _reparses(expected) == doc.to_dict()

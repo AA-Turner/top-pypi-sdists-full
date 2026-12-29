@@ -8,6 +8,7 @@ import json
 import re
 import time
 from dataclasses import dataclass, field, replace
+from functools import partial
 
 from probe.sdk import secret_gate
 
@@ -25,9 +26,10 @@ from ..content_gate import (
     SNAPSHOT_SCAN_BUDGET_SEC,
     _budget_seconds,
 )
+from ..scanners.python_tokens import PythonFile
 from ..scanners.source_code import WITHHELD_LINES_MAX, _ScanOutOfTime, credential_rules
 from .patch import PatchSection
-from .repository import RepositoryReader
+from .repository import GitUnreadable, RepositoryReader
 
 #: The diff's own layers around a file: gzip, then the patch.
 _DIFF_DEPTH = 2
@@ -35,6 +37,7 @@ _DIFF_DEPTH = 2
 _OVER_POLICY_SIZE = "the code changes exceed the inspection size limit"
 #: Bytes no text has, in any language. Compressed data has one in every 11 bytes or so, and a tar's headers are full of them.
 _CONTROL_BYTE = re.compile(rb"[\0-\x08\x0b\x0e-\x1a]")
+_LONE_CR = re.compile(rb"\r(?!\n)")
 _HUNK = re.compile(rb"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@$")
 
 
@@ -44,10 +47,14 @@ class _View:
 
     text: bytearray
     numbers: list[int]
+    #: The view's own lines (1-based) that the change removes.
+    removed: set[int] = field(default_factory=set)
 
-    def add(self, line: bytes, number: int) -> None:
+    def add(self, line: bytes, number: int, *, is_removed: bool = False) -> None:
         self.text += line + b"\n"
         self.numbers.append(number)
+        if is_removed:
+            self.removed.add(len(self.numbers))
 
 
 @dataclass
@@ -56,6 +63,8 @@ class _Hits:
 
     rules: set[str] = field(default_factory=set)
     lines: set[int] = field(default_factory=set)
+    #: One is, or may be, in what the change removes.
+    is_in_removed: bool = False
     #: An archive's: the files inside it.
     members: HeldMembers = HeldMembers()
 
@@ -88,7 +97,7 @@ class PatchScanner:
             if started >= deadline:
                 raise _ScanOutOfTime
             is_read_whole = section.is_binary or self._is_archive_as_text(section)
-            hits = (self._scan_versions if is_read_whole else _scan_lines)(section, name, deadline)
+            hits = (self._scan_versions if is_read_whole else self._scan_lines)(section, name, deadline)
         except _ScanOutOfTime:
             return HeldFile(shown, HoldCause.SCAN_TIME, seconds=time.monotonic() - started)
         if not hits.rules:
@@ -96,6 +105,7 @@ class PatchScanner:
         return HeldFile(
             shown, HoldCause.CONTENT, tuple(sorted(hits.rules)), tuple(sorted(hits.lines)[:WITHHELD_LINES_MAX]),
             is_unread=hits.rules <= {"inspection-failed", _UNREADABLE_ARCHIVE}, members=hits.members,
+            is_in_removed=hits.is_in_removed,
         )
 
     def _is_archive_as_text(self, section: PatchSection) -> bool:
@@ -124,10 +134,12 @@ class PatchScanner:
         inside named are the new version's; the old one's, with no lines, when only that holds a key."""
         hits = _Hits()
         for oid, raw in self._reader.read_blobs(section.change.file_oids).items():
-            found = set(credential_rules(raw, name, deadline=deadline))
+            is_new = oid == section.change.new_file_oid
+            found = set(credential_rules(raw, name, deadline=deadline, python=PythonFile(partial(bytes, raw))))
             if _is_cookie_jar(raw):
                 found.add(_COOKIE_JAR)
             hits.rules |= found
+            hits.is_in_removed |= bool(found) and not is_new
             kind = _get_archive_kind(raw[:4096])
             if kind is None:
                 continue
@@ -135,12 +147,46 @@ class PatchScanner:
             # What the raw bytes show already is read again only to say which file inside has it.
             scan = scan_archive(io.BytesIO(raw), kind, limits, should_read_plain=bool(found))
             hits.rules |= scan.rules
+            hits.is_in_removed |= (bool(scan.rules) or scan.is_over) and not is_new
             if scan.is_over and not hits.rules:
                 raise _ScanOutOfTime
-            is_new = oid == section.change.new_file_oid
             hits.lines |= set(scan.lines) if is_new else set()
             hits.members = _pick_members(hits.members, scan.members, is_new=is_new)
         return hits
+
+    def _scan_lines(self, section: PatchSection, name: str, deadline: float) -> _Hits:
+        hits = _Hits()
+        old, new = _build_views(section.data)
+        for view in (new,) if old.text == new.text else (new, old):
+            if not view.text:
+                continue
+            found, reach = set(), set()
+            oid = section.change.new_file_oid if view is new else section.change.old_file_oid
+            python = PythonFile(partial(self._read_version, oid, deadline), view.numbers)
+            rules = set(credential_rules(view.text, name, deadline=deadline, lines=found, reach=reach, python=python))
+            if view is new:
+                hits.lines |= {view.numbers[at - 1] for at in found if at <= len(view.numbers)}
+            unplaced = rules & {"inspection-failed"}
+            if name.lower().endswith(".ipynb"):
+                # A cell's code is JSON text (`KEY = \"...\"`), one string a line: read it as the source it is.
+                unplaced |= set(credential_rules(_decode_notebook_lines(view.text), name[:-6] + ".py", deadline=deadline))
+            if _is_cookie_jar(view.text):
+                unplaced.add(_COOKIE_JAR)
+            hits.rules |= rules | unplaced
+            if view is old:
+                # A lone `\r` is a line to the scan and none to git: its lines are not these.
+                is_placed = not unplaced and (not rules or _LONE_CR.search(view.text) is None)
+                hits.is_in_removed = not is_placed or not reach.isdisjoint(view.removed)
+        return hits
+
+    def _read_version(self, oid: str | None, deadline: float) -> bytes | None:
+        """The whole file a view is a piece of; None when it cannot be read in time."""
+        if oid is None:
+            return None
+        try:
+            return self._reader.read_blobs([oid], timeout=deadline - time.monotonic())[oid]
+        except GitUnreadable:
+            return None
 
 
 def _pick_members(before: HeldMembers, found: HeldMembers, *, is_new: bool) -> HeldMembers:
@@ -148,24 +194,6 @@ def _pick_members(before: HeldMembers, found: HeldMembers, *, is_new: bool) -> H
         found = replace(found, named=tuple(replace(member, lines=()) for member in found.named))
     is_cut_short = before.is_cut_short or found.is_cut_short
     return replace(found if found.named else before, is_cut_short=is_cut_short)
-
-
-def _scan_lines(section: PatchSection, name: str, deadline: float) -> _Hits:
-    hits = _Hits()
-    old, new = _build_views(section.data)
-    for view in (new,) if old.text == new.text else (new, old):
-        if not view.text:
-            continue
-        found: set[int] = set()
-        hits.rules |= set(credential_rules(view.text, name, deadline=deadline, lines=found))
-        if view is new:
-            hits.lines |= {view.numbers[at - 1] for at in found if at <= len(view.numbers)}
-        if name.lower().endswith(".ipynb"):
-            # A cell's code is JSON text (`KEY = \"...\"`), one string a line: read it as the source it is.
-            hits.rules |= set(credential_rules(_decode_notebook_lines(view.text), name[:-6] + ".py", deadline=deadline))
-        if _is_cookie_jar(view.text):
-            hits.rules.add(_COOKIE_JAR)
-    return hits
 
 
 def _is_cookie_jar(text: bytes | bytearray) -> bool:
@@ -189,7 +217,7 @@ def _build_views(patch: bytes) -> tuple[_View, _View]:
             is_in_hunk = False
         elif line[:1] in (b" ", b"-", b"+"):
             if line[:1] != b"+":
-                old.add(line[1:], old_number)
+                old.add(line[1:], old_number, is_removed=line[:1] == b"-")
                 old_number += 1
             if line[:1] != b"-":
                 new.add(line[1:], new_number)

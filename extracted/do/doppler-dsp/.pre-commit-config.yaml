@@ -243,14 +243,14 @@ repos:
         pass_filenames: false
         types_or: [python]
 
-      # A function a correlator byte-equality test relies on is one compiled
+      # A function a byte-equality test relies on is one compiled
       # body, so no caller gets its own copy to vectorize (#3782).
       - id: one-body
-        name: equivalence-tested correlator functions are one body
+        name: functions with two callers held equal are one body
         entry: make -s lint-one-body
         language: system
         pass_filenames: false
-        files: (correlator_core\.c|check_one_body\.py)$
+        files: (native/src/.*_core\.c|check_one_body\.py)$
 
       # libm is ${DP_MATH_LIBRARY} in a link line, never a bare `m`: on
       # Windows `m` means m.lib, which does not exist (#1364).
@@ -325,6 +325,15 @@ repos:
         pass_filenames: false
         files: ^(changelog\.d/|scripts/changelog-assemble\.py$)
 
+      # An action pinned by a tag or a branch runs whatever that points at on
+      # the day; pinned by commit it runs what was reviewed (#4152).
+      - id: action-pins
+        name: every GitHub action is pinned by commit, with its version
+        entry: make -s lint-action-pins
+        language: system
+        pass_filenames: false
+        files: ^(\.github/|(.*/)?action\.ya?ml$|scripts/check_action_pins\.py$|Makefile$|standard\.mk$)
+
       # uv.lock's bytes depend on the uv that writes it, so uv is pinned once
       # in pyproject.toml and every installer reads that pin (doppler#1940).
       # No `files:` filter: an installer can appear in any tracked file.
@@ -380,12 +389,30 @@ repos:
         pass_filenames: false
         types_or: [c, markdown]
 
+      # A docs page reads on GitHub too (#4163): callouts in GitHub's form, and
+      # a link to the site on each page whose code is included.
+      - id: github-view
+        name: docs pages read on GitHub
+        entry: make -s lint-github-view
+        language: system
+        pass_filenames: false
+        types_or: [markdown]
+
       # A refusal reason has one shape, `const char **why`, and jm binds
       # exactly that one. Fires on any C change: a new refusal API can land
       # in any header.
       - id: why-param
         name: why parameter is const char **
         entry: make -s lint-why-param
+        language: system
+        pass_filenames: false
+        types_or: [c]
+
+      # doppler/doppler.h reaches every public header or the gate names why
+      # not, and an example with four or more includes takes it (#4136).
+      - id: umbrella
+        name: the umbrella header reaches every public header
+        entry: make -s lint-umbrella
         language: system
         pass_filenames: false
         types_or: [c]

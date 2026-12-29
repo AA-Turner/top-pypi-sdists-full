@@ -71,10 +71,11 @@ class RouteRedirectsClient:
         object_type: str,
         language: typing.Optional[str] = OMIT,
         object_id: typing.Optional[str] = OMIT,
+        to_url: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> CreateRouteRedirectResponseBody:
         """
-        Creates a path redirect within a knowledge base, mapping a source path to an article or collection.
+        Creates a path redirect within a knowledge base, mapping a source path to an article, collection, homepage, or external URL.
 
         **Rate limit:** 45 requests per minute
 
@@ -87,13 +88,16 @@ class RouteRedirectsClient:
             The path to redirect from.
 
         object_type : str
-            The type of the object to redirect to: "article", "collection", or "knowledgebase" for the knowledge base homepage.
+            The type of the object to redirect to: "article", "collection", "knowledgebase" for the knowledge base homepage, or "external_url" for an external URL.
 
         language : typing.Optional[str]
-            Language of the object to redirect to. If not specified, the default language of the knowledge base will be used.
+            Language of the object to redirect to. If not specified, the default language of the knowledge base will be used. Not supported when object_type is "external_url".
 
         object_id : typing.Optional[str]
-            The ID of the article or collection to redirect to. Omit when object_type is "knowledgebase".
+            The ID of the article or collection to redirect to. Omit when object_type is "knowledgebase" or "external_url".
+
+        to_url : typing.Optional[str]
+            The external http:// or https:// URL to redirect to. Required when object_type is "external_url"; omit otherwise.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -122,6 +126,7 @@ class RouteRedirectsClient:
             object_type=object_type,
             language=language,
             object_id=object_id,
+            to_url=to_url,
             request_options=request_options,
         )
         return _response.data
@@ -232,10 +237,11 @@ class AsyncRouteRedirectsClient:
         object_type: str,
         language: typing.Optional[str] = OMIT,
         object_id: typing.Optional[str] = OMIT,
+        to_url: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> CreateRouteRedirectResponseBody:
         """
-        Creates a path redirect within a knowledge base, mapping a source path to an article or collection.
+        Creates a path redirect within a knowledge base, mapping a source path to an article, collection, homepage, or external URL.
 
         **Rate limit:** 45 requests per minute
 
@@ -248,13 +254,16 @@ class AsyncRouteRedirectsClient:
             The path to redirect from.
 
         object_type : str
-            The type of the object to redirect to: "article", "collection", or "knowledgebase" for the knowledge base homepage.
+            The type of the object to redirect to: "article", "collection", "knowledgebase" for the knowledge base homepage, or "external_url" for an external URL.
 
         language : typing.Optional[str]
-            Language of the object to redirect to. If not specified, the default language of the knowledge base will be used.
+            Language of the object to redirect to. If not specified, the default language of the knowledge base will be used. Not supported when object_type is "external_url".
 
         object_id : typing.Optional[str]
-            The ID of the article or collection to redirect to. Omit when object_type is "knowledgebase".
+            The ID of the article or collection to redirect to. Omit when object_type is "knowledgebase" or "external_url".
+
+        to_url : typing.Optional[str]
+            The external http:// or https:// URL to redirect to. Required when object_type is "external_url"; omit otherwise.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -291,6 +300,7 @@ class AsyncRouteRedirectsClient:
             object_type=object_type,
             language=language,
             object_id=object_id,
+            to_url=to_url,
             request_options=request_options,
         )
         return _response.data

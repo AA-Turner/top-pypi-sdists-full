@@ -277,7 +277,17 @@ extern "C"
    *                        closes around the matched filter, so its dead time
    *                        is that filter's group delay — keep it a small
    *                        fraction of the symbol rate, as a real receiver
-   *                        does.
+   *                        does. **0 turns the loop off**, for a caller that
+   *                        removes the carrier ahead of this receiver: the LO
+   *                        stays where `init_norm_freq` or a `norm_freq`
+   *                        write put it. Timing, the AGC, `lock`, `locked`
+   *                        and `last_error` run as before. The input then has
+   *                        to arrive at the phase this loop would settle at,
+   *                        as CarrierNda leaves it: a point on the positive
+   *                        real axis, the others at multiples of `2*pi/M`.
+   *                        `lock` reads 1 there. QPSK with its points at 45
+   *                        degrees reads near -1 and `locked` stays 0: turn
+   *                        it by 45 first.
    * @param zeta           Damping factor for both loops. **0 (the default)
    *                        derives it** as `1/sqrt(2)`
    *                        (@ref DP_MPSK_RX_ZETA_DEFAULT) — a constant rather
@@ -342,7 +352,9 @@ extern "C"
    *                        pulse energy, not chosen.
    * @param bn_agc_ratio   That AGC's bandwidth as a fraction of the SLOWEST
    *                        loop it feeds, `min(bn_carrier, bn_timing)` — see
-   *                        @ref dp_mpsk_rx_agc_bn. Must be in (0, 1);
+   *                        @ref dp_mpsk_rx_agc_bn. A loop that is off (a
+   *                        bandwidth of 0) is left out; with both off the
+   *                        gain stays at 0 dB. Must be in (0, 1);
    *                        construction refuses 1 or above rather than
    *                        warning, because at 1 the AGC is exactly as fast
    *                        as a loop it feeds and past that it is faster,
@@ -407,7 +419,15 @@ extern "C"
    * @param rrc_span       As dp_mpsk_receiver_create().
    * @param bn_carrier     As dp_mpsk_receiver_create(). Still normalised to the
    *                        SYMBOL rate: the halfband moves the LO's clock, not
-   *                        the loop's units.
+   *                        the loop's units. **With 0 the phase differs from
+   *                        the complex face's.** A carrier at `init_norm_freq`
+   *                        that starts at phase 0 comes out turned by the
+   *                        constant `-2*pi*D*(init_norm_freq - 0.25)` radians,
+   *                        `D` the input halfband's delay, 18 samples
+   *                        (dp_hbdecim_r2c_get_group_delay()), held from 0.1
+   *                        to 0.4. So `locked` is 0 at most carriers although
+   *                        the carrier is removed. To run without the loop,
+   *                        prefer dp_mpsk_receiver_create() on complex input.
    * @param zeta           As dp_mpsk_receiver_create(); 0 derives.
    * @param bn_timing      As dp_mpsk_receiver_create().
    * @param lock_thresh    As dp_mpsk_receiver_create(); 0 derives.
@@ -515,7 +535,8 @@ extern "C"
    * @param rrc_span        RRC one-sided span in symbols (default 8; RRC
    *                         only).
    * @param bn_carrier      Carrier loop noise bandwidth, normalised to the
-   *                         symbol rate (default 0.01).
+   *                         symbol rate (default 0.01); 0 turns the loop off,
+   *                         as in dp_mpsk_receiver_create().
    * @param bn_timing       Symbol-timing loop noise bandwidth, normalised to
    *                         the symbol rate (default 0.01).
    * @param differential    bits(): differential (rotation-invariant) demap
@@ -921,7 +942,8 @@ extern "C"
    * from its own bandwidth and the shared damping. They add because the
    * loops are in cascade: the carrier discriminator reads the on-time
    * strobe, so the carrier settles after the timing has. At the default
-   * damping that is `2.59 / bn_timing + 2.59 / bn_carrier` symbols.
+   * damping that is `2.59 / bn_timing + 2.59 / bn_carrier` symbols. A carrier
+   * loop that is off has nothing to settle and adds nothing.
    *
    * A design figure, known at construction, where
    * dp_mpsk_receiver_get_lock_time() is an observation: `locked` declares
@@ -938,8 +960,8 @@ extern "C"
    * 779
    *
    * @param state  Receiver state. Must be non-NULL.
-   * @return Symbols, from the first one emitted; infinity when either
-   *         bandwidth is 0.
+   * @return Symbols, from the first one emitted; infinity when
+   *         `bn_timing` is 0, where nothing moves the strobe onto the symbol.
    */
   double dp_mpsk_receiver_get_settle_time (
       const dp_mpsk_receiver_state_t *state);
@@ -956,19 +978,21 @@ extern "C"
    * EMA), the carrier loop's "<prefix>.car.e" / ".freq" / ".nco" / ".locked",
    * the decided symbol's "<prefix>.sym.i" / ".sym.q", and the symbol-timing
    * loop's "<prefix>.sync.e" / ".ctrl" / ".rate" / ".lock" / ".locked" /
-   * ".mu" -- thirteen probes emitted once per recovered symbol -- then the
+   * ".mu" / ".prop" / ".integ" -- fifteen probes emitted once per recovered symbol -- then the
    * front end's AGC under "<prefix>.agc" ("<prefix>.agc.gain_db" and
-   * "<prefix>.agc.level_db"; see dp_agc_set_telemetry()).  Fifteen probes
+   * "<prefix>.agc.level_db"; see dp_agc_set_telemetry()).  Seventeen probes
    * total, all thinned by @p decim.  Passing NULL detaches everything.
    *
    * @warning The two AGC probes are NOT at the symbol rate the other
-   * thirteen are.  That AGC sits pre-terminal in the cascade (RateConverter's tap,
+   * fifteen are.  That AGC sits pre-terminal in the cascade (RateConverter's tap,
    * ahead of the stage the timing loop steers) and emits once per
    * gain-update event, i.e. every @c DP_AGC_DECIM_DEFAULT samples of that
    * fixed-rate stream -- so it reports on a grid that depends on the planned
    * cascade, not on recovered symbols, and a run yields a different number of
    * AGC records than carrier records.  Compare the two by TIME, never by
-   * record index.  This is deliberate: the AGC's bandwidth is quoted in the
+   * record index.  Their time is the block's index (dp_tlm_set_now()), not
+   * the gain update's own sample: that stream has no enable yet.  The cadence
+   * is deliberate: the AGC's bandwidth is quoted in the
    * pre-terminal stream's units precisely so it is not coupled to the loop
    * that is stretching the symbol grid (see dp_RateConverter_enable_agc()).
    *
@@ -986,8 +1010,17 @@ extern "C"
    * "<prefix>.agc.level_db" is what makes that possible.
    *
    * With @c agc = 0 at construction there is no AGC to attach and the two
-   * probes are simply absent (fourteen, not sixteen); this still returns
-   * DP_OK.
+   * probes are simply absent; this still returns DP_OK. With @c bn_carrier 0
+   * the carrier loop is off and has no frequency to report, so ".car.freq"
+   * and ".car.nco" are absent; ".car.e" and ".car.locked" still measure the
+   * symbols' phase.
+   *
+   * The other records' `n` is the input sample whose push brought the symbol
+   * out, whatever blocks the input came in, on either face: they are on the
+   * enable "<prefix>.symbol", numbered from the attach, and from a reset or a
+   * restored state on. It is when the symbol was observed: behind a decimation
+   * by D that is up to D - 1 inputs after the timing NCO strobed, and the front
+   * end's group delay after the symbol's center.
    *
    * Setup path, never hot; the context is borrowed and must outlive the
    * attachment (SPSC rules in dp_tlm/dp_tlm_core.h).
@@ -1002,11 +1035,11 @@ extern "C"
    * >>> import numpy as np
    * >>> from doppler.track import MpskReceiver
    * >>> from doppler.telemetry import Telemetry
-   * >>> tlm = Telemetry(1 << 14)   # 15 probes x ~512 syms + headroom
+   * >>> tlm = Telemetry(1 << 14)   # 17 probes x ~512 syms + headroom
    * >>> rx = MpskReceiver(m=4, sps=4, m_out=2)
    * >>> rx.set_telemetry(tlm, "rx")
    * >>> len(tlm.probe_names)
-   * 15
+   * 17
    * >>> rng = np.random.default_rng(7)
    * >>> syms = (1 - 2 * rng.integers(0, 2, 512)).astype(np.complex64)
    * >>> x = np.repeat(syms, 4)
@@ -1026,6 +1059,25 @@ extern "C"
    */
   int dp_mpsk_receiver_set_telemetry (dp_mpsk_receiver_state_t *state, dp_tlm_t *tlm,
                                    const char *prefix, uint32_t decim);
+
+  /**
+   * @brief dp_mpsk_receiver_set_telemetry() for an MpskReceiver inside another
+   *        object: its probes go on an enable that object registered.
+   *
+   * See dp_dll_set_telemetry_on(), which it is the same as.
+   *
+   * @param state  Must be non-NULL.
+   * @param tlm    Telemetry context to attach, or NULL to detach.
+   * @param prefix Probe-name prefix, as there.
+   * @param decim  As there; >= 1.
+   * @param enable The composer's enable, 0 for the block's, or DP_TLM_OWN for
+   *               what dp_mpsk_receiver_set_telemetry() does.
+   * @return As dp_mpsk_receiver_set_telemetry(); also DP_ERR_INVALID on an
+   *         enable the context never issued.
+   */
+  int dp_mpsk_receiver_set_telemetry_on (dp_mpsk_receiver_state_t *state,
+                                         dp_tlm_t *tlm, const char *prefix,
+                                         uint32_t decim, int enable);
   /** @brief Smoothed tracked samples per symbol — departs from the nominal
    *  `sps` by exactly the sample-clock offset the timing loop is tracking.
    * @param state  Receiver state. Must be non-NULL.

@@ -91,8 +91,11 @@ def sync_detailed(
     by-the-hour order grants the one-time Cloud trial credit — $10, converted into the account's own
     currency — before that check. Every started hour is then rated at the pinned rate, never exceeding
     the monthly price in a calendar month, and drawn from the balance with tax as a `compute_usage`
-    order. A card on file is never charged for these hours. `term_months` is ignored: a metered machine
-    has no term.
+    order. A machine with a one-off setup fee is charged that fee once, with its first settled hours,
+    also when the request does not send `setup_fee_minor`; the balance must cover the fee too. Read the
+    fee before ordering: `setup_fee_by_zone` or `cart_setup_fee_by_zone` of the size,
+    `metered_setup_minor` of an auction offer. A card on file is never charged for these hours.
+    `term_months` is ignored: a metered machine has no term.
 
     Args:
         body (OrderComputeServerRequest): ⛔ Shape only. Everything that decides whether the
@@ -133,8 +136,11 @@ def sync(
     by-the-hour order grants the one-time Cloud trial credit — $10, converted into the account's own
     currency — before that check. Every started hour is then rated at the pinned rate, never exceeding
     the monthly price in a calendar month, and drawn from the balance with tax as a `compute_usage`
-    order. A card on file is never charged for these hours. `term_months` is ignored: a metered machine
-    has no term.
+    order. A machine with a one-off setup fee is charged that fee once, with its first settled hours,
+    also when the request does not send `setup_fee_minor`; the balance must cover the fee too. Read the
+    fee before ordering: `setup_fee_by_zone` or `cart_setup_fee_by_zone` of the size,
+    `metered_setup_minor` of an auction offer. A card on file is never charged for these hours.
+    `term_months` is ignored: a metered machine has no term.
 
     Args:
         body (OrderComputeServerRequest): ⛔ Shape only. Everything that decides whether the
@@ -170,8 +176,11 @@ async def asyncio_detailed(
     by-the-hour order grants the one-time Cloud trial credit — $10, converted into the account's own
     currency — before that check. Every started hour is then rated at the pinned rate, never exceeding
     the monthly price in a calendar month, and drawn from the balance with tax as a `compute_usage`
-    order. A card on file is never charged for these hours. `term_months` is ignored: a metered machine
-    has no term.
+    order. A machine with a one-off setup fee is charged that fee once, with its first settled hours,
+    also when the request does not send `setup_fee_minor`; the balance must cover the fee too. Read the
+    fee before ordering: `setup_fee_by_zone` or `cart_setup_fee_by_zone` of the size,
+    `metered_setup_minor` of an auction offer. A card on file is never charged for these hours.
+    `term_months` is ignored: a metered machine has no term.
 
     Args:
         body (OrderComputeServerRequest): ⛔ Shape only. Everything that decides whether the
@@ -210,8 +219,11 @@ async def asyncio(
     by-the-hour order grants the one-time Cloud trial credit — $10, converted into the account's own
     currency — before that check. Every started hour is then rated at the pinned rate, never exceeding
     the monthly price in a calendar month, and drawn from the balance with tax as a `compute_usage`
-    order. A card on file is never charged for these hours. `term_months` is ignored: a metered machine
-    has no term.
+    order. A machine with a one-off setup fee is charged that fee once, with its first settled hours,
+    also when the request does not send `setup_fee_minor`; the balance must cover the fee too. Read the
+    fee before ordering: `setup_fee_by_zone` or `cart_setup_fee_by_zone` of the size,
+    `metered_setup_minor` of an auction offer. A card on file is never charged for these hours.
+    `term_months` is ignored: a metered machine has no term.
 
     Args:
         body (OrderComputeServerRequest): ⛔ Shape only. Everything that decides whether the

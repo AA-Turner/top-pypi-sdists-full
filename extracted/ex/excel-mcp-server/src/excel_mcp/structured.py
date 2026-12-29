@@ -1,10 +1,12 @@
 """Structured table references: ``Sales[Price]``, ``[@Price]``, ``Sales[[#Totals],[Price]]``."""
 
 import re
-from dataclasses import dataclass
+from collections.abc import Container
+from dataclasses import dataclass, replace
 
-from openpyxl.formula import Tokenizer
 from openpyxl.formula.tokenizer import Token
+
+from excel_mcp.formula_tokens import FormulaTokenizer
 
 ITEMS = {
     "#all": "#All",
@@ -28,6 +30,18 @@ class StructuredRef:
     last: str | None
     shorthand: bool = False  # written with '@'
 
+    def among(self, columns: Container[str]) -> "StructuredRef":
+        """The reference as a file means it, given the table's columns in lower case.
+
+        Excel shows ``Sales[@Price]`` for the price of this row but never stores it; in a file
+        it is the column "@Price", if there is one.
+        """
+        if self.table and self.shorthand:
+            name = "@" + (self.first or "")
+            if name.casefold() in columns:
+                return replace(self, items=(), first=name, shorthand=False)
+        return self
+
     def long_form(self, table: str) -> str:
         """The reference as Excel stores it in a file, for a table of this name."""
         parts = [f"[{item}]" for item in self.items]
@@ -36,7 +50,9 @@ class StructuredRef:
             parts.append(first if self.last is None else f"{first}:[{_escape(self.last)}]")
         if not parts:
             return f"{table}[#Data]"
-        return table + (parts[0] if len(parts) == 1 else f"[{','.join(parts)}]")
+        spaced = self.first is not None and self.first != self.first.strip()
+        bare = len(parts) == 1 and self.last is None and not spaced
+        return table + (parts[0] if bare else f"[{','.join(parts)}]")
 
 
 def parse_structured(text: str) -> StructuredRef | None:
@@ -68,7 +84,7 @@ def parse_structured(text: str) -> StructuredRef | None:
 def qualify_formula(formula: str, table: str) -> str:
     """The formula with the references to the table's own parts that are written without its
     name (``[Price]``, ``[@Price]``) or with ``@`` qualified as Excel stores them."""
-    tokenizer = Tokenizer(formula)
+    tokenizer = FormulaTokenizer(formula)
     for token in tokenizer.items:
         if token.type == Token.OPERAND and token.subtype == Token.RANGE:
             found = parse_structured(token.value)
@@ -112,4 +128,5 @@ def _unescape(name: str) -> str:
 
 
 def _escape(name: str) -> str:
-    return _SPECIAL.sub(r"'\1", name)
+    escaped = _SPECIAL.sub(r"'\1", name)
+    return f"'{escaped}" if escaped.startswith("@") else escaped

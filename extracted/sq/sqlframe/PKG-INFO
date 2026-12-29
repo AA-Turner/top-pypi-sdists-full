@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: sqlframe
-Version: 4.13.3
+Version: 4.13.4
 Summary: Turning PySpark Into a Universal DataFrame API
 Author-email: Ryan Eakman <eakmanrq@gmail.com>
 License: MIT
@@ -16,7 +16,7 @@ Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: prettytable<4
-Requires-Dist: sqlglot<30.42,>=30.0.0
+Requires-Dist: sqlglot<30.42,>=30.2.0
 Requires-Dist: typing_extensions
 Requires-Dist: more-itertools
 Provides-Extra: bigquery

@@ -211,6 +211,28 @@ def test_inline_table_single_line() -> None:
     assert _roundtrip(src) == "t = { a = 1, b = 2 }\n"
 
 
+def test_empty_inline_values_lose_padding_on_one_line() -> None:
+    doc = tomlrt.loads(
+        td("""
+        a = [  ]
+        t = {  }
+        b = [
+        ]
+        u = {
+        }
+    """)
+    )
+    doc.format()
+    doc.array("b").set_multiline(multiline=False)
+    doc.table("u").set_multiline(multiline=False)
+    assert tomlrt.dumps(doc) == td("""
+        a = []
+        t = {}
+        b = []
+        u = {}
+    """)
+
+
 def test_multiline_array_preserved_shape() -> None:
     src = td("""
         arr = [
@@ -1618,9 +1640,10 @@ def test_section_scoped() -> None:
     """)
 
 
-def test_format_canonicalises_epilogue() -> None:
-    src = "key = 1\n#trailing  \n#  more  \n"
-    assert _roundtrip(src) == "key = 1\n# trailing\n# more\n"
+@pytest.mark.parametrize("final_newline", ["", "\n"])
+def test_format_canonicalises_epilogue(final_newline: str) -> None:
+    src = "key = 1\n#trailing  \n#  more  " + final_newline
+    assert _roundtrip(src) == "key = 1\n# trailing\n# more" + final_newline
 
 
 def test_format_canonicalises_epilogue_no_comments_flag() -> None:

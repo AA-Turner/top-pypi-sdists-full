@@ -37,12 +37,12 @@ def get_uniform_points_around_circle(n: int) -> np.ndarray:  # noqa: ANN101
 def plot_circle(ax, center: float = 0, radius: float = 1, **kwargs) -> None:  # noqa: ANN001
     P = get_circle_points(5000)
     P = (P + center) * radius
-    plt.plot(P[:, 0], P[:, 1], **kwargs)
+    ax.plot(P[:, 0], P[:, 1], **kwargs)
 
 
 def plot_radar_line(ax, x, **kwargs) -> None:  # noqa: ANN001
     x = np.vstack([x, x[0]])
-    plt.plot(x[:, 0], x[:, 1], **kwargs)
+    ax.plot(x[:, 0], x[:, 1], **kwargs)
 
 
 def plot_axes_arrow(ax, X, extend_factor: float = 1.0, **kwargs) -> None:  # noqa: ANN001
@@ -52,7 +52,7 @@ def plot_axes_arrow(ax, X, extend_factor: float = 1.0, **kwargs) -> None:  # noq
 
 def plot_axes_lines(ax, X, extend_factor: float = 1.0, **kwargs) -> None:  # noqa: ANN001
     for x, y in X:
-        plt.plot([0, x * extend_factor], [0, y * extend_factor], **kwargs)
+        ax.plot([0, x * extend_factor], [0, y * extend_factor], **kwargs)
 
 
 def plot_polygon(ax, x, **kwargs) -> None:  # noqa: ANN001
@@ -262,9 +262,7 @@ def plot_problem_surface(
     try:
         from pymoo.visualization.matplotlib import plt  # noqa: F401
     except Exception as e:  # noqa: E722
-        raise Exception(
-            "Please install 'matplotlib' to use the plotting functionality."
-        ) from e
+        raise Exception("Please install 'matplotlib' to use the plotting functionality.") from e
 
     fig = plt.figure()
 
@@ -286,9 +284,7 @@ def plot_problem_surface(
                 A[counter, 1] = y
                 counter += 1
 
-        F = np.reshape(
-            problem.evaluate(A, return_values_of=["F"]), (n_samples, n_samples)
-        )
+        F = np.reshape(problem.evaluate(A, return_values_of=["F"]), (n_samples, n_samples))
 
         # Plot the surface.
         if plot_type == "wireframe":
@@ -309,9 +305,7 @@ def plot_problem_surface(
             raise Exception("Unknown plotting method.")
 
     else:
-        raise Exception(
-            "Can only plot single with less than two variables and one objective."
-        )
+        raise Exception("Can only plot single with less than two variables and one objective.")
 
     if show:
         plt.tight_layout()

@@ -1,0 +1,87 @@
+[package]
+authors = ["Weiyuan Wu <youngw@sfu.ca>"]
+edition = "2021"
+name = "connectorx-python"
+version = "0.4.7"
+license = "MIT"
+readme = "README.md"
+
+[workspace]
+# prevents package from thinking it's in the workspace
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[dependencies]
+anyhow = "1"
+arrow = { version = "60" }
+bitfield = "0.21"
+bytes = "1.4"
+chrono = "0.4"
+connectorx = {path = "../connectorx", default-features = false}
+env_logger = "0.11"
+fehler = "1"
+itertools = "0.16"
+lazy_static = "1.4"
+libc = "0.2"
+log = "0.4"
+ndarray = "0.17"
+numpy = {version = "0.29"}
+openssl = {version = "0.10", features = ["vendored"]}
+postgres = {version = "0.19", features = ["with-chrono-0_4", "with-uuid-1", "with-serde_json-1"]}
+postgres-native-tls = {version = "0.5"}
+postgres-openssl = {version = "0.5.0"}
+pyo3 = {version = "0.29", default-features = false, features = ["macros", "py-clone"]}
+pyo3-built = "0.6"
+rust_decimal = {version = "1", features = ["db-postgres"]}
+serde_json = "1"
+thiserror = "2"
+tokio = {version = "1", features = ["rt", "rt-multi-thread", "net"]}
+url = "2"
+urlencoding = "2.1"
+uuid = "1"
+uuid_old = {package="uuid", version = "0.8"}
+rayon = "1"
+
+[build-dependencies]
+built = {version = "0.8", features = ["chrono"]}
+pyo3-build-config = {version = "0.29", features = ["resolve-config"]}
+
+[dev-dependencies]
+criterion = "0.8"
+criterion-macro = "0.4"
+iai = "0.1"
+rayon = "1"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(Py_3_12)'] }
+
+[lib]
+crate-type = ["cdylib"]
+name = "connectorx"
+
+[features]
+branch = ["connectorx/branch"]
+default = ["extension", "fptr", "nbstr", "dsts", "srcs", "federation", "fed_exec"]
+dsts = ["connectorx/dst_arrow"]
+extension = ["pyo3/extension-module"]
+fptr = ["connectorx/fptr"]
+federation = ["connectorx/federation"]
+fed_exec = ["connectorx/fed_exec"]
+nbstr = []
+# Database source bundle, paired with the `dsts` destination bundle.
+srcs = [
+  "connectorx/src_postgres",
+  "connectorx/src_redshift",
+  "connectorx/src_mysql",
+  "connectorx/src_sqlite",
+  # Both MSSQL backends: lets `cx.mssql_driver` switch drivers at runtime
+  # (sfu-db/connector-x#942 Phase 3) instead of picking one at compile time.
+  "connectorx/src_mssql_tiberius",
+  "connectorx/src_mssql_tds",
+  "connectorx/src_oracle",
+  "connectorx/src_bigquery",
+  "connectorx/src_trino",
+  "connectorx/src_clickhouse",
+  "connectorx/src_tdengine",
+]
+integrated-auth-gssapi = ["connectorx/integrated-auth-gssapi"]

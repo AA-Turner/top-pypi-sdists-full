@@ -2,7 +2,7 @@ from typing import Self
 
 
 # Blocks a string key value from being interpreted for case conversion
-class OpaqueKey(str):  # noqa: FURB189
+class OpaqueKey(str):  # ruff: ignore[subclass-builtin]
     __slots__ = ()
 
     def __new__(cls, key: str) -> Self:

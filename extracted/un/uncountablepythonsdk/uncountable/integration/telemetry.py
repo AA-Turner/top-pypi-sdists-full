@@ -413,7 +413,7 @@ class PerJobResourceTracker:
                         )
                         next_periodic_at = now + self.log_interval
                     self._stop_event.wait(self.sample_interval)
-            except Exception:
+            except psutil.Error:
                 self._stop_event.set()
 
         self._thread = threading.Thread(target=_monitor, daemon=True)
